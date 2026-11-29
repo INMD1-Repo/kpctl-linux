@@ -2,8 +2,32 @@ import { ago, applyVersion, coverageData, DEMO_TOKEN, initialData, SCENARIOS, se
 
 const ok = (body, type = 'application/json') => ({ status: 200, body, type });
 const fail = (status, error) => ({ status, body: { error }, type: 'application/json' });
+
+function validConsoleURL(raw) {
+  if (typeof raw !== 'string' || !/^https:\/\/[^/\s?#]/i.test(raw) || /[\\\s\p{Cc}]/u.test(raw)) return false;
+  try {
+    const address = new URL(raw);
+    const authority = raw.slice(8).split(/[/?#]/, 1)[0];
+    if (/[@%]/.test(authority) || address.port === '0') return false;
+    const fragment = address.hash.slice(1);
+    const fragmentQuery = fragment.slice(fragment.indexOf('?') + 1);
+    const parameters = [...address.searchParams.keys(), ...new URLSearchParams(fragmentQuery).keys()];
+    return !parameters.some(name => /(?:token|ticket|password|passwd|secret|signature|apikey|api_key|authcookie|authorization)$/i.test(name));
+  } catch { return false; }
+}
+
 export function createDemoStore({ testVMEnabled = true, signingMode = 'always' } = {}) {
   let data = initialData();
+  let mokSequence = 0;
+  const mokPasswords = new WeakMap();
+  function mockMOKPassword(host) {
+    if (!mokPasswords.has(host)) {
+      const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+      const bytes = crypto.getRandomValues(new Uint8Array(5));
+      mokPasswords.set(host, Array.from(bytes, byte => alphabet[byte % alphabet.length]).join(''));
+    }
+    return mokPasswords.get(host);
+  }
   data.signing.mode = signingMode;
   const record = text => data.audit.push(`${ago()}\tdemo-admin\t${text}`);
   const signing = () => {
@@ -63,6 +87,46 @@ export function createDemoStore({ testVMEnabled = true, signingMode = 'always' }
     const result = eligibility(host, released(kernel, target(track, host.ring)));
     return result.status === 'eligible' ? [] : [{ id: host.id, hostname: host.hostname, reason: result.reason }];
   });
+  function scheduleMOK(host, keyID, replaceID) {
+    const old = host.mok_request;
+    const status = host.status;
+    if (replaceID && replaceID !== old?.id) return fail(409, '가상 호스트의 MOK 요청 ID가 바뀌었습니다.');
+    if (status.enrolled_certs?.[keyID] === 'enrolled') {
+      if (replaceID) return fail(409, '가상 호스트에 이미 등록된 키입니다.');
+      return ok({ scheduled_hosts: 0, warnings: ['가상 호스트에 이미 등록된 키입니다.'] });
+    }
+    if (old) {
+      const fresh = Date.now() - Date.parse(host.last_seen) <= data.settings.host_stale_minutes * 60000;
+      const empty = fresh && status.mok_list_empty && !status.mok_pending &&
+        status.mok_import?.id === old.id && status.mok_import?.key_id === old.key_id;
+      const retry = ['failed', 'unsupported'].includes(old.status) && !status.mok_pending;
+      const finished = status.enrolled_certs?.[old.key_id] === 'enrolled' || old.status === 'enrolled' ||
+        old.status === 'unsupported' || (old.status === 'failed' && empty);
+      const canRetry = old.key_id === keyID && retry;
+      const canChangeKey = old.key_id !== keyID && !status.mok_pending && finished;
+      if (replaceID ? !empty : !canRetry && !canChangeKey)
+        return fail(409, '기존 가상 MOK 예약과 콘솔 비밀번호를 유지합니다.');
+    }
+    if (old?.key_id !== keyID) mokPasswords.delete(host);
+    host.mok_request = { id: 'demo-mok-' + ++mokSequence, key_id: keyID, status: 'awaiting_agent' };
+    record(`${host.hostname}: ${keyID} 가상 MOK 등록 예약`);
+    return ok({ scheduled_hosts: 1, warnings: ['모의 호스트에 예약했습니다. 실제 재부팅과 펌웨어 등록은 수행하지 않습니다.'] });
+  }
+  function reportMOK(host) {
+    const request = host.mok_request;
+    if (request?.status !== 'awaiting_agent') return;
+    const status = host.status;
+    if (status.firmware !== 'uefi') {
+      Object.assign(request, { status: 'unsupported', detail: '모의 호스트에서 UEFI를 확인하지 못했습니다.' });
+    } else if (status.mok_pending) {
+      Object.assign(request, { status: 'pending_existing', detail: '기존 모의 예약자가 설정한 비밀번호가 필요합니다.' });
+    } else {
+      Object.assign(request, { status: 'pending', password_set: true, detail: '모의 에이전트가 등록을 예약했습니다. 펌웨어 승인은 시뮬레이션하지 않습니다.' });
+      status.mok_pending = true;
+      status.mok_list_empty = false;
+    }
+    status.mok_import = { ...request };
+  }
   function advance() {
     const s = data.status;
     s.now = ago(); s.host_stale_minutes = data.settings.host_stale_minutes;
@@ -75,6 +139,7 @@ export function createDemoStore({ testVMEnabled = true, signingMode = 'always' }
       else if (s.jobs.some(job => job.kernel === track.kernel && job.prerelease && job.status === 'built')) s.auto.notes[track.kernel] = ['출시 전 작업은 관리자의 명시적 승인과 VM 시험 필요'];
     }
     for (const host of s.hosts) {
+      if (host.id !== 'demo-offline') reportMOK(host);
       const track = s.tracks.find(item => item.kernel === host.status.kernel);
       let version = target(track, host.ring);
       if (version >= 0 && host.update_now_kernel === host.status.kernel) version = Math.max(version, host.update_now_version || 0);
@@ -106,6 +171,14 @@ export function createDemoStore({ testVMEnabled = true, signingMode = 'always' }
     }
     const s = data.status;
     if (method === 'GET' && url.pathname === '/api/signing') return ok(signing());
+    if (method === 'POST' && parts.length === 6 && parts[1] === 'signing' && parts[3] === 'hosts' && parts[5] === 'rollout-cert') {
+      const replaceID = url.searchParams.get('replace_request');
+      if (Object.keys(body).length || (url.searchParams.size && (url.searchParams.size !== 1 || !replaceID?.trim())))
+        return fail(400, '가상 단일 호스트 경로와 유효한 교체 요청 ID를 확인하세요.');
+      if (!data.signing.keys.some(key => key.id === parts[2])) return fail(404, '가상 서명 키가 없습니다.');
+      const host = s.hosts.find(h => h.id === parts[4] || h.hostname === parts[4]);
+      return host ? scheduleMOK(host, parts[2], replaceID) : fail(404, '가상 호스트가 없습니다.');
+    }
     if (method === 'GET' && url.pathname === '/api/status') {
       advance();
       return ok(structuredClone(s));
@@ -163,9 +236,26 @@ export function createDemoStore({ testVMEnabled = true, signingMode = 'always' }
     if (parts[1] === 'hosts') {
       const host = s.hosts.find(h => h.id === parts[2]);
       if (!host) return fail(404, '가상 호스트가 없습니다.');
+      if (method === 'GET' && parts.length === 4 && parts[3] === 'mok-password') {
+        const request = host.mok_request;
+        if (!request) return fail(404, '가상 호스트에 MOK 등록 예약이 없습니다.');
+        const status = host.status.enrolled_certs?.[request.key_id] === 'enrolled' ? 'enrolled' : request.status;
+        const result = { request_id: request.id, key_id: request.key_id, status, warning: '시뮬레이션 전용입니다.' };
+        if (status === 'pending' && request.password_set) result.password = mockMOKPassword(host);
+        if (status === 'pending_uncertain' || (status === 'failed' && host.status.mok_pending)) result.candidate_password = mockMOKPassword(host);
+        record(`${host.hostname}: ${request.key_id} 가상 MOK 비밀번호 조회`);
+        return ok(result);
+      }
       if (method === 'DELETE' && !parts[3]) { s.hosts = s.hosts.filter(h => h !== host); record(`${host.hostname} 가상 등록 삭제`); return ok({ message: '가상 등록 삭제 완료' }); }
       if (method === 'POST') {
-        if (!parts[3] && s.rings.includes(body.ring)) host.ring = body.ring;
+        if (!parts[3]) {
+          if (body.ring === undefined && body.console_url === undefined) return fail(400, '변경할 가상 호스트 설정이 없습니다.');
+          if (body.ring !== undefined && !s.rings.includes(body.ring)) return fail(400, '지원하지 않는 가상 링입니다.');
+          if (body.console_url !== undefined && body.console_url !== '' && !validConsoleURL(body.console_url))
+            return fail(400, '인증 정보가 없는 HTTPS 웹 콘솔 주소를 입력하세요.');
+          if (body.ring !== undefined) host.ring = body.ring;
+          if (body.console_url !== undefined) host.console_url = body.console_url;
+        }
         else if (parts[3] === 'cordon') host.cordoned = Boolean(body.on);
         else if (parts[3] === 'update-now') {
           if (!body.cancel && body.version < 0) return fail(400, '출시 전 버전은 즉시 업데이트로 적용할 수 없습니다.');
@@ -191,7 +281,7 @@ export function createDemoStore({ testVMEnabled = true, signingMode = 'always' }
             host.reboot_approval = { id: `demo-approval-${host.id}`, approved_at: ago(), expires_at: ago(-5), dispatched_at: '0001-01-01T00:00:00Z' };
           }
         } else return fail(400, '지원하지 않는 가상 호스트 변경');
-        record(`${host.hostname}: ${parts[3] || '링 변경'}`); return ok({ message: '가상 호스트 상태 변경 — 실제 서버 작업 없음' });
+        record(`${host.hostname}: ${parts[3] || '호스트 설정 변경'}`); return ok({ message: '가상 호스트 상태 변경 — 실제 서버 작업 없음' });
       }
     }
     if (method === 'POST' && url.pathname === '/api/auto') { s.auto.paused = Boolean(body.paused); s.auto.paused_by = 'demo-admin'; record('자동 배포 가상 일시 중지 변경'); return ok({ message: '가상 자동 배포 상태 변경' }); }

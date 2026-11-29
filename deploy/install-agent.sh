@@ -30,7 +30,7 @@ done
 HERE=$(cd "$(dirname "$0")" && pwd)
 [ "$(id -u)" = 0 ] || { echo "root 로 실행하세요"; exit 1; }
 # 커널 고정 같은 변경을 하기 전에 막습니다. 컨트롤러·빌드 서버는 패치 대상이 아닙니다.
-for f in /etc/kpctl/controller.json /etc/kpctl/builder.json; do
+for f in /etc/kpctl/controller.json /etc/kpctl/builder.json /etc/kpctl/native-builder/worker.json; do
   [ ! -e "$f" ] || { echo "!! 이 서버는 kpctl 컨트롤러 또는 빌드 서버입니다 ($f). 에이전트를 설치하지 않습니다"; exit 1; }
 done
 export DEBIAN_FRONTEND=noninteractive   # SSH 로 실행할 때 apt 가 질문하지 않도록
@@ -46,7 +46,7 @@ fi
 if [[ "$ID" = debian && "$VERSION_ID" = 13 ]]; then echo "Debian 13 stock: 식별·공식 소스 조사 전용 (IBT, CONFIG_KLP_BUILD 없음). trixie-security 정식 linux-image-amd64 업데이트 후 계획된 재부팅이 필요합니다." >&2; fi
 case "$ID" in
   ubuntu) ;;
-  debian|rocky) "$HERE/kpctl-agent" -identify ;;
+  debian) "$HERE/kpctl-agent" -identify ;;
   *) echo "!! 지원하지 않는 배포판: $ID"; exit 1 ;;
 esac
 echo "■ 커널 확인"
@@ -103,6 +103,10 @@ apt_update() {
   echo "  (mirrors.list 의 미러도 모두 실패: 기존 목록으로 계속)"
 }
 # <<< apt-mirror
+if [ -d /sys/firmware/efi ] && ! command -v mokutil >/dev/null; then
+  apt_update
+  apt-get install "${APT[@]}" mokutil
+fi
 if ! command -v python3 >/dev/null; then  # 커널 준비 도우미(kpctl-prepare-kernel)에만 필요: 실패해도 패치 적용은 됨
   apt_update; apt-get install "${APT[@]}" python3 || echo "!! 경고: python3 설치 실패. 설치 후에야 다음 GA 커널 자동 준비가 동작합니다" >&2
 fi
@@ -146,7 +150,6 @@ else
   fi
   case "$ID" in
     debian) apt-get install -y --no-install-recommends binutils kmod mokutil xz-utils gzip ;;
-    rocky) dnf -y --disablerepo='*' --enablerepo=baseos,appstream --setopt=gpgcheck=1 install binutils kmod mokutil ;;
   esac
   if ! command -v kpatch >/dev/null; then install -m 0755 "$HERE/kpatch" /usr/local/sbin/kpatch; fi
 fi
@@ -157,7 +160,7 @@ mv -f "/usr/local/bin/kpctl-agent.new.$$" /usr/local/bin/kpctl-agent   # 실행 
 install -d -m 0755 /etc/kpctl
 CA_LINE=""
 REBOOT_LINE=""
-if [ "$ID" = ubuntu ]; then REBOOT_LINE='"reboot_hook": "/etc/kpctl/reboot-hook.sh",'; fi
+if [[ "$ID" != debian || "$VERSION_ID" != 13 ]]; then REBOOT_LINE='"reboot_hook": "/etc/kpctl/reboot-hook.sh",'; fi
 if [ -n "$CA" ]; then install -m 0644 "$CA" /etc/kpctl/ca.crt; CA_LINE='"ca_file": "/etc/kpctl/ca.crt",'; fi
 ( umask 077
   cat > /etc/kpctl/agent.json <<EOF
@@ -171,8 +174,8 @@ if [ -n "$CA" ]; then install -m 0644 "$CA" /etc/kpctl/ca.crt; CA_LINE='"ca_file
 }
 EOF
 )
-# Ubuntu GA 커널 준비, 점프 및 재부팅 훅.
-if [ "$ID" = ubuntu ]; then
+# 공식 커널 준비와 승인된 일회성 부팅.
+if [[ "$ID" != debian || "$VERSION_ID" != 13 ]]; then
   [ -f /etc/kpctl/reboot-hook.sh ] || install -m 0700 "$HERE/reboot-hook.example.sh" /etc/kpctl/reboot-hook.sh
   if [ -f "$HERE/mirrors.list" ]; then install -m 0644 "$HERE/mirrors.list" /etc/kpctl/mirrors.list; fi
   if [ -f "$HERE/kpctl-prepare-kernel.py" ]; then
@@ -188,8 +191,4 @@ systemctl enable kpctl-agent
 systemctl restart kpctl-agent
 
 echo "완료. 컨트롤러에서 kpctl hosts 로 확인하세요."
-echo "Secure Boot 사용 시: mokutil --import <서명 인증서.der> 후 재부팅 때 콘솔에서 승인 필요"
-if [ -n "$MOK_LINE" ]; then
-  echo "MOK 등록 예약을 컨트롤러에 요청했습니다. 비밀번호는 kpctl hosts mok-password <호스트>로 조회하세요."
-  echo "서명 필요·active 인증서 미등록인 경우에만 예약하며 재부팅은 실행하지 않습니다."
-fi
+echo "서명이 필요한 UEFI 호스트는 활성 공개 인증서를 받아 MOK 등록을 예약합니다. 다음 계획된 부팅의 콘솔 비밀번호는 kpctl hosts mok-password <호스트>로 확인하세요."

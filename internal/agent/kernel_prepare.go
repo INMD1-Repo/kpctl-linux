@@ -35,7 +35,16 @@ func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
 		return false
 	}
 	kernel := a.kernelRelease()
-	if model.LTSForKernel(kernel) == nil || model.IsHWESignature(a.kernelSignature()) {
+	proof := resp.PrepareDistribution
+	if a.distribution != nil {
+		if proof == nil || !proof.Valid(proof.Track) || a.identityError != "" || resp.PrepareKernelTargetID != "" {
+			return false
+		}
+		target, _ := model.DistributionTrack(proof.Track)
+		if !model.NewerNativeABI(kernel, target.ABI) {
+			return false
+		}
+	} else if proof != nil || model.LTSForKernel(kernel) == nil || model.IsHWESignature(a.kernelSignature()) {
 		return false
 	}
 	// Only an explicit request bound to the currently validated record permits
@@ -101,6 +110,9 @@ func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
 		replaceID := resp.PrepareKernelTargetID
 		run = func(ctx context.Context, stateDir string) error {
 			args := []string{"--state-dir", stateDir}
+			if proof != nil {
+				args = append(args, "--native-track", proof.Track, "--package-sha256", proof.PackageSHA256)
+			}
 			if replaceID != "" {
 				args = append(args, "--replace-target-id", replaceID)
 			}
@@ -113,7 +125,7 @@ func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
 		cancel()
 		done <- kernelPrepareResult{err: err}
 	}()
-	log.Print("공식 GA 커널 자동 준비 시작 (재부팅은 관리자 승인 필요)")
+	log.Print("공식 커널 자동 준비 시작 (재부팅은 관리자 승인 필요)")
 	return true
 }
 
@@ -129,10 +141,10 @@ func (a *Agent) finishKernelPrepare(result kernelPrepareResult) {
 	}
 	if err != nil {
 		a.failKernelPrepare(err)
-		log.Printf("공식 GA 커널 준비 실패: %s", p.Error)
+		log.Printf("공식 커널 준비 실패: %s", p.Error)
 	} else {
 		p.State, p.Error, p.NextAttemptAt = "prepared", "", time.Time{}
-		log.Print("공식 GA 커널 준비 완료 (재부팅은 관리자 승인 필요)")
+		log.Print("공식 커널 준비 완료 (재부팅은 관리자 승인 필요)")
 	}
 	if err := a.saveState(); err != nil {
 		log.Printf("커널 준비 결과 저장 실패: %v", err)

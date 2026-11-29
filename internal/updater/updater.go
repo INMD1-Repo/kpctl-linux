@@ -116,7 +116,7 @@ func RoleLabel(r Role) string {
 	case RoleBuilder:
 		return "Ubuntu 빌더 (kpctl-builder)"
 	case RoleNativeBuilder:
-		return "Debian·Rocky 네이티브 빌더 (kpctl-native-builder)"
+		return "Debian 네이티브 빌더 (kpctl-native-builder)"
 	default:
 		return string(r)
 	}

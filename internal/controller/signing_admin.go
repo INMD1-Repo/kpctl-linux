@@ -2,8 +2,8 @@
 package controller
 
 import (
-	"context"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/x509"
 	"encoding/base32"
 	"encoding/json"
@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +28,8 @@ type MOKEnrollment struct {
 	CertSHA256 string                 `json:"cert_sha256,omitempty"`
 }
 
+const mokConsolePasswordLength = 5
+
 func (s *Server) signingStatus() model.SigningStatus { return s.signingStatusAt(time.Now()) }
 
 func (s *Server) signingStatusAt(now time.Time) model.SigningStatus {
@@ -38,13 +39,21 @@ func (s *Server) signingStatusAt(now time.Time) model.SigningStatus {
 	for _, key := range cfg.Keys {
 		configured[key.ID] = true
 		info := model.SigningKeyInfo{ID: key.ID, Active: key.Active}
+		pin, pinned := s.signingCertSHA256[key.ID]
 		if key.Cert != "" {
 			der, err := os.ReadFile(key.Cert)
 			if err != nil {
 				info.Warning = "인증서를 읽지 못했습니다"
 			} else if cert, err := x509.ParseCertificate(der); err != nil {
 				info.Warning = "DER 인증서를 해석하지 못했습니다"
+			} else if pin != "" && signingBytesSHA256(der) != pin {
+				info.Warning = "서명 키의 공개 인증서가 고정된 지문과 다릅니다"
 			} else {
+				if pin != "" {
+					info.CertSHA256 = pin
+					// SHA-1 is only the display format of some MokManager versions.
+					info.CertSHA1 = strings.ReplaceAll(fmt.Sprintf("% X", sha1.Sum(der)), " ", ":")
+				}
 				info.ExpiresAt = &cert.NotAfter
 				if !cert.NotAfter.After(now.Add(30 * 24 * time.Hour)) {
 					info.Warning = "인증서 만료가 30일 이내입니다"
@@ -54,7 +63,7 @@ func (s *Server) signingStatusAt(now time.Time) model.SigningStatus {
 		if cfg.Mode != "never" && len(key.SignCommand) > 0 && key.Cert == "" {
 			info.Warning = joinSecurityWarnings(info.Warning, "서명 승인 불가: 서명자의 공개 DER를 signing.keys[].cert에 지정하세요")
 		}
-		if pin, exists := s.signingCertSHA256[key.ID]; exists && pin == "" {
+		if pinned && pin == "" {
 			info.Warning = joinSecurityWarnings(info.Warning, "공개 DER 복구 후 컨트롤러 재시작 필요: 지문 고정 전 서명 승인·인증서 배포 보류")
 		}
 		status.Keys = append(status.Keys, info)
@@ -141,25 +150,6 @@ func (s *Server) handleSigningList(w http.ResponseWriter, r *http.Request, who s
 	writeJSON(w, http.StatusOK, s.signingStatus())
 }
 
-// mokPasswordHash는 OpenSSL의 확인된 passwd -6 -stdin 옵션을 사용합니다.
-// 근거: openssl passwd -help의 SHA512 crypt(-6), 표준 입력(-stdin).
-// 원문은 명령 인자·로그·에이전트로 보내지 않습니다.
-func mokPasswordHash(password string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "openssl", "passwd", "-6", "-stdin")
-	cmd.Stdin = strings.NewReader(password + "\n")
-	output, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("MOK 비밀번호 해시 생성 실패: openssl passwd -6 -stdin 지원을 확인하세요")
-	}
-	hash := strings.TrimSpace(string(output))
-	if !strings.HasPrefix(hash, "$6$") || strings.ContainsAny(hash, "\r\n") {
-		return "", fmt.Errorf("MOK 비밀번호 해시 형식이 올바르지 않습니다")
-	}
-	return hash, nil
-}
-
 // scheduleMOK는 store.Update 안에서 호출합니다. 콘솔 승인 예약만 하며 재부팅하지 않습니다.
 func (s *Server) scheduleMOK(st *State, h *model.Host, cert model.SigningCert, manual bool, replaceID string) (scheduled bool, warning string, err error) {
 	old := st.MOKRequests[h.ID]
@@ -183,7 +173,13 @@ func (s *Server) scheduleMOK(st *State, h *model.Host, cert model.SigningCert, m
 		if replaceID != "" && !empty {
 			return false, "", fail(http.StatusConflict, "기존 요청 처리 결과와 최근의 빈 MokNew 확인 필요. 기존 예약·비밀번호 보존")
 		}
-		if same {
+		// An explicit replacement can retire the old password format once the
+		// agent has reported that request and an empty firmware queue.
+		renewPassword := replaceID != "" && len(old.Password) != mokConsolePasswordLength
+		if same && renewPassword && !reported {
+			return false, "", fail(http.StatusConflict, "기존 콘솔 비밀번호를 교체하려면 같은 MOK 요청의 에이전트 보고가 필요합니다")
+		}
+		if same && !renewPassword {
 			if replaceID != "" || manual && terminal && !h.Status.MOKPending {
 				retry := *old
 				retry.Request.ID, retry.Result = randHex(16), nil
@@ -202,11 +198,12 @@ func (s *Server) scheduleMOK(st *State, h *model.Host, cert model.SigningCert, m
 			return false, preservedMOKReason(h, old, cert.ID, empty), nil
 		}
 	}
-	var random [10]byte
+	// Each Base32 character uses five random bits.
+	var random [(5*mokConsolePasswordLength + 7) / 8]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		return false, "", fmt.Errorf("MOK 비밀번호 생성 실패: %w", err)
 	}
-	password := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random[:])
+	password := base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(random[:])[:mokConsolePasswordLength]
 	hash, err := mokPasswordHash(password)
 	if err != nil {
 		return false, "", err
@@ -348,7 +345,7 @@ func (s *Server) handleMOKPassword(w http.ResponseWriter, r *http.Request, who s
 			checkErr = fail(http.StatusNotFound, "이 호스트에 MOK 등록 예약이 없습니다")
 			return
 		}
-		result = map[string]string{"key_id": enrollment.Request.KeyID, "status": "awaiting_agent", "warning": "에이전트의 예약 결과를 기다리세요"}
+		result = map[string]string{"request_id": enrollment.Request.ID, "key_id": enrollment.Request.KeyID, "status": "awaiting_agent", "warning": "에이전트의 예약 결과를 기다리세요"}
 		if st.Hosts[hostID].Status.EnrolledCerts[enrollment.Request.KeyID] == "enrolled" {
 			result["status"], result["warning"] = "enrolled", "이미 등록된 인증서"
 		} else if enrollment.Result != nil {

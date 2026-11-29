@@ -3,6 +3,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -246,7 +247,31 @@ func (s *Store) Update(fn func(st *State) error) error {
 // UpdateAtomic은 승인처럼 저장 실패에도 live 상태를 변경하면 안 되는 경로용입니다.
 // 기존 Update의 동작은 유지하고, JSON 깊은 복제본의 저장을 끝낸 뒤에만 교체합니다.
 func (s *Store) UpdateAtomic(fn func(st *State) error) error {
-	return s.updateAtomic(fn, stateAtomicIO{createTemp: os.CreateTemp, rename: os.Rename, syncDir: (*os.File).Sync})
+	return s.updateAtomic(fn, nil, defaultStateAtomicIO())
+}
+
+// UpdateAtomicWithRollback 은 fn 이 상태 밖(패치 내용 파일 등)에 남긴 부수 효과를
+// 실패 시 store 잠금을 쥔 채 되돌립니다. 잠금 해제 뒤에 정리하면 같은 ID 를 받은
+// 동시 요청이 커밋한 파일을 지울 수 있으므로 반드시 이 경로를 씁니다.
+// 디스크에 새 상태가 남았을 수 있는 불확실한 실패(errStateCommitUncertain)에는
+// 참조될 수 있는 파일을 지우지 않도록 rollback 을 부르지 않습니다.
+func (s *Store) UpdateAtomicWithRollback(fn func(st *State) error, rollback func()) error {
+	return s.updateAtomic(fn, rollback, defaultStateAtomicIO())
+}
+
+func defaultStateAtomicIO() stateAtomicIO {
+	return stateAtomicIO{createTemp: os.CreateTemp, rename: os.Rename, syncDir: (*os.File).Sync}
+}
+
+// errStateCommitUncertain 은 rename 뒤 복구가 확정되지 않아 디스크에 새 상태가
+// 남았을 수 있음을 뜻합니다. 메시지는 원래 오류를 그대로 보여 줍니다.
+var errStateCommitUncertain = errors.New("상태 커밋 여부 불확실")
+
+type uncertainCommitError struct{ err error }
+
+func (e uncertainCommitError) Error() string { return e.err.Error() }
+func (e uncertainCommitError) Unwrap() []error {
+	return []error{e.err, errStateCommitUncertain}
 }
 
 // stateAtomicIO는 rename 이후 directory fsync 실패까지 같은 경로로 재현하기 위한
@@ -257,9 +282,16 @@ type stateAtomicIO struct {
 	syncDir    func(*os.File) error
 }
 
-func (s *Store) updateAtomic(fn func(st *State) error, ops stateAtomicIO) error {
+func (s *Store) updateAtomic(fn func(st *State) error, rollback func(), ops stateAtomicIO) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if rollback != nil {
+		defer func() {
+			if err != nil && !errors.Is(err, errStateCommitUncertain) {
+				rollback()
+			}
+		}()
+	}
 	data, err := json.Marshal(s.st)
 	if err != nil {
 		return fmt.Errorf("상태 깊은 복제 직렬화 실패: %w", err)
@@ -353,11 +385,11 @@ func persistAtomicState(path string, data []byte, ops stateAtomicIO) error {
 		}
 		if restoreErr != nil {
 			keepBackup = backup != ""
-			return fmt.Errorf("상태 rename 후 directory fsync 실패 (%v), 이전 이름 복구도 실패 (%v); 디스크 상태를 확인해야 합니다. 이전 inode 백업=%q", commitErr, restoreErr, backup)
+			return uncertainCommitError{fmt.Errorf("상태 rename 후 directory fsync 실패 (%v), 이전 이름 복구도 실패 (%v); 디스크 상태를 확인해야 합니다. 이전 inode 백업=%q", commitErr, restoreErr, backup)}
 		}
 		backup = ""
 		if err := ops.syncDir(directory); err != nil {
-			return fmt.Errorf("상태 rename 후 directory fsync 실패 (%v); 이전 이름은 복구했으나 복구 directory fsync도 실패하여 전원 장애 후 지속성은 미확인: %w", commitErr, err)
+			return uncertainCommitError{fmt.Errorf("상태 rename 후 directory fsync 실패 (%v); 이전 이름은 복구했으나 복구 directory fsync도 실패하여 전원 장애 후 지속성은 미확인: %w", commitErr, err)}
 		}
 		return fmt.Errorf("상태 rename 후 directory fsync 실패; 이전 상태 복구·fsync 완료: %w", commitErr)
 	}
@@ -394,4 +426,10 @@ func (s *Store) save() error {
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+// deleteHost 는 호스트와 그 호스트 ID 에 묶인 MOK 등록 요청(평문 일회용 비밀번호)을 함께 지웁니다.
+func (st *State) deleteHost(id string) {
+	delete(st.Hosts, id)
+	delete(st.MOKRequests, id)
 }

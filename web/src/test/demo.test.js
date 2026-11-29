@@ -17,6 +17,35 @@ describe('격리된 개발 데이터 API', () => {
     first.body.hosts.length = 0;
     expect(store.handle('GET', '/api/status', {}, DEMO_TOKEN).body.hosts.length).toBe(6);
   });
+  it('호스트·키별 5자 MOK 비밀번호는 예약이 확인된 뒤 전용 조회에서만 제공한다', () => {
+    let sample = 0;
+    vi.spyOn(crypto, 'getRandomValues').mockImplementation(bytes => bytes.fill(++sample));
+    const api = fixture();
+    const passwords = [];
+    for (const [host, key] of [['demo-1-2', 'prod-2025'], ['demo-1-1', 'prod-2026']]) {
+      const path = '/api/signing/' + key + '/hosts/' + host + '/rollout-cert';
+      const credential = '/api/hosts/' + host + '/mok-password';
+      expect(api('POST', path).body.scheduled_hosts).toBe(1);
+      const awaiting = api('GET', credential).body;
+      expect(awaiting.status).toBe('awaiting_agent');
+      expect(awaiting).not.toHaveProperty('password');
+      api('GET', '/api/status');
+      const pending = api('GET', credential).body;
+      expect(pending).toMatchObject({ request_id: awaiting.request_id, key_id: key, status: 'pending' });
+      expect(pending.password).toMatch(/^[A-Z2-7]{5}$/);
+      expect(api('POST', path).status).toBe(409);
+      expect(api('GET', credential).body.password).toBe(pending.password);
+      passwords.push(pending.password);
+    }
+    const seeded = api('GET', '/api/hosts/demo-transition/mok-password').body.password;
+    expect(seeded).toMatch(/^[A-Z2-7]{5}$/);
+    passwords.push(seeded);
+    expect(new Set(passwords).size).toBe(passwords.length);
+    for (const password of passwords) {
+      expect(JSON.stringify(api('GET', '/api/status').body)).not.toContain(password);
+      expect(api('GET', '/api/audit').body).not.toContain(password);
+    }
+  });
   it('승인·관찰 시간·명시적 강제 승급과 가상 에이전트 적용을 재현한다', () => {
     const api = fixture();
     expect(api('POST', '/api/jobs/6/approve').status).toBe(200);

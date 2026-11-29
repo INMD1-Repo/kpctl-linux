@@ -30,7 +30,7 @@ func RunningBuildID(notes []byte) (string, error) {
 	return "", fmt.Errorf("running kernel GNU build ID unavailable")
 }
 
-func IdentifyKernel(abi, notesPath, distroPath, versionPath string) (*model.DistributionKernel, error) {
+func readDistroRelease(distroPath string) (map[string]string, error) {
 	if distroPath == "" {
 		distroPath = "/etc/os-release"
 	}
@@ -44,6 +44,14 @@ func IdentifyKernel(abi, notesPath, distroPath, versionPath string) (*model.Dist
 		if ok {
 			osinfo[key] = strings.Trim(val, "\"'")
 		}
+	}
+	return osinfo, nil
+}
+
+func IdentifyKernel(abi, notesPath, distroPath, versionPath string) (*model.DistributionKernel, error) {
+	osinfo, err := readDistroRelease(distroPath)
+	if err != nil {
+		return nil, err
 	}
 	if osinfo["ID"] == "ubuntu" {
 		if model.LTSForKernel(abi) == nil {
@@ -62,12 +70,6 @@ func IdentifyKernel(abi, notesPath, distroPath, versionPath string) (*model.Dist
 			return k, fmt.Errorf("unsupported Debian release")
 		}
 		cmd = exec.Command("dpkg-query", "-W", "-f=${db:Status-Eflag}.${db:Status-Status} ${Package} ${Architecture} ${Version}", "linux-image-"+abi)
-	case "rocky":
-		if !model.RockyStable(osinfo["RELEASE_TYPE"], osinfo["VERSION"]) {
-			return k, fmt.Errorf("Rocky beta or prerelease is unsupported")
-		}
-		k.Release, _, _ = strings.Cut(k.Release, ".")
-		cmd = exec.Command("rpm", "-q", "kernel-core-"+abi, "--qf", "%{NAME} %{ARCH} %{EPOCHNUM} %{VERSION}-%{RELEASE}\\n")
 	default:
 		return k, fmt.Errorf("unsupported distribution %q", k.Distro)
 	}
@@ -76,15 +78,11 @@ func IdentifyKernel(abi, notesPath, distroPath, versionPath string) (*model.Dist
 		return k, fmt.Errorf("official running kernel package lookup: %w", err)
 	}
 	f := strings.Fields(string(data))
-	if k.Distro == "debian" {
-		if len(f) != 4 || f[0] != "ok.installed" || f[1] != "linux-image-"+abi || f[2] != "amd64" {
-			return k, fmt.Errorf("expected installed Debian linux-image-%s:amd64", abi)
-		}
-		if !strings.Contains(" "+readTrim(versionPath)+" ", " Debian "+f[3]+" ") {
-			return k, fmt.Errorf("running Debian build differs from installed package %s; boot the matching official kernel", f[3])
-		}
-	} else if len(f) != 4 || f[0] != "kernel-core" || f[1] != "x86_64" || f[2] != "0" {
-		return k, fmt.Errorf("expected Rocky kernel-core.x86_64")
+	if len(f) != 4 || f[0] != "ok.installed" || f[1] != "linux-image-"+abi || f[2] != "amd64" {
+		return k, fmt.Errorf("expected installed Debian linux-image-%s:amd64", abi)
+	}
+	if !strings.Contains(" "+readTrim(versionPath)+" ", " Debian "+f[3]+" ") {
+		return k, fmt.Errorf("running Debian build differs from installed package %s; boot the matching official kernel", f[3])
 	}
 	k.Version = f[3]
 	notes, err := os.ReadFile(filepath.Clean(notesPath))

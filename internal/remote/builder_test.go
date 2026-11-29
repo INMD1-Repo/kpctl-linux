@@ -168,12 +168,12 @@ echo "기타 출력"
 	}
 	sshBin, scpBin := fakeTools(t)
 	var steps []string
-	s := &Session{SSH: &SSH{SSHBin: sshBin, SCPBin: scpBin}, Target: "build-rocky10",
+	s := &Session{SSH: &SSH{SSHBin: sshBin, SCPBin: scpBin}, Target: "build-debian12",
 		Facts: Facts{UID: "0"}, OnStep: func(_, m string) { steps = append(steps, m) }}
-	track := "native__rocky__10__amd64__6.12.0-264.21.1.el10_3.x86_64__6.12.0-264.21.1.el10_3__" + strings.Repeat("a", 40)
+	track := "native__debian__12__amd64__6.1.0-57-amd64__6.1.192-3__" + strings.Repeat("a", 40)
 	err := s.InstallNativeBuilder(&Bundle{Dir: bundle}, NativeBuilderInstallOptions{
-		ControllerURL: "https://ctl.example:8443", Worker: []byte(`{"builder":"build-rocky10"}`), Token: "native-secret-token-0123", CAFile: ca,
-		Targets:   []NativeTarget{{ABI: "6.12.0-264.21.1.el10_3.x86_64", Track: track}, {ABI: "6.12.0-265.1.1.el10_3.x86_64"}},
+		ControllerURL: "https://ctl.example:8443", Worker: []byte(`{"builder":"build-debian12"}`), Token: "native-secret-token-0123", CAFile: ca,
+		Targets:   []NativeTarget{{ABI: "6.1.0-57-amd64", Track: track}, {ABI: "6.1.0-58-amd64"}},
 		SetupArgs: []string{"--jobs", "4"},
 	})
 	if err != nil {
@@ -184,8 +184,8 @@ echo "기타 출력"
 		t.Fatal(err)
 	}
 	got := string(out)
-	for _, want := range []string{`worker={"builder":"build-rocky10"}`, "wmode=600", "token=native-secret-token-0123", "tmode=600", "ca=CA", "driver=ok",
-		"--jobs 4 --target 6.12.0-264.21.1.el10_3.x86_64=" + track + " --target 6.12.0-265.1.1.el10_3.x86_64"} {
+	for _, want := range []string{`worker={"builder":"build-debian12"}`, "wmode=600", "token=native-secret-token-0123", "tmode=600", "ca=CA", "driver=ok",
+		"--jobs 4 --target 6.1.0-57-amd64=" + track + " --target 6.1.0-58-amd64"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("setup-native-builder.sh 기록에 %q 없음:\n%s", want, got)
 		}
@@ -251,22 +251,19 @@ func writeFlavorBundle(t *testing.T, root, flavor, marker string) string {
 func TestOpenBuilderBundleFlavors(t *testing.T) {
 	root := t.TempDir()
 	ub := writeFlavorBundle(t, root, FlavorUbuntu, FlavorUbuntu)
-	rk := writeFlavorBundle(t, root, FlavorRocky, FlavorRocky)
+	rk := writeFlavorBundle(t, root, FlavorDebian, FlavorDebian)
 	bs, err := OpenBuilderBundle(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(bs.Flavors(), ","); got != "ubuntu,rocky" || bs.Arch == "" {
+	if got := strings.Join(bs.Flavors(), ","); got != "ubuntu,debian" || bs.Arch == "" {
 		t.Fatalf("Flavors=%s Arch=%q", got, bs.Arch)
 	}
 	if b, err := bs.Flavor(FlavorUbuntu); err != nil || b.Dir != ub {
 		t.Errorf("ubuntu: %v %v", b, err)
 	}
-	if b, err := bs.Flavor(FlavorRocky); err != nil || b.Dir != rk {
-		t.Errorf("rocky: %v %v", b, err)
-	}
-	if _, err := bs.Flavor(FlavorDebian); err == nil || !strings.Contains(err.Error(), "Debian 전용 묶음(debian/)") {
-		t.Errorf("debian 묶음이 없는데 err=%v", err)
+	if b, err := bs.Flavor(FlavorDebian); err != nil || b.Dir != rk {
+		t.Errorf("debian: %v %v", b, err)
 	}
 
 	// Ubuntu 묶음에는 네이티브 빌더 파일이, 네이티브 묶음에는 Ubuntu 전용 파일이 없어야 합니다 (서로 영향 없음)
@@ -289,8 +286,8 @@ func TestOpenBuilderBundleFlavors(t *testing.T) {
 func TestOpenBuilderBundleRejects(t *testing.T) {
 	// 표식이 다른 종류
 	root := t.TempDir()
-	writeFlavorBundle(t, root, FlavorDebian, FlavorRocky)
-	if _, err := OpenBuilderBundle(root); err == nil || !strings.Contains(err.Error(), `"rocky" 입니다 ("debian" 여야 함)`) {
+	writeFlavorBundle(t, root, FlavorDebian, FlavorUbuntu)
+	if _, err := OpenBuilderBundle(root); err == nil || !strings.Contains(err.Error(), `"ubuntu" 입니다 ("debian" 여야 함)`) {
 		t.Errorf("표식 불일치: %v", err)
 	}
 	// 파일 빠짐
@@ -317,7 +314,7 @@ func TestOpenBuilderBundleRejects(t *testing.T) {
 }
 
 func TestFactsBuilderFlavor(t *testing.T) {
-	for distro, want := range map[string]string{"ubuntu": FlavorUbuntu, "debian": FlavorDebian, "rocky": FlavorRocky, "almalinux": "", "": ""} {
+	for distro, want := range map[string]string{"ubuntu": FlavorUbuntu, "debian": FlavorDebian, "almalinux": "", "": ""} {
 		if got := (Facts{Distro: distro}).BuilderFlavor(); got != want {
 			t.Errorf("%q → %q, want %q", distro, got, want)
 		}

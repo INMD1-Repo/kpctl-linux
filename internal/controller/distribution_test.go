@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,8 +57,6 @@ func TestDistributionReleaseFlow(t *testing.T) {
 	for _, tc := range []struct{ d, r, abi, v, fpr string }{
 		{"debian", "12", "6.1.0-57-amd64", "6.1.192-3", "05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0"},
 		{"debian", "13", "6.12.118+deb13-amd64", "6.12.118-1", "5E04A1E3223A19A20706E20F9904613D4CCE68C6"},
-		{"rocky", "9", "5.14.0-741.27.1.el9_9.x86_64", "5.14.0-741.27.1.el9_9", "21CB256AE16FC54C6E652949702D426D350D275D"},
-		{"rocky", "10", "6.12.0-264.21.1.el10_3.x86_64", "6.12.0-264.21.1.el10_3", "FC226859C0860BF0DDB95B085B106C736FEDFC85"},
 	} {
 		t.Run(tc.d+tc.r, func(t *testing.T) {
 			s := newAutoServer(t, AutoRollout{})
@@ -80,10 +79,6 @@ func TestDistributionReleaseFlow(t *testing.T) {
 			}
 			post("/api/builder/kernels/"+track+"/upstream", model.UpstreamReport{LatestTag: "Ubuntu-6.8.0-90.90"}, 400)
 			fixed := &model.FixedRelease{ABI: tc.abi, Version: tc.v + "+deb" + tc.r + "u1", Revision: strings.Repeat("a", 40), SourceSHA256: strings.Repeat("2", 64), PackageSHA256: strings.Repeat("3", 64), Signer: tc.fpr}
-			if tc.d == "rocky" {
-				fixed.Version = strings.Replace(tc.v, ".1.el", ".2.el", 1)
-				fixed.ABI = fixed.Version + ".x86_64"
-			}
 			if tc.r == "13" {
 				post("/api/builder/kernels/"+track+"/discovered", model.DiscoveredRequest{}, 409)
 				if got := post("/api/builder/next", model.NextJobRequest{NativeTrack: track, Builder: "trixie"}, 409); !strings.Contains(got, "trixie-security") {
@@ -438,10 +433,10 @@ func TestIncrementalCandidateConcurrencyAndIndependentPaths(t *testing.T) {
 
 func TestReviewedCandidatePolling(t *testing.T) {
 	s := newAutoServer(t, AutoRollout{})
-	k := model.DistributionKernel{Distro: "rocky", Release: "10", Arch: "amd64", ABI: "6.12.0-1.el10.x86_64", Version: "6.12.0-1.el10", BuildID: strings.Repeat("1", 40)}
+	k := model.DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-56-amd64", Version: "6.1.186-1", BuildID: strings.Repeat("1", 40)}
 	track := k.Track()
-	base := model.DistributionProof{Track: track, Revision: strings.Repeat("2", 40), SourceSHA256: strings.Repeat("3", 64), PackageSHA256: strings.Repeat("4", 64), Signer: "FC226859C0860BF0DDB95B085B106C736FEDFC85"}
-	fixed := model.FixedRelease{ABI: "6.12.0-2.el10.x86_64", Version: "6.12.0-2.el10", Revision: strings.Repeat("a", 40), SourceSHA256: strings.Repeat("5", 64), PackageSHA256: strings.Repeat("6", 64), Signer: base.Signer}
+	base := model.DistributionProof{Track: track, Revision: strings.Repeat("2", 40), SourceSHA256: strings.Repeat("3", 64), PackageSHA256: strings.Repeat("4", 64), Signer: "05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0"}
+	fixed := model.FixedRelease{ABI: "6.1.0-57-amd64", Version: "6.1.187-1", Revision: strings.Repeat("a", 40), SourceSHA256: strings.Repeat("5", 64), PackageSHA256: strings.Repeat("6", 64), Signer: base.Signer}
 	delta := "diff --git a/fs/x.c b/fs/x.c\n--- a/fs/x.c\n+++ b/fs/x.c\n@@ -1 +1 @@\n-old\n+new\n"
 	id := fmt.Sprintf("%s/%x", fixed.Revision, sha256.Sum256([]byte(delta)))
 	dir := filepath.Join(s.cfg.DataDir, "distribution-proofs")
@@ -468,7 +463,7 @@ func TestReviewedCandidatePolling(t *testing.T) {
 	installFixedReceipt(t, dir, track, &fixed)
 	child := fixed
 	child.Revision = strings.Repeat("b", 40)
-	child.Version, child.ABI = "6.12.0-3.el10", "6.12.0-3.el10.x86_64"
+	child.Version, child.ABI = "6.1.188-1", "6.1.0-58-amd64"
 	installFixedReceipt(t, dir, track, &child)
 	installCandidateReceipt(t, dir, base, child, []byte(strings.ReplaceAll(delta, "+new", "+newer")), id)
 	poll(false, 204)
@@ -505,8 +500,6 @@ func TestDistributionAutoPinAndDiscoveryFlow(t *testing.T) {
 		name, distro, rel, baseABI, baseVer, fixedABI, fixedVer, signer string
 	}{
 		{"debian12", "debian", "12", "6.1.0-57-amd64", "6.1.192-1", "6.1.0-58-amd64", "6.1.192-2", "05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0"},
-		{"rocky9", "rocky", "9", "5.14.0-741.24.1.el9_9.x86_64", "5.14.0-741.24.1.el9_9", "5.14.0-741.27.1.el9_9.x86_64", "5.14.0-741.27.1.el9_9", "21CB256AE16FC54C6E652949702D426D350D275D"},
-		{"rocky10", "rocky", "10", "6.12.0-264.20.1.el10_3.x86_64", "6.12.0-264.20.1.el10_3", "6.12.0-264.21.1.el10_3.x86_64", "6.12.0-264.21.1.el10_3", "FC226859C0860BF0DDB95B085B106C736FEDFC85"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newAutoServer(t, AutoRollout{})
@@ -578,4 +571,70 @@ func TestDistributionAutoPinAndDiscoveryFlow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// 자동 핀: 정규화되지 않은 CVE 표기도 저장한 핀(정규화)과 같게 비교되어야 하고,
+// 이미 있는 candidate-proof 가 다르면 덮어쓰지 않고 409 로 거부하며 패치 파일·ID 를 남기지 않습니다.
+func TestDistributionAutoPinCVENormalizationAndPinConflict(t *testing.T) {
+	setup := func(t *testing.T) (*Server, string, model.FixedRelease, model.DistributionProof, string) {
+		s := newAutoServer(t, AutoRollout{})
+		k := model.DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-57-amd64", Version: "6.1.192-1", BuildID: strings.Repeat("1", 40)}
+		track := k.Track()
+		base := model.DistributionProof{Track: track, Revision: strings.Repeat("2", 40), SourceSHA256: strings.Repeat("3", 64), PackageSHA256: strings.Repeat("4", 64), Signer: "05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0"}
+		fixed := model.FixedRelease{ABI: "6.1.0-58-amd64", Version: "6.1.192-2", Revision: strings.Repeat("a", 40), SourceSHA256: strings.Repeat("5", 64), PackageSHA256: strings.Repeat("6", 64), Signer: base.Signer}
+		baseJSON, _ := json.Marshal(base)
+		callAPI(t, s, "POST", "/api/distribution-proofs/base", string(baseJSON), 200)
+		callAPI(t, s, "POST", "/api/settings", `{"native_auto_pin":true}`, 200)
+		return s, track, fixed, base, "diff --git a/fs/x.c b/fs/x.c\n--- a/fs/x.c\n+++ b/fs/x.c\n@@ -1 +1 @@\n-old\n+new\n"
+	}
+	discover := func(base model.DistributionProof, fixed model.FixedRelease, delta string) string {
+		req, _ := json.Marshal(model.DiscoveredRequest{
+			ReviewedBase: &base, AutoPin: true, ExpectedActive: []string{},
+			Patches: []model.DiscoveredPatch{{Commit: fixed.Revision, FixedRelease: &fixed, Content: delta, Title: "fix (fs/x.c)",
+				CVEs: []string{"cve-2026-0002, CVE-2026-0001", "CVE-2026-0001"}}},
+		})
+		return string(req)
+	}
+
+	t.Run("raw CVEs accepted", func(t *testing.T) {
+		s, track, fixed, base, delta := setup(t)
+		callBuilderAPI(t, s, "POST", "/api/builder/kernels/"+track+"/discovered", discover(base, fixed, delta), 200)
+		s.store.View(func(st *State) {
+			if len(st.Patches) != 1 || !slices.Equal(st.Patches[0].CVEs, []string{"CVE-2026-0001", "CVE-2026-0002"}) {
+				t.Fatalf("patch CVEs: %+v", st.Patches)
+			}
+		})
+		if _, err := os.Stat(s.patchFile("p" + leftPad(1))); err != nil {
+			t.Fatalf("committed patch file missing: %v", err)
+		}
+		// 같은 내용으로 다시 설치하면 충돌이 아님 (멱등)
+		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(delta)))
+		if err := s.installAutoCandidatePins(base, fixed, []string{"fs/x.c"}, []string{"CVE-2026-0001", "CVE-2026-0002"}, "", "fix (fs/x.c)", sum); err != nil {
+			t.Fatalf("identical pin reinstall: %v", err)
+		}
+	})
+
+	t.Run("conflicting pin rejected", func(t *testing.T) {
+		s, track, fixed, base, delta := setup(t)
+		sum := fmt.Sprintf("%x", sha256.Sum256([]byte(delta)))
+		pinPath := filepath.Join(s.cfg.DataDir, "distribution-proofs", track, fixed.Revision, sum+".json")
+		operator := model.DistributionCandidateProof{Base: base, Fixed: fixed, Paths: []string{"fs/x.c"}, CVEs: []string{"CVE-2026-9999"},
+			SHA256: sum, CandidateID: fixed.Revision + "/" + sum, Title: "operator reviewed"}
+		if err := writeProofAtomic(pinPath, operator); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.ReadFile(pinPath)
+		callBuilderAPI(t, s, "POST", "/api/builder/kernels/"+track+"/discovered", discover(base, fixed, delta), 409)
+		if after, _ := os.ReadFile(pinPath); string(after) != string(before) {
+			t.Fatalf("operator pin overwritten:\n%s", after)
+		}
+		s.store.View(func(st *State) {
+			if st.NextPatchID != 0 || len(st.Patches) != 0 || len(st.Jobs) != 0 {
+				t.Fatalf("ghost state: next=%d patches=%d jobs=%d", st.NextPatchID, len(st.Patches), len(st.Jobs))
+			}
+		})
+		if _, err := os.Stat(s.patchFile("p" + leftPad(1))); !os.IsNotExist(err) {
+			t.Fatalf("orphan patch file: %v", err)
+		}
+	})
 }

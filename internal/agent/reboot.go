@@ -23,9 +23,9 @@ func (a *Agent) bootID() string {
 }
 
 func (a *Agent) bootTarget() (*model.BootTarget, string) {
-	info, err := os.Stat(a.cfg.BootTargetPath)
+	info, err := os.Lstat(a.cfg.BootTargetPath)
 	if err != nil {
-		return nil, "다음 GA 커널 준비 필요 (kpctl-prepare-kernel)"
+		return nil, "다음 커널 준비 필요 (kpctl-prepare-kernel)"
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 || info.Size() > 8192 {
 		return nil, "커널 준비 기록의 권한·형식 오류"
@@ -43,13 +43,18 @@ func (a *Agent) bootTarget() (*model.BootTarget, string) {
 	}
 	target.ID = model.BootTargetID(target)
 	if !model.ValidBootTarget(a.kernelRelease(), &target) || model.IsHWESignature(a.kernelSignature()) {
-		return nil, "더 새로운 동일 계열 GA 커널이 필요합니다"
+		return nil, "동일 계열의 더 새로운 커널과 유효한 부팅 기록이 필요합니다"
 	}
-	files := map[string]string{filepath.Join(a.cfg.BootDir, "vmlinuz-"+target.Kernel): target.ImageSHA256, filepath.Join(a.cfg.BootDir, "initrd.img-"+target.Kernel): target.InitrdSHA256, filepath.Join(a.cfg.BootDir, "config-"+target.Kernel): target.ConfigSHA256, a.cfg.GrubConfig: target.GrubSHA256}
-	for path, want := range files {
-		sum, err := fileSHA256(path)
-		if err != nil || sum != want {
-			return nil, "준비된 커널·initrd·GRUB 파일 변경: " + filepath.Base(path)
+	if (a.distribution != nil) != (target.Track != "") {
+		return nil, "배포판 트랙이 다릅니다"
+	}
+	if err := a.verifyBootFiles(target); err != nil {
+		return nil, err.Error()
+	}
+	if target.Track != "" {
+		k, _ := model.DistributionTrack(target.Track)
+		if err := a.targetImageCheck.verifyFile(&k, filepath.Join(a.cfg.BootDir, "vmlinuz-"+target.Kernel)); err != nil {
+			return nil, err.Error()
 		}
 	}
 	grub, err := os.ReadFile(a.cfg.GrubConfig)
@@ -57,13 +62,29 @@ func (a *Agent) bootTarget() (*model.BootTarget, string) {
 		return nil, err.Error()
 	}
 	parts := strings.Split(target.Entry, ">")
-	if len(parts) != 2 || !strings.Contains(string(grub), "'"+parts[0]+"'") || !strings.Contains(string(grub), "'"+parts[1]+"'") || !strings.Contains(string(grub), `set default="${saved_entry}"`) {
+	if len(parts) != 2 || !strings.Contains(string(grub), "'"+parts[0]+"'") || !strings.Contains(string(grub), "'"+parts[1]+"'") {
 		return nil, "검증한 GRUB 부팅 항목을 찾을 수 없습니다"
+	}
+	if !strings.Contains(string(grub), `set default="${saved_entry}"`) {
+		return nil, "GRUB 기본 부팅 항목 설정이 다릅니다"
 	}
 	if saved, err := a.grubField("saved_entry"); err != nil || saved != target.FallbackEntry {
 		return nil, "현재 커널의 기본 부팅 항목이 고정되지 않았습니다"
 	}
 	return &target, ""
+}
+
+func (a *Agent) verifyBootFiles(t model.BootTarget) error {
+	boot := a.cfg.BootDir
+	initrd := "initrd.img-" + t.Kernel
+	files := map[string]string{filepath.Join(boot, "vmlinuz-"+t.Kernel): t.ImageSHA256, filepath.Join(boot, "config-"+t.Kernel): t.ConfigSHA256, a.cfg.GrubConfig: t.GrubSHA256}
+	files[filepath.Join(boot, initrd)] = t.InitrdSHA256
+	for path, want := range files {
+		if sum, err := fileSHA256(path); err != nil || sum != want {
+			return fmt.Errorf("준비된 커널·initrd·GRUB 파일 변경: %s", filepath.Base(path))
+		}
+	}
+	return nil
 }
 
 func (a *Agent) clearBootChoice() error {
@@ -117,7 +138,7 @@ func (a *Agent) reconcileBootChoice(resp model.ReportResponse) error {
 		if result == nil || result.ID != p.ID {
 			return nil
 		}
-		if result.Status == "booted" && a.kernelRelease() == p.Target.Kernel && model.SignatureVersion(a.kernelSignature()) == p.Target.PackageVersion {
+		if result.Status == "booted" && p.Target.MatchesBoot(model.HostStatus{Kernel: a.kernelRelease(), KernelSignature: a.kernelSignature(), Distribution: a.distribution, IdentityError: a.identityError}) {
 			stage, err := os.OpenFile(a.cfg.KernelPrepareLock, os.O_CREATE|os.O_RDWR, 0600)
 			if err != nil {
 				return err
@@ -126,11 +147,8 @@ func (a *Agent) reconcileBootChoice(resp model.ReportResponse) error {
 			if err := syscall.Flock(int(stage.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 				return fmt.Errorf("디스크 커널 준비 중에는 기본 부팅 확정을 보류합니다: %w", err)
 			}
-			for path, want := range map[string]string{filepath.Join(a.cfg.BootDir, "vmlinuz-"+p.Target.Kernel): p.Target.ImageSHA256, filepath.Join(a.cfg.BootDir, "initrd.img-"+p.Target.Kernel): p.Target.InitrdSHA256, filepath.Join(a.cfg.BootDir, "config-"+p.Target.Kernel): p.Target.ConfigSHA256, a.cfg.GrubConfig: p.Target.GrubSHA256} {
-				sum, err := fileSHA256(path)
-				if err != nil || sum != want {
-					return fmt.Errorf("부팅 후 준비 파일 변경으로 기본 커널을 확정하지 못했습니다")
-				}
+			if err := a.verifyBootFiles(p.Target); err != nil {
+				return err
 			}
 			if err := a.clearBootChoice(); err != nil {
 				return err
@@ -310,7 +328,7 @@ func (a *Agent) maybeReboot(approval *model.RebootApproval) {
 		locks = append(locks, f)
 		lock := syscall.Flock_t{Type: syscall.F_WRLCK, Whence: 0}
 		if err = syscall.FcntlFlock(f.Fd(), syscall.F_SETLK, &lock); err != nil {
-			fail(fmt.Errorf("APT/dpkg 작업이 진행 중입니다"))
+			fail(fmt.Errorf("패키지 관리자 잠금을 획득할 수 없습니다 (%s): %w", path, err))
 			return
 		}
 	}

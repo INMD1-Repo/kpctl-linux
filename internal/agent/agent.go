@@ -25,18 +25,19 @@ import (
 const retryAfterFailure = 10 * time.Minute
 
 type Agent struct {
-	imageCheck      KernelImageCheck
-	identityError   string
-	distribution    *model.DistributionKernel
-	cfg             *Config
-	c               *client.Client
-	st              *localState
-	lastErr         string // 다음 보고에 실어 보낼 오류
-	securityWarning string // 인증서 수집 오류는 패치 적용 오류와 분리
-	prepareDone     <-chan kernelPrepareResult
-	prepareCancel   context.CancelFunc
-	prepareCtx      context.Context
-	prepareRun      func(context.Context, string) error // 테스트에서는 시스템 설치 명령을 대신함
+	imageCheck       KernelImageCheck
+	targetImageCheck KernelImageCheck
+	identityError    string
+	distribution     *model.DistributionKernel
+	cfg              *Config
+	c                *client.Client
+	st               *localState
+	lastErr          string // 다음 보고에 실어 보낼 오류
+	securityWarning  string // 인증서 수집 오류는 패치 적용 오류와 분리
+	prepareDone      <-chan kernelPrepareResult
+	prepareCancel    context.CancelFunc
+	prepareCtx       context.Context
+	prepareRun       func(context.Context, string) error // 테스트에서는 시스템 설치 명령을 대신함
 }
 
 func New(cfg *Config) (*Agent, error) {
@@ -61,7 +62,7 @@ func (a *Agent) refreshIdentity(startup bool) error {
 	var err error
 	a.distribution, err = IdentifyKernel(current, filepath.Join(cfg.SysfsRoot, "kernel/notes"), cfg.DistroReleasePath, filepath.Join(cfg.ProcDir, "sys/kernel/version"))
 	if err == nil && a.distribution != nil {
-		err = a.imageCheck.Verify(a.distribution, cfg.BootDir, "/lib/modules")
+		err = a.imageCheck.Verify(a.distribution, cfg.BootDir)
 	}
 
 	a.identityError = ""
@@ -89,7 +90,7 @@ func (a *Agent) refreshIdentity(startup bool) error {
 			return err
 		}
 	}
-	if p := a.st.KernelPrepare; startup && a.distribution == nil && p != nil && p.State == "preparing" {
+	if p := a.st.KernelPrepare; startup && p != nil && p.State == "preparing" {
 		if target, _ := a.bootTarget(); target != nil {
 			p.State, p.Error, p.NextAttemptAt = "prepared", "", time.Time{}
 		} else {
@@ -142,7 +143,7 @@ func (a *Agent) cycle(allowPrepare bool) error {
 	} else if a.prepareCancel != nil {
 		a.prepareCancel()
 	}
-	if !blocked && a.distribution == nil {
+	if !blocked || a.st.PendingReboot != nil {
 		if err := a.expireBootChoice(); err != nil {
 			a.lastErr = err.Error()
 			return err
@@ -167,6 +168,9 @@ func (a *Agent) cycle(allowPrepare bool) error {
 	// 공개 인증서를 먼저 확인해 현재 MOK 등록 상태로 목표를 다시 받습니다.
 	// 등록 예약을 처리한 주기에는 재부팅 승인 실행 경로로 들어가지 않습니다.
 	if blocked {
+		if a.st.PendingReboot != nil && a.bootID() != a.st.PendingReboot.FromBootID {
+			return a.reconcileBootChoice(resp)
+		}
 		return nil
 	}
 	importRequested := resp.MOKImport != nil
@@ -187,12 +191,6 @@ func (a *Agent) cycle(allowPrepare bool) error {
 		return nil
 	}
 
-	if a.distribution != nil {
-		if changed := a.apply(resp.Desired); changed {
-			_, err = a.report()
-		}
-		return err
-	}
 	if err := a.reconcileBootChoice(resp); err != nil {
 		a.lastErr = err.Error()
 		return err
@@ -237,7 +235,7 @@ func (a *Agent) report() (model.ReportResponse, error) {
 	var resp model.ReportResponse
 	var target *model.BootTarget
 	var problem string
-	if a.identityError == "" && a.distribution == nil {
+	if a.identityError == "" && a.distribution.BuildBlock() == "" {
 		target, problem = a.bootTarget()
 	}
 	security := a.securityStatus()
@@ -260,6 +258,7 @@ func (a *Agent) report() (model.ReportResponse, error) {
 	err := a.c.Do("POST", "/api/agent/report", model.ReportRequest{
 		Status: model.HostStatus{
 			Distribution:      a.distribution,
+			CanPrepareNative:  a.distribution != nil && a.distribution.BuildBlock() == "" && a.identityError == "",
 			IdentityError:     a.identityError,
 			ModuleSHA256:      moduleSHA,
 			Kernel:            a.kernelRelease(),
@@ -284,7 +283,8 @@ func (a *Agent) report() (model.ReportResponse, error) {
 		},
 		LastRebootID:   a.st.LastRebootID,
 		RebootError:    a.st.RebootError,
-		AutoImportCert: a.cfg.MOKAutoImport,
+		AutoImportCert: a.cfg.MOKAutoImport != nil && *a.cfg.MOKAutoImport,
+		ManualMOK:      a.cfg.MOKAutoImport != nil && !*a.cfg.MOKAutoImport,
 	}, &resp)
 	return resp, err
 }

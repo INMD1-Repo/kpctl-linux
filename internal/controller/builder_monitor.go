@@ -73,6 +73,10 @@ func (s *Server) handleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, err)
 		return
 	}
+	if reason := model.KernelBuildBlock(req.NativeTrack); reason != "" {
+		writeErr(w, fail(http.StatusConflict, "%s", reason))
+		return
+	}
 	if strings.TrimSpace(req.Builder) == "" || len(req.Builder) > 128 || strings.ContainsAny(req.Builder, "/\\\r\n") ||
 		len(req.Log) > model.BuilderLogLimit || len(req.JobLog) > model.BuilderLogLimit || len(req.Activity.Message) > 4096 || len(req.Maintenance) > 4096 {
 		writeErr(w, fail(http.StatusBadRequest, "빌드 서버 이름이나 상태·로그 크기가 잘못됐습니다"))
@@ -86,7 +90,7 @@ func (s *Server) handleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) 
 	err := s.store.Update(func(st *State) error {
 		// A native oneshot sends an empty idle heartbeat between timer runs.
 		// Keep the previous compiler output available until the next activity.
-		keepLog := req.Environment == "distribution" && req.Activity.Phase == "idle" && req.Log == ""
+		keepLog := req.Environment == "distribution" && (req.Activity.Phase == "idle" || req.Activity.Phase == "polling") && req.Log == ""
 		if !keepLog {
 			if err := saveLiveLog(s.builderLogFile(req.Builder), req.Log); err != nil {
 				return err
@@ -140,7 +144,7 @@ func (s *Server) handleBuilderDetail(w http.ResponseWriter, r *http.Request, who
 			readErr = err
 			return
 		}
-		body = mustJSON(model.BuilderDetail{Builder: b, Log: string(data)})
+		body = mustJSON(model.BuilderDetail{Now: time.Now(), Builder: b, Log: string(data)})
 	})
 	if readErr != nil {
 		writeErr(w, readErr)

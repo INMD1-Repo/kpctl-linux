@@ -141,82 +141,9 @@ class NativeArchive(unittest.TestCase):
                     profile={k:v for k,v in plan.items() if k not in ("revision","version","abi")}
                     scan=root/"discovery"
                     scan.mkdir()
-                    self.assertEqual(list(ni.discover(profile,root/"cache",scan,False,4)), [plan])
+                    self.assertEqual(list(ni.discover(profile,root/"cache",scan,False)), [plan])
                     inputs = ni.prepare(plan, root/"inputs", root/"cache")
                 self.assertEqual((inputs["source"]/"init/main.c").read_text(), "int sample = 1;\n")
                 self.assertEqual(inputs["proof"]["signer"], self.fpr)
                 self.assertEqual(inputs["proof"]["revision"], plan["revision"])
                 self.assertIn(f"__{abi}__{version}__", inputs["proof"]["track"])
-
-    @unittest.skipUnless(all(shutil.which(t) for t in ("gpg", "cc", "rpmbuild", "rpmkeys", "cpio", "rpm2cpio", "rpmsign")), "RPM archive tools required")
-    def test_rocky_signed_srpm_spec_lookaside_and_packages(self):
-        for rel, base, release in (("9", "5.14.0", "741.27.1.el9_9"), ("10", "6.12.0", "264.21.1.el10_3")):
-            with self.subTest(release=rel):
-                ver = base+"-"+release
-                abi = ver+".x86_64"
-                root = self.root/rel
-                src = root/"kernel-src"
-                self.source_tree(src)
-                write(src/f"configs/kernel-{base}-x86_64.config", 'CONFIG_SYSTEM_TRUSTED_KEYS=""\n')
-                shutil.copy(self.elf, src/"sample.elf")
-                sources = root/"SOURCES"
-                sources.mkdir()
-                tarball = sources/"fixture.tar.xz"
-                subprocess_ok("tar", "-C", root, "-cJf", tarball, src.name)
-                spec = root/"SPECS/kernel.spec"
-                header = f"""Name: kernel
-Version: {base}
-Release: {release.split('.el')[0]}%{{?dist}}
-Summary: Local fixture
-License: MIT
-Source0: fixture.tar.xz
-%description
-Archive verification fixture.
-"""
-                files = {
-                    "kernel-core": [(f"/lib/modules/{abi}/vmlinuz", "sample.elf")],
-                    "kernel-devel": [(f"/usr/src/kernels/{abi}/Module.symvers", "Kbuild")],
-                    "kernel-modules-core": [(f"/lib/modules/{abi}/config", "config"), (f"/lib/modules/{abi}/test.ko", "sample.elf")],
-                    "kernel-debuginfo": [(f"/usr/lib/debug/lib/modules/{abi}/vmlinux", "sample.elf")],
-                }
-                ctl = header
-                for name in files:
-                    ctl += f"\n%package -n {name}\nSummary: Offline fixture\n%description -n {name}\nOnly a package fixture.\n"
-                ctl += '\n%prep\n%setup -q -n kernel-src\nsed -i s/0/1/g init/main.c\n%install\necho CONFIG_LIVEPATCH=y > config\n'
-                ctl += "cat configs/kernel-"+base+"-x86_64.config >> config\n"
-                for paths in files.values():
-                    for name, file in paths:
-                        ctl += f"install -Dm644 {file} %{{buildroot}}{name}\n"
-                for name, paths in files.items():
-                    ctl += f"\n%files -n {name}\n"+"\n".join(path for path, _ in paths)+"\n"
-                write(spec, ctl)
-                dist = ".el"+release.split(".el")[1]
-                subprocess_ok("rpmbuild", "-ba", "--define", "_topdir "+str(root), "--define", "dist "+dist,
-                              "--define", "debug_package %{nil}", "--define", "__os_install_post %{nil}", spec)
-                repo = root/"git"
-                write(repo/"SPECS/kernel.spec", spec.read_bytes())
-                write(repo/".kernel.metadata", ni.digest(tarball)+"  SOURCES/fixture.tar.xz\n")
-                key = write(root/"key.asc", subprocess.check_output([*self.gpg, "--armor", "--export"]))
-                plan = dict(distro="rocky", release=rel, suite="BaseOS", abi=abi, version=ver, keyring=str(key))
-                self.git_release(repo, plan, ni.ROCKY, f"patched/r{rel}/kernel-{ver}", "r"+rel)
-                cache = root/"cache"/("rocky"+rel)
-                routes = {"kernel": "BaseOS/source/tree", "kernel-core": "BaseOS/x86_64/os",
-                          "kernel-modules-core": "BaseOS/x86_64/os", "kernel-devel": "AppStream/x86_64/os",
-                          "kernel-debuginfo": "BaseOS/x86_64/debug/tree"}
-                for name, route in routes.items():
-                    f = root/"SRPMS"/f"kernel-{ver}.src.rpm" if name == "kernel" else root/"RPMS/x86_64"/f"{name}-{abi}.rpm"
-                    subprocess_ok("rpmsign", "--define", "_gpg_path "+str(self.keyhome), "--define", "_gpg_name "+self.fpr,
-                                  "--define", "_openpgp_sign_id "+self.fpr, "--addsign", f)
-                    write(cache/route/"Packages/k"/f.name, f.read_bytes())
-                # RPM commands, signatures, tag and source extraction are real.
-                # CI is allowed to run the miniature spec outside a Rocky OS.
-                with patch.dict(ni.KEYS, {rel:{self.fpr}}), patch.object(ni, "native_environment"):
-                    profile={k:v for k,v in plan.items() if k not in ("revision","version","abi")}
-                    scan=root/"discovery"
-                    scan.mkdir()
-                    self.assertEqual(list(ni.discover(profile,root/"cache",scan,False,4)), [plan])
-                    inputs = ni.prepare(plan, root/"inputs", root/"cache")
-                self.assertEqual((inputs["source"]/"init/main.c").read_text(), "int sample = 1;\n")
-                self.assertEqual(inputs["proof"]["signer"], self.fpr)
-                self.assertEqual(inputs["proof"]["revision"], plan["revision"])
-                self.assertIn(f"__{abi}__{ver}__", inputs["proof"]["track"])

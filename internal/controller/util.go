@@ -41,8 +41,15 @@ func fail(code int, format string, args ...any) error {
 
 const maxBody = 64 << 20 // 64MB (빌드 결과 모듈이 base64 로 들어오므로 넉넉하게)
 
+// maxSmallBody 는 미인증으로 도달하는 등록 같은 작은 요청의 본문 상한입니다.
+const maxSmallBody = 64 << 10 // 64KB
+
 func readJSON(r *http.Request, v any) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
+	return readJSONLimit(r, v, maxBody)
+}
+
+func readJSONLimit(r *http.Request, v any, limit int64) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	if err := dec.Decode(v); err != nil {
 		return fail(http.StatusBadRequest, "요청 JSON 해석 실패: %v", err)
 	}
@@ -111,6 +118,25 @@ func normalizeCVEs(in []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// maxHostnameLen 은 DNS 전체 이름 최대 길이(RFC 1035)입니다.
+const maxHostnameLen = 253
+
+// validHostname 은 등록 호스트명이 안전한 문자만 쓰는지 봅니다. 영문·숫자·'.'·'-'·'_'
+// 만 허용하고, 첫 글자는 '-'(명령 옵션 오인)나 '.' 일 수 없습니다. 공백·개행·제어문자와
+// 비ASCII 는 모두 거부되어 audit.log 줄 주입이 막힙니다.
+func validHostname(h string) bool {
+	if h == "" || len(h) > maxHostnameLen || h[0] == '-' || h[0] == '.' {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 // looksLikePatch 는 내용이 diff 형식처럼 보이는지 간단히 확인합니다.

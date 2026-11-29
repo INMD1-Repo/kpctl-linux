@@ -44,6 +44,7 @@ type Server struct {
 	background         sync.WaitGroup // 요청 뒤 따로 도는 확인(cordon 직후 VM 수 확인 등). 시험이 끝나기 전에 기다립니다.
 	auditMu            sync.Mutex
 	coverageMu         sync.Mutex
+	binCache           builderBinCache
 	coverage           *coverageCache
 	kernelInputsMu     sync.Mutex // 큰 입력 패키지의 중복 다운로드와 캐시 쓰기를 직렬화
 	kernelInputsClient *http.Client
@@ -74,6 +75,9 @@ func NewServer(cfg *Config) (*Server, error) {
 	}
 	if err := s.reviewUnpatchable(); err != nil {
 		return nil, fmt.Errorf("과거 시험 빌드 판정 재검토 실패: %w", err)
+	}
+	if err := s.configureManagedSigning(); err != nil {
+		return nil, fmt.Errorf("자동 모듈 서명 키 준비 실패: %w", err)
 	}
 	if err := s.initSigning(); err != nil {
 		return nil, err

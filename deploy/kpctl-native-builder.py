@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release-specific, unprivileged builder for Debian and Rocky Linux AMD64."""
+"""Release-specific, unprivileged builder for Debian AMD64."""
 import argparse
 import base64
 from contextlib import contextmanager, nullcontext
@@ -20,10 +20,11 @@ import tempfile
 import threading
 import urllib.request
 
-from native_inputs import digest, discover, DEBIAN, KEYS, ROCKY, SALSA, NoRedirect, public_module_cert, git, native_environment, prepare, require, run
+from native_inputs import digest, discover, DEBIAN, KEYS, SALSA, NoRedirect, public_module_cert, git, native_environment, prepare, require, run
 
 
 def require_build_target(plan):
+    require(plan["distro"] == "debian" and plan["release"] in DEBIAN, "unsupported distribution or release")
     require((plan["distro"], plan["release"]) != ("debian", "13"),
             "Debian 13 stock: identification and source research only (IBT=y, no CONFIG_KLP_BUILD). Install the official trixie-security linux-image-amd64 update and schedule a reboot.")
 
@@ -169,35 +170,20 @@ def compile_module(plan, inputs, version, patches, work):
     require(type(jobs) is int and 1 <= jobs <= 256, "invalid CPU budget")
     module = out / (name + ".ko")
     config = inputs["config"].read_text().splitlines()
-    in_tree = "CONFIG_KLP_BUILD=y" in config
     dirs = plan.get("build_dirs", [])
     vendor_certificate = None
-    if (in_tree or not dirs) and 'CONFIG_MODULE_SIG_KEY="certs/signing_key.pem"' in config:
-        # The default Kbuild target generates a new key. Supply the exact public
-        # certificate as a build input instead; .config and the running system
-        # keep the vendor key policy. No modules_install is performed.
-        vendor_certificate = source / "output/kpctl-vendor.pem"
-        trusted = source/"certs/rhel.pem" if 'CONFIG_SYSTEM_TRUSTED_KEYS="certs/rhel.pem"' in config else None
-        public_module_cert(inputs["debug"], vendor_certificate, trusted)
-        env["MAKEFLAGS"] += " CONFIG_MODULE_SIG_KEY=output/kpctl-vendor.pem"
-    if in_tree:
-        tool = source / "scripts/livepatch/klp-build"
-        require(tool.is_file(), "official kernel lacks configured klp-build tool")
-        shutil.copyfile(inputs["config"], source / ".config")
-        args = [tool, "-j", str(jobs), "-o", module]
-    else:
-        args = ["kpatch-build", "-j", str(jobs), "-s", source, "-a", plan["abi"], "-c", inputs["config"], "-v", inputs["debug"], "-n", name, "-o", out]
-        if not dirs and plan["distro"] == "debian" and 'CONFIG_MODULE_SIG_KEY="output/signing_key.pem"' in config:
-            # vmlinux's certs target reads this public certificate. No private
-            # key, modules_install, signing bypass or boot image is needed.
-            vendor_certificate = source / "output/signing_key.pem"
-            public_module_cert(inputs["debug"], vendor_certificate)
-        if dirs:
-            touched = bounded_directories(source, patches, dirs)
-            shutil.copyfile(inputs["symvers"], source / "Module.symvers")
-            args.extend(["-t", "modules_prepare"])
-            for directory in sorted(touched):
-                args.extend(["-t", directory + "/"])
+    args = ["kpatch-build", "-j", str(jobs), "-s", source, "-a", plan["abi"], "-c", inputs["config"], "-v", inputs["debug"], "-n", name, "-o", out]
+    if not dirs and plan["distro"] == "debian" and 'CONFIG_MODULE_SIG_KEY="output/signing_key.pem"' in config:
+        # vmlinux's certs target reads this public certificate. No private
+        # key, modules_install, signing bypass or boot image is needed.
+        vendor_certificate = source / "output/signing_key.pem"
+        public_module_cert(inputs["debug"], vendor_certificate)
+    if dirs:
+        touched = bounded_directories(source, patches, dirs)
+        shutil.copyfile(inputs["symvers"], source / "Module.symvers")
+        args.extend(["-t", "modules_prepare"])
+        for directory in sorted(touched):
+            args.extend(["-t", directory + "/"])
     for i, data in enumerate(patches):
         file = work / f"input-{i}.patch"
         file.write_bytes(data)
@@ -268,7 +254,7 @@ class NativeMonitor:
     def read_log(self):
         if self.compile_dir is None:
             return
-        # kpatch-build writes detailed compiler output under CACHEDIR on Debian 12 and Rocky 9.
+        # kpatch-build writes detailed compiler output under CACHEDIR on Debian 12.
         tails = []
         truncated = False
         for name in ("build.log", "cache/build.log"):
@@ -370,9 +356,9 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
         claim["can_collect_reviewed"] = True
         claim["can_auto_discover"] = True
     monitor = NativeMonitor(client, claim, plan.get("jobs", 2), work)
-    task = client.request("/api/builder/next", claim)
+    with monitor.running("polling", "컨트롤러 작업 조회 중"):
+        task = client.request("/api/builder/next", claim)
     if not task:
-        monitor.send()
         return
     if task.get("reviewed_candidates") or task.get("auto_discover"):
         require(can_collect and not task.get("job", {}).get("id"), "unexpected collection task")
@@ -404,10 +390,8 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
 
 def newer_version(distro, previous, fixed):
     # Call only after validating both package versions against the profile.
-    if distro == "debian":
-        return subprocess.run(["dpkg", "--compare-versions", previous, "lt", fixed]).returncode == 0
-    expression = '%{lua:print(rpm.vercmp("' + previous + '","' + fixed + '"))}'
-    return run("rpm", "--eval", expression) == "-1"
+    require(distro == "debian", "unsupported distribution")
+    return subprocess.run(["dpkg", "--compare-versions", previous, "lt", fixed]).returncode == 0
 
 
 def process_release(action, plan, base, fixed, *, work, cache, fetch, paths, cves, title,
@@ -492,17 +476,16 @@ def process_release(action, plan, base, fixed, *, work, cache, fetch, paths, cve
 
 
 def reviewed_plan(base, fixed):
-    suite = "BaseOS"
-    if base["distro"] == "debian":
-        stable = DEBIAN[base["release"]][0]
-        suite = next((s for s in (stable, stable + "-security") if fixed["signer"] in KEYS[s]), None)
-        require(suite, "no matching Debian suite for the reviewed signer")
+    require(base["distro"] == "debian", "unsupported distribution")
+    stable = DEBIAN[base["release"]][0]
+    suite = next((s for s in (stable, stable + "-security") if fixed["signer"] in KEYS[s]), None)
+    require(suite, "no matching Debian suite for the reviewed signer")
     require(re.fullmatch(r"[0-9a-f]{40}", fixed["revision"]), "invalid fixed revision")
     return dict(base, suite=suite, **{k: fixed[k] for k in ("version", "abi", "revision")})
 
 
 def collect_reviewed(client, plan, base_proof, items, cache, work, monitor=None):
-    origin = SALSA if plan["distro"] == "debian" else ROCKY
+    origin = SALSA
     require(git(plan, "remote", "get-url", "origin") == origin, "wrong packaging Git origin")
     subprocess.run(["git", "-C", plan["git"], "fetch", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*"],
                    env={**os.environ, "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}, check=True)
@@ -560,49 +543,27 @@ def _save_auto_tried(state_path, data):
 def _discover_newer_releases(plan, cache, work):
     distro = plan["distro"]
     found = {}
-    if distro == "rocky":
-        # Rocky 는 공식 Git 태그를 먼저 필터링해 현재 기준보다 확실히 새 릴리스가 있을 때만 SRPM 을 받습니다.
-        rel = plan["release"]
-        prefix = f"patched/r{rel}/kernel-"
-        tags = git(plan, "tag", "--merged", f"refs/remotes/origin/r{rel}",
-                   "--sort=-version:refname", "-l", prefix + "*").splitlines()
-        for tag in tags[:16]:
-            ver = tag.removeprefix(prefix)
-            if not newer_version(distro, plan["version"], ver):
-                continue
-            try:
-                rev = git(plan, "rev-parse", f"refs/tags/{tag}^{{commit}}")
-            except subprocess.SubprocessError:
-                continue
+    stable = DEBIAN[plan["release"]][0]
+    for suite in (stable + "-security", stable):
+        suite_plan = {k: plan[k] for k in ("distro", "release", "git", "keyring")}
+        suite_plan["suite"] = suite
+        try:
+            releases = discover(suite_plan, cache, work, True)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            print(f"[auto-discover] {suite} 조회 건너뜀: {err}", file=sys.stderr)
+            continue
+        for item in releases:
+            rev = item.get("revision", "")
+            ver = item.get("version", "")
             if not rev or rev == plan["revision"]:
+                continue
+            if not newer_version(distro, plan["version"], ver):
                 continue
             try:
                 git(plan, "merge-base", "--is-ancestor", plan["revision"], rev)
             except subprocess.SubprocessError:
                 continue
-            found.setdefault(rev, dict(plan, suite="BaseOS", abi=ver + ".x86_64", version=ver, revision=rev))
-    else:
-        stable = DEBIAN[plan["release"]][0]
-        for suite in (stable + "-security", stable):
-            suite_plan = {k: plan[k] for k in ("distro", "release", "git", "keyring")}
-            suite_plan["suite"] = suite
-            try:
-                releases = discover(suite_plan, cache, work, True, limit=8)
-            except (OSError, ValueError, subprocess.SubprocessError) as err:
-                print(f"[auto-discover] {suite} 조회 건너뜀: {err}", file=sys.stderr)
-                continue
-            for item in releases:
-                rev = item.get("revision", "")
-                ver = item.get("version", "")
-                if not rev or rev == plan["revision"]:
-                    continue
-                if not newer_version(distro, plan["version"], ver):
-                    continue
-                try:
-                    git(plan, "merge-base", "--is-ancestor", plan["revision"], rev)
-                except subprocess.SubprocessError:
-                    continue
-                found.setdefault(rev, dict(plan, **item))
+            found.setdefault(rev, dict(plan, **item))
     def cmp_rel(a, b):
         if a["version"] == b["version"]:
             return 0
@@ -612,7 +573,7 @@ def _discover_newer_releases(plan, cache, work):
 
 def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=None, monitor=None):
     """공식 서명 릴리스에서 새 커널 수정(.c)을 자동 탐색·시험 컴파일해 컨트롤러에 자동 핀 등록합니다."""
-    origin = SALSA if plan["distro"] == "debian" else ROCKY
+    origin = SALSA
     require(git(plan, "remote", "get-url", "origin") == origin, "wrong packaging Git origin")
     subprocess.run(["git", "-C", plan["git"], "fetch", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*"],
                    env={**os.environ, "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}, check=True)
@@ -728,37 +689,36 @@ def main():
     parser.add_argument("--title")
     parser.add_argument("--previous", type=Path, help="previous signed fixed release plan for an incremental delta")
     parser.add_argument("--parent-pin", type=Path, help="independent candidate-proof for the previous delta on exactly these paths")
-    parser.add_argument("--limit", type=int, default=4, help="number of Rocky release tags to inspect")
+    parser.add_argument("--limit", type=int, help="maximum number of signed releases to display")
     parser.add_argument("--cve", action="append", default=[])
     opts = parser.parse_args()
     if opts.proof and opts.action != "work":
         parser.error("--proof is only used for work")
     plan = json.loads(opts.plan.read_text())
     distro, rel = plan["distro"], plan["release"]
+    require(distro == "debian" and rel in DEBIAN, "unsupported distribution or release")
     if opts.action in ("prepare","collect", "work", "candidate-proof"):
         require_build_target(plan)
     if opts.action in ("collect", "work") and not opts.controller:
         parser.error("collect and work require --controller worker.json")
     if opts.action == "history":
-        if distro == "debian":
-            suite, series = DEBIAN[rel]
-            require(plan["suite"] in (suite, suite + "-security"), "unsupported Debian suite")
-            branch = f"debian/{series}/{plan['suite']}"
-        else:
-            require(distro == "rocky" and rel in ("9", "10") and plan["suite"] == "BaseOS", "unsupported Rocky release")
-            branch = "r" + rel
-        require(git(plan, "remote", "get-url", "origin") == (SALSA if distro == "debian" else ROCKY), "wrong Git origin")
+        suite, series = DEBIAN[rel]
+        require(plan["suite"] in (suite, suite + "-security"), "unsupported Debian suite")
+        branch = f"debian/{series}/{plan['suite']}"
+        require(git(plan, "remote", "get-url", "origin") == SALSA, "wrong Git origin")
         print(git(plan, "log", "-80", "--format=%H %s %D", "refs/remotes/origin/" + branch))
         return
     require(opts.cache and opts.work_dir, "--cache and --work-dir required")
     with tempfile.TemporaryDirectory(dir=opts.work_dir) as scratch:
         work = Path(scratch).resolve()
         if opts.action == "discover":
-            require(1 <= opts.limit <= 100, "invalid tag limit")
+            require(opts.limit is None or 1 <= opts.limit <= 100, "invalid tag limit")
             count = 0
-            for released in discover(plan, opts.cache.resolve(), work, opts.fetch, opts.limit):
+            for released in discover(plan, opts.cache.resolve(), work, opts.fetch):
                 print(json.dumps(released),flush=True)
                 count += 1
+                if opts.limit and count >= opts.limit:
+                    break
             require(count, "no signed releases matched available official Git refs and package archives")
             return
         preview = opts.action in ("candidate", "changes", "fixed-proof")

@@ -9,8 +9,6 @@ import unittest
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 DEB = "6.1.0-57-amd64"
-R9 = "5.14.0-741.27.1.el9_9.x86_64"
-R10 = "6.12.0-264.21.1.el10_3.x86_64"
 
 
 def track(abi, family, version):
@@ -27,7 +25,7 @@ class NativeInstall(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", FIXTURE=tmp.name,
                         SETUP=str(DEPLOY / "setup-native-builder.sh"))
         self.calls = self.root / "calls"
-        for name in ("dnf", "apt-get", "useradd", "runuser", "install"):
+        for name in ("apt-get", "useradd", "runuser", "install"):
             self.fake(name, 'echo "$0 $*" >> "$FIXTURE/calls"; exit 66')
         self.fake("id", "echo 0")
         self.fake("uname", "echo x86_64")
@@ -55,8 +53,6 @@ class NativeInstall(unittest.TestCase):
     def test_plan_with_official_packages(self):
         for distro, release, abi, version, package in [
             ("debian", "12", DEB, "6.1.192-3_tdeb12u1", "debian-archive-keyring"),
-            ("rocky", "9", R9, R9.removesuffix(".x86_64"), "rpm-build"),
-            ("rocky", "10", R10, R10.removesuffix(".x86_64"), "xxhash-devel >= 0.8"),
         ]:
             with self.subTest(distro=distro, release=release):
                 self.release(distro, release)
@@ -75,7 +71,7 @@ class NativeInstall(unittest.TestCase):
         for args in [
             [], ["--target"], ["--target", "--plan"], ["--target", "6.12.118+deb13-amd64"],
             ["--target", DEB + "="], ["--target", DEB + "=" + good[:-1]], ["--target", DEB + "=" + good + "/"],
-            ["--target", DEB + "=" + good.replace(DEB, R9)], ["--target", DEB + "=" + good.replace("debian__12", "rocky__9")],
+            ["--target", DEB + "=" + good.replace(DEB, "6.1.0-58-amd64")], ["--target", DEB + "=" + good.replace("debian__12", "unknown__12")],
             ["--unknown"], ["--user", "root"], ["--user", "test/bad"], ["--jobs", "0"], ["--jobs", "257"],
             ["--token-file", str(self.root / "os-release")], ["--worker", str(self.root / "os-release")],
         ]:
@@ -102,9 +98,7 @@ class NativeInstall(unittest.TestCase):
         self.assertEqual(p.returncode, 1)
         self.assertIn("컨테이너", p.stderr)
         del self.env["VIRT"]
-        for distro, rel, extra, abi, reason in [("debian", "13", "", DEB, "지원하지 않는"),
-                                                ("debian", "12", "", R9, "커널이 아닙니다"),
-                                                ("rocky", "10", "RELEASE_TYPE=development\n", R10, "정식 릴리스")]:
+        for distro, rel, extra, abi, reason in [("debian", "13", "", DEB, "지원하지 않는"), ("other", "12", "", DEB, "지원하지 않는")]:
             self.release(distro, rel, extra)
             p = self.setup_command("--plan", "--target", abi)
             self.assertEqual(p.returncode, 1)
@@ -115,16 +109,16 @@ class NativeInstall(unittest.TestCase):
         # make dist 의 dist/builder/<종류>/builder-flavor 가 호스트 os-release ID 와 다르면 설치하지 않습니다
         marker = self.root / "builder-flavor"
         body = 'HERE=$FIXTURE\nmain "$@"'
-        marker.write_text("rocky\n")
+        marker.write_text("ubuntu\n")
         p = self.setup_command("--plan", "--target", DEB, body=body)
         self.assertEqual(p.returncode, 1)
-        self.assertIn("rocky 빌더용", p.stderr)
+        self.assertIn("ubuntu 빌더용", p.stderr)
         marker.write_text("debian\n")
         p = self.setup_command("--plan", "--target", DEB, body=body)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse(self.calls.exists())
 
-    def test_packages_use_official_repos_and_signed_srpm(self):
+    def test_packages_use_official_repos(self):
         script = 'parse_args "$@"\ncheck_host\nTEMP=$FIXTURE\ninstall_packages'
         self.fake("apt-get", 'echo "$*" >> "$FIXTURE/calls"')
         p = self.setup_command("--target", DEB, body=script)
@@ -133,74 +127,6 @@ class NativeInstall(unittest.TestCase):
         self.assertEqual(len(sources), 4)
         self.assertTrue(all("signed-by=/usr/share/keyrings/debian-archive-keyring.gpg" in row for row in sources))
         self.assertTrue(all("Dir::Etc::sourceparts=-" in row for row in self.calls.read_text().splitlines()))
-
-        self.release("rocky", "10")
-        self.fake("dnf", """echo "$*" >> "$FIXTURE/calls"
-for arg do
-    case "$arg" in
-        download) touch "$FIXTURE/kernel-$KVER.src.rpm";;
-        *.spec) test "$(cat "$arg")" = 'BuildRequires: perl(ExtUtils::Embed)' || exit 1;;
-    esac
-done""")
-        self.fake("rpm2cpio", """test -f "$1" && echo 'BuildRequires: perl(ExtUtils::Embed)'""")
-        self.fake("cpio", 'cat > kernel.spec')
-        self.fake("rpmkeys", 'echo "$*" >> "$FIXTURE/calls"')
-        self.fake("rpm", 'case "$*" in *-Kv*) echo "$SIGNATURE";; *) echo "kernel-$KVER 1";; esac')
-        self.env.update(SIGNATURE="Payload SHA256 digest: OK", KVER=R10.removesuffix(".x86_64"))
-        for signed in (False, True):
-            self.calls.unlink()
-            if signed:
-                self.env["SIGNATURE"] += "\nHeader RSA/SHA256 Signature: OK"
-            (self.root / f"kernel-{self.env['KVER']}.src.rpm").unlink(missing_ok=True)
-            p = self.setup_command("--target", R10, "--target", R10, body=script)
-            self.assertEqual(p.returncode, 0 if signed else 1, p.stderr)
-            calls = self.calls.read_text()
-            self.assertIn("--enablerepo=baseos,appstream,crb,devel", calls)
-            self.assertIn("download --source", calls)
-            self.assertEqual(calls.count("download --source"), 1)
-            deps = [line for line in calls.splitlines() if " builddep " in line]
-            if signed:
-                self.assertEqual(len(deps), 2)
-                self.assertTrue(deps[0].endswith(f"kernel-{self.env['KVER']}.src.rpm"))
-                self.assertIn("--define dist .el10_3", deps[1])
-                self.assertTrue(deps[1].endswith("/kernel.spec"))
-            else:
-                self.assertEqual(deps, [])
-
-    def test_rocky_missing_tag_and_prepare_failure_are_distinct(self):
-        self.release("rocky", "10")
-        repo = self.root / "inputs/rocky-kernel"
-        repo.mkdir(parents=True)
-        def git(*args):
-            return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
-        git("init", "-q")
-        git("-c", "user.name=fixture", "-c", "user.email=fixture@example.org",
-            "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "kernel")
-        version = R10.removesuffix(".x86_64")
-        tag = f"patched/r10/kernel-{version}"
-        script = ('parse_args "$@"\ncheck_host\nSTAGE=$(mktemp -d "$FIXTURE/plan.XXXXXX")\n'
-                  'as_builder() { "$@"; }\nplan_targets\nprepare_targets')
-        p = self.setup_command("--target", R10, body=script)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn(f"공식 Git 태그를 찾지 못했습니다 ({tag})", p.stderr)
-
-        git("tag", tag)
-        (self.root / "kpctl-native-builder.py").write_text("""
-import json, sys
-from pathlib import Path
-assert sys.argv[1] == "prepare"
-plan = json.loads(Path(sys.argv[sys.argv.index("--plan") + 1]).read_text())
-Path(plan["git"]).joinpath("observed.json").write_text(json.dumps(plan))
-sys.exit("rpmbuild -bp: newt-devel is needed")
-""")
-        p = self.setup_command("--target", R10, body=script)
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("rpmbuild -bp: newt-devel is needed", p.stderr)
-        self.assertNotIn("태그를 찾지 못했습니다", p.stderr)
-        plan = json.loads((repo / "observed.json").read_text())
-        self.assertEqual((plan["abi"], plan["version"], plan["revision"], plan["suite"]),
-                         (R10, version, git("rev-parse", "HEAD"), "BaseOS"))
-        self.assertFalse((self.root / "tracks").exists())
 
     def test_config_permissions_and_timer(self):
         # 소유권만 모의 처리하고 파일 생성·권한·교체는 실제 install/mv 로 확인합니다.

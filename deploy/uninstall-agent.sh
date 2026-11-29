@@ -38,10 +38,11 @@ fi
 echo "■ 파일 삭제"
 rm -fv /usr/local/bin/kpctl-agent \
        /etc/systemd/system/kpctl-agent.service \
+       /usr/local/sbin/kpctl-prepare-kernel /etc/kpctl/mirrors.list \
        /etc/kpctl/agent.json /etc/kpctl/ca.crt
 rm -rf /var/lib/kpctl-agent
 if (. /etc/os-release && [ "$ID" = ubuntu ]); then
-  rm -fv /etc/kpctl/mirrors.list /usr/local/sbin/kpctl-prepare-kernel /etc/apt/apt.conf.d/99kpctl-no-reboot /etc/needrestart/conf.d/99kpctl.conf
+  rm -fv /etc/apt/apt.conf.d/99kpctl-no-reboot /etc/needrestart/conf.d/99kpctl.conf
   rm -rf /var/cache/kpctl-apt-mirror
 fi
 systemctl daemon-reload 2>/dev/null || true

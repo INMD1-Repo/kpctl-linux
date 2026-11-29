@@ -1,6 +1,7 @@
 import { kernelPath } from "../api.js";
 import Builders from "../Builders.jsx";
 import CollectionProblem from "../CollectionProblem.jsx";
+import MOKDialog from "../MOKDialog.jsx";
 import { ReviewDialog, PromoteDialog, RollbackDialog } from "../dialogs.jsx";
 import { useApp } from "../store.jsx";
 import { ago, cmpVer, hostState, hostTrack, isHWE, ver, trackTarget } from "../selectors.js";
@@ -267,9 +268,9 @@ export default function Overview({ navigate }) {
   const { status } = useApp();
   const { open } = useDialog();
   const pending = status.jobs.filter((j) => j.status === "built");
-  const badHosts = status.hosts.filter(
-    (h) => hostState(status, h)[1] === "bad",
-  );
+  const mokHosts = status.hosts.filter(h => h.status.firmware === "uefi" &&
+    (h.status.mok_pending || h.rollout_eligibility?.status === "blocked_mok_missing"));
+  const badHosts = status.hosts.filter(h => hostState(status, h)[1] === "bad");
   const failures = status.jobs
     .filter((j) => j.status === "failed" && j.error)
     .slice(0, 3);
@@ -279,8 +280,15 @@ export default function Overview({ navigate }) {
       <ValidationBanner validation={status.validation} />
       <section>
         <h2>처리할 일</h2>
-        {pending.length + badHosts.length + failures.length ? (
+        {pending.length + mokHosts.length + badHosts.length + failures.length ? (
           <ul className="todo">
+            {mokHosts.map(host => (
+              <li key={"mok-" + host.id}>
+                <Badge value={["MOK 등록", "warn"]} />
+                <span className="grow">{host.hostname} · {host.status.mok_pending ? "펌웨어 콘솔 승인 대기" : "배포 서명 키 등록 필요"}</span>
+                <Button onClick={() => open(<MOKDialog hostID={host.id} />)}>MOK 등록 관리</Button>
+              </li>
+            ))}
             {pending.map((job) => (
               <li key={"job-" + job.id}>
                 <Badge value={["승인대기", "warn"]} />

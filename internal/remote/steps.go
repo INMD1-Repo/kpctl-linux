@@ -23,32 +23,29 @@ type Session struct {
 
 // Facts 는 사전 점검에서 알아낸 호스트 정보입니다.
 type Facts struct {
-	Hostname           string // 에이전트가 이 이름으로 컨트롤러에 등록됨
-	UID                string
-	Distro             string
-	ReleaseType        string
-	ReleaseDescription string
-	NativePackage      string
-	Release            string
-	Arch               string
-	Kernel             string
-	Sudo               string // ok | no
-	Livepatch          string // yes | no
-	SecureBoot         string
-	Controller         string // 호스트에서 본 컨트롤러 /healthz 응답 코드 (000 = 접속 실패, nocurl = curl 없음)
-	Agent              string // installed | none
-	Role               string // infra(컨트롤러·빌드 서버) | host
-	Codename           string // /etc/os-release 의 VERSION_CODENAME (예: noble)
+	Hostname      string // 에이전트가 이 이름으로 컨트롤러에 등록됨
+	UID           string
+	Distro        string
+	NativePackage string
+	Release       string
+	Arch          string
+	Kernel        string
+	Sudo          string // ok | no
+	Livepatch     string // yes | no
+	SecureBoot    string
+	Controller    string // 호스트에서 본 컨트롤러 /healthz 응답 코드 (000 = 접속 실패, nocurl = curl 없음)
+	Agent         string // installed | none
+	Role          string // infra(컨트롤러·빌드 서버) | host
+	Codename      string // /etc/os-release 의 VERSION_CODENAME (예: noble)
 
 	// 빌드 서버 설치(kpctl install-builder)용
 	BuilderActive string // yes | no — kpctl-builder 서비스가 돌고 있는지
 	BuilderConfig string // yes | no — /etc/kpctl/builder.json 이 이미 있는지
 
-	// Debian/Rocky 네이티브 빌더 설치용 (native_builder.go 의 nativeBuilderChecks 가 판정)
+	// Debian 네이티브 빌더 설치용 (native_builder.go 의 nativeBuilderChecks 가 판정)
 	NativeBuilderActive string // yes | no — kpctl-native-builder.timer 가 켜져 있는지
 	NativeBuilderConfig string // yes | no — /etc/kpctl/native-builder/worker.json 이 이미 있는지
 	Virt                string // systemd-detect-virt --vm (none = 물리 서버)
-	X86V3               string // yes | no — x86-64-v3 CPU 기능 (Rocky 10 필요)
 
 	// 호스트가 컨트롤러 이름을 DNS 로 찾지 못할 때만 채워집니다.
 	// ViaIP 는 SSH 로 접속해 온 주소($SSH_CONNECTION 의 첫 칸 = 호스트에서 본 컨트롤러 IP)로 접속한 /healthz 응답 코드.
@@ -72,8 +69,7 @@ type Facts struct {
 	ViaIP        string
 }
 
-// OSLabel 은 안내문용 OS 표시입니다. 예: "Ubuntu 24.04 (noble)", "Rocky 10.1", "Debian 12 (bookworm)".
-// Rocky 처럼 VERSION_CODENAME 이 없는 배포판도 빈 따옴표 대신 릴리스로 보입니다.
+// OSLabel 은 안내문용 OS 표시입니다. 예: "Ubuntu 24.04 (noble)", "Debian 12 (bookworm)".
 func (f Facts) OSLabel() string {
 	label := model.DistroLabel(f.Distro)
 	if f.Release != "" {
@@ -128,7 +124,7 @@ func (s *Session) sudo() string {
 }
 
 // ─────────────────────────────────────────────
-// 1. 사전 점검 (아무것도 바꾸지 않음)
+// 1. 설치 사전 점검
 // ─────────────────────────────────────────────
 
 // preflightScript 는 원격에서 읽기만 하는 점검 스크립트입니다. 결과를 key=value 줄로 출력합니다.
@@ -169,8 +165,6 @@ if [ -e /etc/kpctl/controller.json ] || [ -e /etc/kpctl/builder.json ]; then ech
 . /etc/os-release
 echo "distro=${ID:-unknown}"
 echo "release=${VERSION_ID:-}"
-echo "release_type=${RELEASE_TYPE:-}"
-echo "release_description=${VERSION:-}"
 echo "codename=${VERSION_CODENAME:-}"
 abi=$(uname -r)
 case "$ID" in
@@ -178,10 +172,6 @@ case "$ID" in
     read -r installed name arch ver <<<"$(dpkg-query -W -f='${db:Status-Eflag}.${db:Status-Status} ${Package} ${Architecture} ${Version}' "linux-image-$abi" 2>/dev/null)"
     if [ "$installed" = ok.installed ] && [ "$name" = "linux-image-$abi" ] && [ "$arch" = amd64 ] && grep -Fq " Debian $ver " /proc/sys/kernel/version; then
       echo "nativepackage=$ver"
-    fi ;;
-  rocky)
-    if [ "$(rpm -q "kernel-core-$abi" --qf '%{NAME} %{EPOCHNUM} %{ARCH} %{VERSION}-%{RELEASE}.%{ARCH}' 2>/dev/null)" = "kernel-core 0 x86_64 $abi" ]; then
-      echo "nativepackage=${abi%.x86_64}"
     fi ;;
 esac
 c=$(systemd-detect-virt --container 2>/dev/null)
@@ -218,8 +208,6 @@ if [ -e /etc/kpctl/builder.json ]; then echo "builderconfig=yes"; else echo "bui
 if systemctl is-active --quiet kpctl-native-builder.timer 2>/dev/null; then echo "nativebuilderactive=yes"; else echo "nativebuilderactive=no"; fi
 if [ -e /etc/kpctl/native-builder/worker.json ]; then echo "nativebuilderconfig=yes"; else echo "nativebuilderconfig=no"; fi
 echo "virt=$(systemd-detect-virt --vm 2>/dev/null || true)"
-# x86-64-v3: AVX2·BMI1/2·FMA·MOVBE 등 (Rocky 10 실행 호스트와 빌더에 필요)
-if grep -qw avx2 /proc/cpuinfo && grep -qw bmi2 /proc/cpuinfo && grep -qw fma /proc/cpuinfo && grep -qw movbe /proc/cpuinfo; then echo "x86v3=yes"; else echo "x86v3=no"; fi
 `
 
 // PreflightOptions 는 점검 기준입니다.
@@ -251,7 +239,7 @@ func (s *Session) Preflight(o PreflightOptions) (problems, warnings []string, er
 	}
 	out, err := s.run("bash -s -- "+shq(url)+" "+shq(name)+" "+shq(port)+" "+shq(mirrors), preflightScript)
 	if err != nil {
-		return nil, nil, fmt.Errorf("SSH 접속 실패: %w", err)
+		return nil, nil, err
 	}
 	kv := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
@@ -260,12 +248,12 @@ func (s *Session) Preflight(o PreflightOptions) (problems, warnings []string, er
 		}
 	}
 	s.Facts = Facts{
-		Distro: kv["distro"], ReleaseType: kv["release_type"], ReleaseDescription: kv["release_description"],
+		Distro:  kv["distro"],
 		Release: kv["release"], NativePackage: kv["nativepackage"], Hostname: kv["hostname"], UID: kv["uid"], Arch: kv["arch"], Kernel: kv["kernel"],
 		Sudo: kv["sudo"], Livepatch: kv["livepatch"], SecureBoot: kv["secureboot"],
 		Controller: kv["controller"], Agent: kv["agent"], Role: kv["role"], Codename: kv["codename"],
 		BuilderActive: kv["builderactive"], BuilderConfig: kv["builderconfig"],
-		NativeBuilderActive: kv["nativebuilderactive"], NativeBuilderConfig: kv["nativebuilderconfig"], Virt: kv["virt"], X86V3: kv["x86v3"],
+		NativeBuilderActive: kv["nativebuilderactive"], NativeBuilderConfig: kv["nativebuilderconfig"], Virt: kv["virt"],
 		NameResolves: kv["nameresolves"], ControllerIP: kv["controllerip"], ViaIP: kv["viaip"],
 		Container: kv["container"], Systemd: kv["systemd"], Modules: kv["modules"], Lockdown: kv["lockdown"],
 		OtherPatches: kv["otherpatches"], BootFreeKB: kv["bootfree"], VarFreeKB: kv["varfree"],
@@ -276,6 +264,12 @@ func (s *Session) Preflight(o PreflightOptions) (problems, warnings []string, er
 		return nil, nil, fmt.Errorf("점검 결과를 읽지 못했습니다 (원격 셸이 bash 인지 확인):\n%s", lastLines(out, 10))
 	}
 
+	if f.Distro == "debian" && f.Sudo == "ok" && (o.ForInstall || o.ForBuilder) {
+		s.step("Debian APT 패키지 목록 갱신")
+		if _, err := s.run(s.sudo()+"apt-get -o APT::Update::Error-Mode=any update", ""); err != nil {
+			return nil, nil, fmt.Errorf("Debian apt-get update 실패: %w", err)
+		}
+	}
 	if f.Sudo != "ok" {
 		problems = append(problems, "root 가 아니고 비밀번호 없는 sudo 도 안 됩니다 (root 로 접속하거나 NOPASSWD sudo 설정)")
 	}
@@ -305,13 +299,13 @@ func (s *Session) Preflight(o PreflightOptions) (problems, warnings []string, er
 		switch {
 		case supported:
 		case f.IsNativeBuilderOS():
-			// Debian/Rocky 는 setup-native-builder.sh 로 설치하는 네이티브 빌더 (native_builder.go)
+			// Debian 는 setup-native-builder.sh 로 설치하는 네이티브 빌더 (native_builder.go)
 			p, w := nativeBuilderChecks(f, o)
 			problems, warnings = append(problems, p...), append(warnings, w...)
 		case f.Distro == "ubuntu":
 			problems = append(problems, fmt.Sprintf("지원하지 않는 Ubuntu 시리즈 %s (지원: %s). 빌더는 대상 LTS 와 같은 Ubuntu 에 설치합니다", f.OSLabel(), strings.Join(o.Series, ", ")))
 		default:
-			problems = append(problems, fmt.Sprintf("지원하지 않는 OS %s 입니다. 빌더는 Ubuntu(%s) 또는 대상과 같은 Debian 12·Rocky 9·10 에 설치합니다", f.OSLabel(), strings.Join(o.Series, ", ")))
+			problems = append(problems, fmt.Sprintf("지원하지 않는 OS %s 입니다. 빌더는 Ubuntu(%s) 또는 대상과 같은 Debian 12 에 설치합니다", f.OSLabel(), strings.Join(o.Series, ", ")))
 		}
 		if f.BuilderActive == "yes" && !f.IsNativeBuilderOS() {
 			if o.StopBuilder {

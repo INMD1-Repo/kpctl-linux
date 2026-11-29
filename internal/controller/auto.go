@@ -162,7 +162,7 @@ func autoIneligible(st *State, j *model.Job) string {
 	}
 	for _, id := range j.NewPatchIDs {
 		p := st.patch(id)
-		if p != nil && (p.Source == "debian" || p.Source == "rocky") {
+		if p != nil && p.Source == "debian" {
 			return "배포판 Git 릴리스 간 변경 범위와 서명 출처 확인 필요"
 		}
 		if p == nil || p.Source != "ubuntu" {

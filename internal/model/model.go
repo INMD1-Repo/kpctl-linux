@@ -178,6 +178,7 @@ type LoadedPatch struct {
 
 // HostStatus 는 에이전트가 주기적으로 보고하는 호스트 상태입니다.
 type HostStatus struct {
+	CanPrepareNative  bool                `json:"can_prepare_native,omitempty"`
 	IdentityError     string              `json:"identity_error,omitempty"`
 	Distribution      *DistributionKernel `json:"distribution,omitempty"`
 	ModuleSHA256      string              `json:"module_sha256,omitempty"` // 현재 부팅용 설치 사본의 실제 해시; 동일 버전 키 교체 때 기존 보호 유지
@@ -220,9 +221,11 @@ type KernelPrepareStatus struct {
 
 // Host 는 컨트롤러에 등록된 물리 노드입니다.
 type Host struct {
+	NativeJumpTrack  string          `json:"native_jump_track,omitempty"`
 	TrackKey         string          `json:"track_key,omitempty"` // Controller-derived key in administrative status.
 	ID               string          `json:"id"`
 	Hostname         string          `json:"hostname"`
+	ConsoleURL       string          `json:"console_url,omitempty"` // 관리자에게 제공하는 펌웨어 웹 콘솔 주소
 	Ring             int             `json:"ring"`
 	RebootPolicy     string          `json:"reboot_policy"`
 	Cordoned         bool            `json:"cordoned"`          // 신규 VM 배치 차단 중
@@ -254,6 +257,8 @@ type Host struct {
 
 // KernelPrepareRequest 는 관리자의 수동 커널 준비 요청 기록입니다.
 type KernelPrepareRequest struct {
+	FromTrack   string    `json:"from_track,omitempty"`
+	TargetTrack string    `json:"target_track,omitempty"`
 	Kernel      string    `json:"kernel"`
 	RequestedBy string    `json:"requested_by"`
 	RequestedAt time.Time `json:"requested_at"`
@@ -261,8 +266,10 @@ type KernelPrepareRequest struct {
 
 // PrepareKernelBody 는 POST /api/hosts/{id}/prepare-kernel 본문입니다.
 type PrepareKernelBody struct {
-	Kernel string `json:"kernel"` // 화면에서 본 현재 커널 (바뀌었으면 거부)
-	Cancel bool   `json:"cancel"`
+	FromTrack   string `json:"from_track,omitempty"`
+	TargetTrack string `json:"target_track,omitempty"`
+	Kernel      string `json:"kernel"` // 화면에서 본 현재 커널 (바뀌었으면 거부)
+	Cancel      bool   `json:"cancel"`
 }
 
 // UpdateNowRequest 는 POST /api/hosts/{id}/update-now 본문입니다 (비워도 됨).
@@ -285,6 +292,7 @@ type RegisterResponse struct {
 
 type ReportRequest struct {
 	AutoImportCert bool       `json:"auto_import_cert,omitempty"`
+	ManualMOK      bool       `json:"manual_mok,omitempty"` // Explicit per-host opt-out from fleet enrollment.
 	Status         HostStatus `json:"status"`
 	LastRebootID   int        `json:"last_reboot_id"` // 에이전트가 마지막으로 실행한 재부팅 요청 번호
 	RebootError    string     `json:"reboot_error,omitempty"`
@@ -303,19 +311,23 @@ type DesiredPatch struct {
 }
 
 type ReportResponse struct {
-	SigningCerts          []SigningCert     `json:"signing_certs,omitempty"`
-	MOKImport             *MOKImportRequest `json:"mok_import,omitempty"`
-	Desired               DesiredPatch      `json:"desired"`
-	PrepareKernel         bool              `json:"prepare_kernel,omitempty"`           // 공식 GA 커널 설치만 요청, 재부팅은 별도 승인
-	PrepareKernelTargetID string            `json:"prepare_kernel_target_id,omitempty"` // 검증한 기존 준비 기록의 갱신 허용 ID
-	PrepareKernelRequest  *time.Time        `json:"prepare_kernel_request,omitempty"`   // 관리자 요청 시각: 원인을 고친 뒤 재시도 대기 없이 바로 다시 시도
-	RebootID              int               `json:"reboot_id"`                          // 이전 호환 필드. 항상 0, scoped Reboot 승인만 실행
-	Reboot                *RebootApproval   `json:"reboot,omitempty"`
-	RebootResult          *RebootResult     `json:"reboot_result,omitempty"`
+	PrepareDistribution   *DistributionProof `json:"prepare_distribution,omitempty"`
+	SigningCerts          []SigningCert      `json:"signing_certs,omitempty"`
+	MOKImport             *MOKImportRequest  `json:"mok_import,omitempty"`
+	Desired               DesiredPatch       `json:"desired"`
+	PrepareKernel         bool               `json:"prepare_kernel,omitempty"`           // 공식 GA 커널 설치만 요청, 재부팅은 별도 승인
+	PrepareKernelTargetID string             `json:"prepare_kernel_target_id,omitempty"` // 검증한 기존 준비 기록의 갱신 허용 ID
+	PrepareKernelRequest  *time.Time         `json:"prepare_kernel_request,omitempty"`   // 관리자 요청 시각: 원인을 고친 뒤 재시도 대기 없이 바로 다시 시도
+	RebootID              int                `json:"reboot_id"`                          // 이전 호환 필드. 항상 0, scoped Reboot 승인만 실행
+	Reboot                *RebootApproval    `json:"reboot,omitempty"`
+	RebootResult          *RebootResult      `json:"reboot_result,omitempty"`
 }
 
 // BootTarget pins prepared on-disk files and a normal GRUB boot entry.
 type BootTarget struct {
+	Track          string `json:"track,omitempty"`
+	EntrySHA256    string `json:"entry_sha256,omitempty"`
+	FallbackSHA256 string `json:"fallback_sha256,omitempty"`
 	ID             string `json:"id"`
 	Kernel         string `json:"kernel"`
 	PackageVersion string `json:"package_version"`
@@ -507,6 +519,7 @@ type BuildCacheStats struct {
 }
 
 type BuilderDetail struct {
+	Now     time.Time    `json:"now,omitempty"`
 	Builder *BuilderInfo `json:"builder"`
 	Log     string       `json:"log"`
 }
@@ -643,6 +656,7 @@ type PatchStateRequest struct {
 type HostUpdateRequest struct {
 	Ring         *int    `json:"ring,omitempty"`
 	RebootPolicy *string `json:"reboot_policy,omitempty"`
+	ConsoleURL   *string `json:"console_url,omitempty"`
 }
 
 type CordonRequest struct {
@@ -669,6 +683,7 @@ type AutoStatus struct {
 }
 
 type StatusResponse struct {
+	NativeAutoPin    bool           `json:"native_auto_pin,omitempty"`
 	Now              time.Time      `json:"now"`
 	Who              string         `json:"who,omitempty"` // 이 요청을 보낸 관리자
 	Rings            []int          `json:"rings"`

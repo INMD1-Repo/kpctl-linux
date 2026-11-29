@@ -167,8 +167,11 @@ func checkParent(latest map[string]string, paths []string, parent string) error 
 	return nil
 }
 
-// The builder API cannot publish approval pins. An operator installs the receipt
-// from an independently verified package preparation before the first release.
+// With native_auto_pin off, the builder API cannot publish approval pins: an operator
+// installs the receipt from an independently verified package preparation before the
+// first release. With native_auto_pin on, a builder-token holder may add fixed/candidate
+// pins on top of an installed base pin (installAutoCandidatePins), so the trust boundary
+// extends to the builder host and its token.
 func (s *Server) checkDistributionProof(st *State, j *model.Job) error {
 	if k, _ := model.DistributionTrack(j.Kernel); k.BuildBlock() != "" {
 		return fmt.Errorf("%s", k.BuildBlock())
@@ -287,6 +290,43 @@ func (s *Server) hasValidBaseProof(track string) (model.DistributionProof, bool)
 	return base, true
 }
 
+// Read the same receipts for API-installed, manually pinned and existing builders.
+func (s *Server) preparedNativeKernels() []model.DistributionKernel {
+	files, _ := filepath.Glob(filepath.Join(s.cfg.DataDir, "distribution-proofs", "native__*.json"))
+	var out []model.DistributionKernel
+	for _, path := range files {
+		track := strings.TrimSuffix(filepath.Base(path), ".json")
+		if k, ok := model.DistributionTrack(track); ok && k.BuildBlock() == "" {
+			if _, ok := s.hasValidBaseProof(track); ok {
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
+func nativeJumpTrack(status model.HostStatus, prepared []model.DistributionKernel) string {
+	if status.Distribution == nil || status.ManagementBlock() != "" {
+		return ""
+	}
+	var latest model.DistributionKernel
+	ambiguous := false
+	for _, k := range prepared {
+		if !model.NewerNativeABI(status.Kernel, k.ABI) {
+			continue
+		}
+		if latest.ABI == "" || model.NewerNativeABI(latest.ABI, k.ABI) {
+			latest, ambiguous = k, false
+		} else if latest.ABI == k.ABI && latest != k {
+			ambiguous = true
+		}
+	}
+	if ambiguous {
+		return ""
+	}
+	return latest.Track()
+}
+
 // POST /api/distribution-proofs/base — 관리자가 배포판 기준 승인 핀(base-proof.json)을 등록합니다.
 func (s *Server) handleInstallBaseProof(w http.ResponseWriter, r *http.Request, who string) {
 	var proof model.DistributionProof
@@ -344,8 +384,27 @@ func (s *Server) installAutoCandidatePins(base model.DistributionProof, fixed mo
 		Title:       title,
 	}
 	pinPath := filepath.Join(dir, fixed.Revision, sum+".json")
+	// fixed-proof 와 같이, 이미 있는 candidate-proof 는 같은 내용일 때만 그대로 두고
+	// 다르면 운영자가 검토한 핀을 덮어쓰지 않고 거부합니다.
+	var existingPin model.DistributionCandidateProof
+	if err := readProofFile(pinPath, &existingPin); err == nil {
+		if !sameCandidateProof(existingPin, pin) {
+			return fail(http.StatusConflict, "이미 등록된 candidate-proof 와 다릅니다: %s", pin.CandidateID)
+		}
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if err := writeProofAtomic(pinPath, pin); err != nil {
 		return fmt.Errorf("candidate-proof 자동 저장 실패: %w", err)
 	}
 	return nil
+}
+
+// sameCandidateProof 는 디스크에서 읽은 핀과 새 핀을 비교합니다. JSON 의 빈 배열과
+// nil 은 같은 값으로 봅니다.
+func sameCandidateProof(a, b model.DistributionCandidateProof) bool {
+	return a.Title == b.Title && a.Base == b.Base && a.Fixed == b.Fixed && a.SHA256 == b.SHA256 &&
+		a.CandidateID == b.CandidateID && a.Parent == b.Parent &&
+		slices.Equal(a.CVEs, b.CVEs) && slices.Equal(a.Paths, b.Paths)
 }

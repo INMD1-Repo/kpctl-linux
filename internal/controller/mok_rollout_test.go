@@ -171,6 +171,46 @@ func TestRolloutScopeRejectsInvalidRequests(t *testing.T) {
 	}
 }
 
+func TestReplaceLegacyMOKPasswordAfterRevocation(t *testing.T) {
+	s := mokRotationServer(t)
+	const path = "/api/signing/new/hosts/node/rollout-cert"
+	callAPI(t, s, "POST", path, "", 200)
+	legacy := currentMOK(s, "node")
+	legacy.Password = "LEGACYMOKEXAMPLE"
+	hash, err := mokPasswordHash(legacy.Password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy.Request.PasswordHash = hash
+	if err := s.store.Update(func(st *State) error {
+		st.MOKRequests["node"] = &legacy
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status := signingHost(map[string]string{"new": "not_enrolled"}).Status
+	result := &model.MOKImportResult{ID: legacy.Request.ID, KeyID: "new", Status: "pending", PasswordSet: true}
+	status.MOKPending, status.MOKImport = true, result
+	report := func() { agentRebootAPI(t, s, "/api/agent/report", model.ReportRequest{Status: status}, 200) }
+	replace := path + "?replace_request=" + legacy.Request.ID
+	report()
+	callAPI(t, s, "POST", replace, "", 409)
+	status.MOKPending, status.MOKListEmpty, status.MOKImport = false, true, nil
+	report()
+	callAPI(t, s, "POST", replace, "", 409)
+	if got := currentMOK(s, "node"); got.Request != legacy.Request || got.Password != legacy.Password {
+		t.Fatal("legacy credential changed before revocation was confirmed")
+	}
+	status.MOKImport = result
+	report()
+	callAPI(t, s, "POST", replace, "", 200)
+	next := currentMOK(s, "node")
+	if next.Request.ID == legacy.Request.ID || next.Request.PasswordHash == hash || len(next.Password) != 5 || next.Result != nil {
+		t.Fatal("expected a new five-character credential and request after revocation")
+	}
+	callAPI(t, s, "POST", replace, "", 409)
+}
+
 func TestTerminalSameKeyMOKRetry(t *testing.T) {
 	for _, outcome := range []string{"failed", "unsupported"} {
 		t.Run(outcome, func(t *testing.T) {

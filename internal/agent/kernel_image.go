@@ -23,11 +23,12 @@ type KernelImageCheck struct {
 	buildID string
 }
 
-func (c *KernelImageCheck) Verify(k *model.DistributionKernel, boot, modules string) error {
+func (c *KernelImageCheck) Verify(k *model.DistributionKernel, boot string) error {
 	path := filepath.Join(boot, "vmlinuz-"+k.ABI)
-	if k.Distro == "rocky" {
-		path = filepath.Join(modules, k.ABI, "vmlinuz")
-	}
+	return c.verifyFile(k, path)
+}
+
+func (c *KernelImageCheck) verifyFile(k *model.DistributionKernel, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err

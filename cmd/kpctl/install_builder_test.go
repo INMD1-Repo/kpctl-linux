@@ -3,6 +3,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -87,22 +88,20 @@ func TestSplitBuilderArgsRejectsUserPassthrough(t *testing.T) {
 	}
 }
 
-// Debian 12·Rocky 9·10 커널은 호스트로 오인하지 않고 커널로 받습니다 (네이티브 빌더 대상).
+// Debian 12 커널은 호스트로 오인하지 않고 커널로 받습니다 (네이티브 빌더 대상).
 // 빌드할 수 없는 배포판 커널(Debian 13 IBT, 지원 프로필 밖)은 SSH 접속 전에 이유와 함께 거부합니다.
 func TestSplitBuilderArgsDistributionKernels(t *testing.T) {
-	hosts, kernels, _, err := splitBuilderArgs([]string{"10.0.0.176", "6.12.0-264.21.1.el10_3.x86_64", "5.14.0-741.27.1.el9_9.x86_64", "6.1.0-57-amd64", "6.8.0-136-generic"})
+	hosts, kernels, _, err := splitBuilderArgs([]string{"10.0.0.176", "6.1.0-57-amd64", "6.8.0-136-generic"})
 	if err != nil || !reflect.DeepEqual(hosts, []string{"10.0.0.176"}) ||
-		!reflect.DeepEqual(kernels, []string{"6.12.0-264.21.1.el10_3.x86_64", "5.14.0-741.27.1.el9_9.x86_64", "6.1.0-57-amd64", "6.8.0-136-generic"}) {
+		!reflect.DeepEqual(kernels, []string{"6.1.0-57-amd64", "6.8.0-136-generic"}) {
 		t.Fatalf("hosts=%v kernels=%v err=%v", hosts, kernels, err)
 	}
 	for kernel, want := range map[string]string{
-		"6.12.118+deb13-amd64":     "IBT",
-		"4.18.0-553.el8_10.x86_64": "지원하지 않는 배포판 커널",
-		"5.14.0-427.el9.ppc64le":   "지원하지 않는 배포판 커널",
-		"6.1.0-57-686-pae":         "지원하지 않는 배포판 커널",
+		"6.12.118+deb13-amd64": "IBT",
+		"6.1.0-57-686-pae":     "지원하지 않는 배포판 커널",
 	} {
 		_, _, _, err := splitBuilderArgs([]string{"10.0.0.176", kernel})
-		if err == nil || !strings.Contains(err.Error(), kernel) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Debian 12, Rocky 9·10") {
+		if err == nil || !strings.Contains(err.Error(), kernel) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Debian 12 AMD64") {
 			t.Errorf("%s: %v", kernel, err)
 		}
 	}
@@ -111,8 +110,8 @@ func TestSplitBuilderArgsDistributionKernels(t *testing.T) {
 	if err == nil || strings.Count(err.Error(), "6.12.118+deb13-amd64 는") != 1 {
 		t.Errorf("중복 안내: %v", err)
 	}
-	hosts, kernels, _, err = splitBuilderArgs([]string{"10.0.0.175", "6.8.0-136-generic", "build-rocky.example.test", "10.0.0-build-amd64"})
-	if err != nil || !reflect.DeepEqual(hosts, []string{"10.0.0.175", "build-rocky.example.test", "10.0.0-build-amd64"}) || !reflect.DeepEqual(kernels, []string{"6.8.0-136-generic"}) {
+	hosts, kernels, _, err = splitBuilderArgs([]string{"10.0.0.175", "6.8.0-136-generic", "build-node.example.test", "10.0.0-build-amd64"})
+	if err != nil || !reflect.DeepEqual(hosts, []string{"10.0.0.175", "build-node.example.test", "10.0.0-build-amd64"}) || !reflect.DeepEqual(kernels, []string{"6.8.0-136-generic"}) {
 		t.Fatalf("hosts=%v kernels=%v err=%v", hosts, kernels, err)
 	}
 }
@@ -122,12 +121,11 @@ func nativeKernel(distro, release, abi, version, id string) model.DistributionKe
 }
 
 func TestNativeTargetsFor(t *testing.T) {
-	r10 := nativeKernel("rocky", "10", "6.12.0-264.21.1.el10_3.x86_64", "6.12.0-264.21.1.el10_3", "a")
-	r10b := nativeKernel("rocky", "10", "6.12.0-264.21.1.el10_3.x86_64", "6.12.0-264.21.1.el10_3", "b") // 같은 ABI 다른 빌드
-	r9 := nativeKernel("rocky", "9", "5.14.0-741.27.1.el9_9.x86_64", "5.14.0-741.27.1.el9_9", "c")
-	d12 := nativeKernel("debian", "12", "6.1.0-57-amd64", "6.1.192-3", "d")
+	first := nativeKernel("debian", "12", "6.1.0-57-amd64", "6.1.192-3", "a")
+	second := nativeKernel("debian", "12", "6.1.0-57-amd64", "6.1.192-3", "b") // 같은 ABI 다른 빌드
+	older := nativeKernel("debian", "12", "6.1.0-56-amd64", "6.1.185-1", "c")
 	st := &model.StatusResponse{}
-	for _, k := range []model.DistributionKernel{r10, r10b, r9, d12, r10} {
+	for _, k := range []model.DistributionKernel{first, second, older, first} {
 		k := k
 		st.Hosts = append(st.Hosts, &model.Host{Status: model.HostStatus{Kernel: k.ABI, Distribution: &k}})
 	}
@@ -135,21 +133,21 @@ func TestNativeTargetsFor(t *testing.T) {
 	st.Hosts = append(st.Hosts, &model.Host{Status: model.HostStatus{Kernel: trixie.ABI, Distribution: &trixie}},
 		&model.Host{Status: model.HostStatus{Kernel: "6.8.0-136-generic"}})
 	reg := registeredNativeKernels(st)
-	if len(reg) != 4 {
+	if len(reg) != 3 {
 		t.Fatalf("등록 커널(중복·Debian 13·Ubuntu 제외): %+v", reg)
 	}
 	// 커널 생략: 같은 릴리스의 등록 커널 전부, 같은 ABI 의 다른 빌드도 각각
-	got := nativeTargetsFor(nil, reg, "rocky", "10")
-	if len(got) != 2 || got[0].ABI != r10.ABI || got[1].ABI != r10.ABI || got[0].Track == got[1].Track || got[0].Track == "" {
-		t.Fatalf("rocky10 자동: %+v", got)
+	got := nativeTargetsFor(nil, reg, "debian", "12")
+	if len(got) != 3 || got[1].ABI != first.ABI || got[2].ABI != first.ABI || got[1].Track == got[2].Track || got[1].Track == "" {
+		t.Fatalf("debian12 자동: %+v", got)
 	}
 	// 지정: 같은 릴리스만, 등록 안 된 ABI 는 track 없이
-	got = nativeTargetsFor([]string{"5.14.0-741.27.1.el9_9.x86_64", "5.14.0-742.1.1.el9_9.x86_64", "6.1.0-57-amd64"}, reg, "rocky", "9")
-	want := []remote.NativeTarget{{ABI: r9.ABI, Track: r9.Track()}, {ABI: "5.14.0-742.1.1.el9_9.x86_64"}}
+	got = nativeTargetsFor([]string{"6.1.0-56-amd64", "6.1.0-58-amd64", "6.8.0-136-generic"}, reg, "debian", "12")
+	want := []remote.NativeTarget{{ABI: older.ABI, Track: older.Track()}, {ABI: "6.1.0-58-amd64"}}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("rocky9 지정: %+v", got)
+		t.Fatalf("debian12 지정: %+v", got)
 	}
-	if got[0].Arg() != r9.ABI+"="+r9.Track() || got[1].Arg() != "5.14.0-742.1.1.el9_9.x86_64" {
+	if got[0].Arg() != older.ABI+"="+older.Track() || got[1].Arg() != "6.1.0-58-amd64" {
 		t.Fatalf("Arg: %s %s", got[0].Arg(), got[1].Arg())
 	}
 	if got := nativeTargetsFor(nil, reg, "debian", "13"); len(got) != 0 {
@@ -158,7 +156,7 @@ func TestNativeTargetsFor(t *testing.T) {
 }
 
 func TestNativeWorkerConfig(t *testing.T) {
-	data, err := nativeWorkerConfig("https://ctl:8443", "/local/ca.crt", "rocky10-build")
+	data, err := nativeWorkerConfig("https://ctl:8443", "/local/ca.crt", "debian12-build")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +165,7 @@ func TestNativeWorkerConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(cfg, map[string]string{"controller_url": "https://ctl:8443", "ca_file": "/etc/kpctl/tls/ca.crt",
-		"token_file": "/etc/kpctl/native-builder/token", "builder": "rocky10-build"}) {
+		"token_file": "/etc/kpctl/native-builder/token", "builder": "debian12-build"}) {
 		t.Fatalf("worker.json: %v", cfg)
 	}
 	if strings.Contains(string(data), "token\": \"") && !strings.Contains(string(data), "token_file") {
@@ -177,9 +175,9 @@ func TestNativeWorkerConfig(t *testing.T) {
 
 // 설치 후 안내: 승인 핀은 독립 환경에서 만든다는 것과 track 을 보여야 합니다 (codex 구현).
 func TestNativeProofHint(t *testing.T) {
-	r10 := nativeKernel("rocky", "10", "6.12.0-264.21.1.el10_3.x86_64", "6.12.0-264.21.1.el10_3", "a")
-	hint := nativeProofHint([]remote.NativeTarget{{ABI: r10.ABI, Track: r10.Track()}, {ABI: "6.12.0-265.1.1.el10_3.x86_64"}})
-	for _, want := range []string{r10.Track(), "distribution-proofs/", "독립", "/var/lib/kpctl-native/tracks/", "collect", "kpctl-agent -identify"} {
+	first := nativeKernel("debian", "12", "6.1.0-57-amd64", "6.1.192-3", "a")
+	hint := nativeProofHint([]remote.NativeTarget{{ABI: first.ABI, Track: first.Track()}, {ABI: "6.1.0-58-amd64"}})
+	for _, want := range []string{first.Track(), "distribution-proofs/", "독립", "/var/lib/kpctl-native/tracks/", "collect", "kpctl-agent -identify"} {
 		if !strings.Contains(hint, want) {
 			t.Errorf("안내에 %q 없음:\n%s", want, hint)
 		}
@@ -187,15 +185,15 @@ func TestNativeProofHint(t *testing.T) {
 }
 
 func TestKernelsForSeriesDropsDistributionKernels(t *testing.T) {
-	in := []string{"6.8.0-136-generic", "6.12.0-264.21.1.el10_3.x86_64", "6.1.0-57-amd64", "6.8.0-1030-aws"}
+	in := []string{"6.8.0-136-generic", "6.1.0-57-amd64", "6.1.0-57-amd64", "6.8.0-1030-aws"}
 	if got := kernelsForSeries(in, "noble"); !reflect.DeepEqual(got, []string{"6.8.0-136-generic", "6.8.0-1030-aws"}) {
 		t.Fatalf("noble: %v", got)
 	}
 	st := &model.StatusResponse{Hosts: []*model.Host{
-		{Status: model.HostStatus{Kernel: "6.12.0-264.21.1.el10_3.x86_64"}}, {Status: model.HostStatus{Kernel: "6.1.0-57-amd64"}},
+		{Status: model.HostStatus{Kernel: "6.1.0-57-amd64"}}, {Status: model.HostStatus{Kernel: "6.1.0-57-amd64"}},
 	}}
 	if got := registeredKernels(st); len(got) != 0 {
-		t.Fatalf("Rocky/Debian 등록 호스트 커널이 Ubuntu 빌더 대상으로 골라졌습니다: %v", got)
+		t.Fatalf("Debian 등록 호스트 커널이 Ubuntu 빌더 대상으로 골라졌습니다: %v", got)
 	}
 	if exampleKernel("jammy") != "5.15.0-160-generic" || exampleKernel("resolute") != "6.8.0-136-generic" || kernelShape("resolute") != "7.0.0-번호-generic" {
 		t.Error("exampleKernel/kernelShape")
@@ -247,22 +245,19 @@ func writeBuilderBundles(t *testing.T, root string, flavors ...string) {
 
 func TestKernelFlavor(t *testing.T) {
 	for k, want := range map[string]string{
-		"6.8.0-136-generic":             remote.FlavorUbuntu,
-		"5.15.0-140-generic":            remote.FlavorUbuntu,
-		"6.8.0-1020-aws":                remote.FlavorUbuntu,
-		"6.1.0-57-amd64":                remote.FlavorDebian,
-		"6.12.118+deb13-amd64":          remote.FlavorDebian,
-		"6.12.0-264.21.1.el10_3.x86_64": remote.FlavorRocky,
-		"5.14.0-570.12.1.el9_6.x86_64":  remote.FlavorRocky,
-		"4.18.0-553.el8_10.x86_64":      remote.FlavorRocky, // 지원 밖이어도 RHEL 계열 모양이면 rocky 빌더용
-		"build-01":                      "",
+		"6.8.0-136-generic":    remote.FlavorUbuntu,
+		"5.15.0-140-generic":   remote.FlavorUbuntu,
+		"6.8.0-1020-aws":       remote.FlavorUbuntu,
+		"6.1.0-57-amd64":       remote.FlavorDebian,
+		"6.12.118+deb13-amd64": remote.FlavorDebian,
+		"build-01":             "",
 	} {
 		if got := kernelFlavor(k); got != want {
 			t.Errorf("kernelFlavor(%s) = %q, want %q", k, got, want)
 		}
 	}
-	ks := []string{"6.12.0-264.21.1.el10_3.x86_64", "6.8.0-136-generic", "6.1.0-57-amd64"}
-	if got := flavorSummary(ks); got != "Ubuntu 빌더 6.8.0-136-generic · Debian 빌더 6.1.0-57-amd64 · Rocky 빌더 6.12.0-264.21.1.el10_3.x86_64" {
+	ks := []string{"6.8.0-136-generic", "6.1.0-57-amd64"}
+	if got := flavorSummary(ks); got != "Ubuntu 빌더 6.8.0-136-generic · Debian 빌더 6.1.0-57-amd64" {
 		t.Errorf("flavorSummary = %q", got)
 	}
 	if m := flavorMismatch(ks, remote.FlavorDebian, "Debian 12"); m != "" {
@@ -271,7 +266,7 @@ func TestKernelFlavor(t *testing.T) {
 	if m := flavorMismatch(nil, remote.FlavorDebian, "Debian 12"); m != "" {
 		t.Errorf("커널 생략은 불일치가 아님: %q", m)
 	}
-	if m := flavorMismatch([]string{"6.8.0-136-generic"}, remote.FlavorRocky, "Rocky 10"); !strings.Contains(m, "Ubuntu 빌더 6.8.0-136-generic 용인데 이 호스트는 Rocky 10") {
+	if m := flavorMismatch([]string{"6.8.0-136-generic"}, remote.FlavorDebian, "Debian 12"); !strings.Contains(m, "Ubuntu 빌더 6.8.0-136-generic 용인데 이 호스트는 Debian 12") {
 		t.Errorf("flavorMismatch = %q", m)
 	}
 }
@@ -295,7 +290,7 @@ func fakeBuilderHost(t *testing.T, dir, facts string) (calls string) {
 func onlyPreflight(t *testing.T, calls string) {
 	t.Helper()
 	got, _ := os.ReadFile(calls)
-	if n := strings.Count(string(got), "\n"); n != 1 || !strings.HasPrefix(string(got), "bash -s -- ") {
+	if n := strings.Count(string(got), "\n"); n != 2 || !strings.HasPrefix(string(got), "bash -s -- ") || !strings.HasSuffix(string(got), "apt-get -o APT::Update::Error-Mode=any update\n") {
 		t.Fatalf("사전 점검 외의 원격 명령이 실행됐습니다:\n%s", got)
 	}
 }
@@ -311,7 +306,7 @@ func builderTestClient(t *testing.T) *client.Client {
 	return c
 }
 
-const rocky10Facts = "hostname=rocky10-host\nuid=0\narch=%s\nkernel=6.12.0-264.21.1.el10_3.x86_64\nsudo=ok\ncontroller=200\nnameresolves=yes\nagent=%s\nrole=host\ndistro=rocky\nrelease=10.1\ncodename=\nrelease_type=stable\nx86v3=yes\nvirt=kvm\ncontainer=none\nsystemd=yes\nvarfree=209715200\nnativebuilderactive=yes\nnativebuilderconfig=no\n"
+const debianFacts = "hostname=debian12-host\nuid=0\narch=%s\nkernel=6.1.0-57-amd64\nsudo=ok\ncontroller=200\nnameresolves=yes\nagent=%s\nrole=host\ndistro=debian\nrelease=12\ncodename=bookworm\nvirt=kvm\ncontainer=none\nsystemd=yes\nvarfree=209715200\nnativebuilderactive=yes\nnativebuilderconfig=no\n"
 
 // 대상 커널 이름이 다른 배포판용이거나, 호스트 배포판 전용 묶음이 없으면 -force 로도 복사·설치 단계로 넘어가지 않습니다.
 func TestInstallBuilderPicksBundleByKernelName(t *testing.T) {
@@ -321,9 +316,8 @@ func TestInstallBuilderPicksBundleByKernelName(t *testing.T) {
 		kernel  string
 		want    string
 	}{
-		{"Ubuntu 커널을 Rocky 호스트에", []string{"ubuntu", "debian", "rocky"}, "6.8.0-136-generic", "Ubuntu 빌더 6.8.0-136-generic 용인데 이 호스트는 Rocky"},
-		{"Debian 커널을 Rocky 호스트에", []string{"ubuntu", "debian", "rocky"}, "6.1.0-57-amd64", "Debian 빌더 6.1.0-57-amd64 용인데 이 호스트는 Rocky"},
-		{"Rocky 묶음 없음", []string{"ubuntu", "debian"}, "6.12.0-264.21.1.el10_3.x86_64", "Rocky 전용 묶음(rocky/)이 없습니다"},
+		{"Ubuntu 커널을 Debian 호스트에", []string{"ubuntu", "debian"}, "6.8.0-136-generic", "Ubuntu 빌더 6.8.0-136-generic 용인데 이 호스트는 Debian"},
+		{"Debian 묶음 없음", []string{"ubuntu"}, "6.1.0-57-amd64", "Debian 전용 묶음(debian/)이 없습니다"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -338,7 +332,7 @@ func TestInstallBuilderPicksBundleByKernelName(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			calls := fakeBuilderHost(t, dir, fmt.Sprintf(rocky10Facts, bs.Arch, "none"))
+			calls := fakeBuilderHost(t, dir, fmt.Sprintf(debianFacts, bs.Arch, "none"))
 			t.Setenv("KPCTL_SSH_KEY", key)
 			t.Setenv("KPCTL_BUILDER_BUNDLE", bundle)
 			results, err := runBuilderInstall(builderTestClient(t), []string{"-force", "-stop-running", "-builder-token-file", token, "-log-dir", filepath.Join(dir, "logs"),
@@ -351,7 +345,7 @@ func TestInstallBuilderPicksBundleByKernelName(t *testing.T) {
 	}
 }
 
-// 에이전트가 설치된 Rocky 운영 호스트에는 -force 로도 설치 단계(임시 디렉터리·묶음 복사·토큰 설정 전송·서비스 중지)로
+// 에이전트가 설치된 Debian 운영 호스트에는 -force 로도 설치 단계(임시 디렉터리·묶음 복사·토큰 설정 전송·서비스 중지)로
 // 넘어가지 않아야 합니다 (NativeBuilderHardBlock).
 func TestInstallBuilderForceRefusesNativeAgentHost(t *testing.T) {
 	dir := t.TempDir()
@@ -366,13 +360,13 @@ func TestInstallBuilderForceRefusesNativeAgentHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := fakeBuilderHost(t, dir, fmt.Sprintf(rocky10Facts, bs.Arch, "installed"))
+	calls := fakeBuilderHost(t, dir, fmt.Sprintf(debianFacts, bs.Arch, "installed"))
 	t.Setenv("KPCTL_SSH_KEY", key)
 	t.Setenv("KPCTL_BUILDER_BUNDLE", bundle)
 
 	// 커널을 지정해도 등록 호스트 track 대조를 위해 컨트롤러 상태를 읽습니다
 	results, err := runBuilderInstall(builderTestClient(t), []string{"-force", "-stop-running", "-builder-token-file", token, "-log-dir", filepath.Join(dir, "logs"),
-		"-controller-url", "https://ctl:8443", "10.0.0.175", "6.12.0-264.21.1.el10_3.x86_64"})
+		"-controller-url", "https://ctl:8443", "10.0.0.175", "6.1.0-57-amd64"})
 	if err == nil || len(results) != 1 || results[0].ok || results[0].result != "점검 실패" || !strings.Contains(results[0].note, "-force 로도 넘길 수 없음") {
 		t.Fatalf("results=%+v err=%v", results, err)
 	}
@@ -384,7 +378,6 @@ func TestAutoPinNativeBuilder(t *testing.T) {
 		name, host, distro, rel, abi, ver, signer string
 	}{
 		{"debian12", "10.0.0.165", "debian", "12", "6.1.0-57-amd64", "6.1.192-3", "05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0"},
-		{"rocky10", "10.0.0.175", "rocky", "10", "6.12.0-264.21.1.el10_3.x86_64", "6.12.0-264.21.1.el10_3", "FC226859C0860BF0DDB95B085B106C736FEDFC85"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			k := model.DistributionKernel{Distro: tc.distro, Release: tc.rel, Arch: "amd64", ABI: tc.abi, Version: tc.ver, BuildID: strings.Repeat("a", 40)}
@@ -451,6 +444,33 @@ func TestAutoPinNativeBuilder(t *testing.T) {
 			}
 			if !autoPinEnabled {
 				t.Fatalf("expected native_auto_pin=true")
+			}
+		})
+	}
+}
+
+// -auto-pin 은 명시해야만 켜지고, -no-auto-pin 은 어떤 순서로 줘도 -auto-pin 보다 우선합니다.
+func TestInstallBuilderAutoPinFlags(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		manual bool
+	}{
+		{"default off", nil, true},
+		{"auto-pin on", []string{"-auto-pin"}, false},
+		{"auto-pin explicit true", []string{"-auto-pin=true"}, false},
+		{"no-auto-pin only", []string{"-no-auto-pin"}, true},
+		{"no-auto-pin wins after", []string{"-auto-pin", "-no-auto-pin"}, true},
+		{"no-auto-pin wins before", []string{"-no-auto-pin", "-auto-pin"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("install-builder", flag.ContinueOnError)
+			manualPins := addAutoPinFlags(fs)
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			if got := manualPins(); got != tc.manual {
+				t.Fatalf("%v: manual pins = %v, want %v", tc.args, got, tc.manual)
 			}
 		})
 	}

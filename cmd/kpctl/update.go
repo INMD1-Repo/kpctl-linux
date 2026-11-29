@@ -19,7 +19,7 @@ const updateUsage = `사용법: kpctl update [옵션]
         kpctl update now [옵션]           현재 체크아웃된 자기 브랜치의 최신 커밋으로 업데이트
         kpctl update -install-hook        git pull 시 자동 업데이트하는 post-merge 훅 설치
 
-  현재 서버에 설치된 역할(컨트롤러 / Ubuntu 빌더 / Debian·Rocky 네이티브 빌더)을 자동으로 감지해
+  현재 서버에 설치된 역할(컨트롤러 / Ubuntu 빌더 / Debian 네이티브 빌더)을 자동으로 감지해
   Git 에서 새 커밋을 받은 뒤 바이너리·도우미·systemd 유닛을 갱신하고 서비스를 재시작합니다.
   기본(옵션 없음)은 릴리즈 채널(main)을 기준으로 비교하며, -dev 는 개발 채널(Dev),
   now(또는 -now)는 현재 브랜치의 최신 커밋을 가져옵니다.

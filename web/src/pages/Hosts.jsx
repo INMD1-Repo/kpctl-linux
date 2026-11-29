@@ -1,6 +1,7 @@
 import { hostPath, kernelPath } from "../api.js";
 import { ReviewDialog } from "../dialogs.jsx";
 import CollectionProblem from "../CollectionProblem.jsx";
+import MOKDialog from "../MOKDialog.jsx";
 import { useApp } from "../store.jsx";
 import {
   ago,
@@ -33,6 +34,7 @@ import {
 } from "../ui.jsx";
 
 function HostSecurity({ host }) {
+  const { open } = useDialog();
   const security = host.status || {};
   const { required, warning } = hostSecurity(host);
   const eligibility = host.rollout_eligibility;
@@ -49,6 +51,8 @@ function HostSecurity({ host }) {
     </dl>
     {certs.length ? <ul className="cert-enrollments">{certs.map(([key, state]) => <li key={key}><span className="mono">{key}</span> <Badge value={enrollment[state] || enrollment.unknown} /></li>)}</ul> : <div className="muted small-note">인증서 등록 상태 미확인</div>}
     {security.mok_pending && <div className="small-note">MOK 등록 예약됨 · 다음 계획된 재부팅의 콘솔 승인 대기</div>}
+    {security.firmware === "uefi" && (required || security.mok_pending || host.mok_request) &&
+      <Button onClick={() => open(<MOKDialog hostID={host.id} />)}>MOK 등록 관리</Button>}
     {eligibility?.key_id && <div className="small-note">배포 서명 키: <span className="mono">{eligibility.key_id}</span></div>}
     {eligibility?.status?.startsWith("blocked_") && <div className="warning small-note">배포 제외: {eligibility.reason || "서명 자격 확인 필요"}</div>}
     {warning && <div className="security-warning small-note">보안 경고: {warning}</div>}
@@ -58,7 +62,10 @@ function HostSecurity({ host }) {
 
 function BuildButton({ host, children, kind }) {
   const { open } = useDialog();
-  if (host.status.distribution) return <span className="muted small-note">해당 배포판 빌더에서 후보를 검토하고 collect를 실행하세요.</span>;
+  const { status } = useApp();
+  const native = host.status.distribution;
+  if (native && ["blocked_unverified", "pending_kernel_jump", "pending_reboot"].includes(host.rollout_eligibility?.status)) return null;
+  if (native && !status.native_auto_pin) return <span className="muted small-note">해당 배포판 빌더에서 후보를 검토하고 collect를 실행하세요.</span>;
   return (
     <Button
       kind={kind}
@@ -71,11 +78,12 @@ function BuildButton({ host, children, kind }) {
               api("POST", kernelPath(hostTrack(host)) + "/refresh")
             }
           >
+            {native ? "배포판 빌더가 공식 서명 릴리스에서 수정 후보를 수집하고 시험 컴파일합니다. 승인된 누적 모듈을 이 트랙에 배포할 수 있습니다." : <>
             {host.status.kernel} 호스트에 적용할 CVE 수정을 수집합니다. 자동
             모드에서는 APT 색인으로 확인한 Ubuntu 정식 배포 버전까지 빌드합니다.
             적용 가능한 선택 수정만 라이브패치로 만들며 전체 커널 업그레이드와
             같은 의미는 아닙니다. 빌드가 끝나면 검토·승인 뒤 업데이트할 수
-            있습니다.
+            있습니다.</>}
           </Confirm>,
         )
       }
@@ -227,7 +235,7 @@ function KernelUpdate({ host }) {
       ) : !latest ? (
         <>
           <span className="mono">{mine}</span>
-          <span className="muted small-note">최신 확인 전</span>
+          {host.status.distribution ? host.rollout_eligibility?.status?.startsWith("pending_") && <span className="muted small-note">{host.rollout_eligibility.reason}</span> : <span className="muted small-note">최신 확인 전</span>}
         </>
       ) : behind ? (
         <>
@@ -303,13 +311,16 @@ function gaKernelFromTag(tag) {
 function KernelPrepare({ host }) {
   const { status } = useApp();
   const { open } = useDialog();
-  if (host.status.distribution || host.status.identity_error) return null;
+  if (host.status.identity_error) return null;
+  const native = host.status.distribution;
   const kernel = host.status.kernel || "";
   const current = /^(?:5\.15\.0|6\.8\.0|7\.0\.0)-(\d+)-generic$/.exec(kernel);
-  const latest = gaKernelFromTag(status.upstream?.[kernel]?.latest_tag);
-  if (!current || !latest || isHWE(host) || latest.abi <= Number(current[1]) || !latest.kernel.startsWith(kernel.split("-")[0]))
+  const targetTrack = host.kernel_prepare_request?.target_track || host.native_jump_track;
+  const latest = native ? targetTrack && { kernel: targetTrack.split("__")[4] } : gaKernelFromTag(status.upstream?.[kernel]?.latest_tag);
+  if (!latest || (!native && (!current || isHWE(host) || latest.abi <= Number(current[1]) || !latest.kernel.startsWith(kernel.split("-")[0]))))
     return null;
   if (host.reboot_approval || host.reboot_request_id || host.status.kernel_prepare?.state === "preparing") return null;
+  if (native && !host.status.can_prepare_native) return <span className="muted small-note">{latest.kernel} 점프 준비를 위해 에이전트를 갱신하세요.</span>;
   if (host.reboot_policy !== "drain")
     return <span className="muted small-note">{latest.kernel} 점프 불가: 재부팅 정책이 drain 이 아님 (kpctl host set -policy drain)</span>;
   const path = hostPath(host) + "/prepare-kernel";
@@ -334,13 +345,13 @@ function KernelPrepare({ host }) {
           <Confirm
             title="커널 점프 1단계: 새 커널 준비"
             label="설치 요청"
-            onConfirm={(api) => api("POST", path, { kernel })}
+            onConfirm={(api) => api("POST", path, native ? { kernel, from_track: hostTrack(host), target_track: targetTrack } : { kernel })}
           >
             <strong>
               {host.hostname}: {kernel} → {latest.kernel}
             </strong>
             <p>
-              공식 Ubuntu 저장소의 서명 검증된 {latest.kernel} 커널을 현재
+              공식 {native ? "Debian" : "Ubuntu"} 저장소의 서명 검증된 {latest.kernel} 커널을 현재
               커널 옆에 설치하고 부팅 항목을 준비합니다. 재부팅하지 않으며 VM
               은 그대로입니다. 준비가 끝나면 이 자리에 커널 점프(재부팅 승인)
               버튼이 나타납니다.

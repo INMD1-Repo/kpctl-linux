@@ -148,10 +148,11 @@ func cmdMOKStatus(c *client.Client, target string) error {
 }
 
 func cmdMOKPassword(c *client.Client, target string) error {
-	id, name, err := resolveHost(c, target)
+	host, err := resolveHost(c, target)
 	if err != nil {
 		return err
 	}
+	id, name := host.ID, host.Hostname
 	var result struct {
 		KeyID             string `json:"key_id"`
 		Password          string `json:"password"`

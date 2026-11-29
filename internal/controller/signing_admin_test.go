@@ -4,9 +4,12 @@ package controller
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -73,6 +76,88 @@ func TestSigningAdminExpiryAndRemovedKeyWarnings(t *testing.T) {
 	}
 }
 
+func TestSigningKeyFingerprintsMatchPinnedDER(t *testing.T) {
+	s := newAutoServer(t, AutoRollout{})
+	certPath := signingAdminCert(t, time.Now().Add(90*24*time.Hour))
+	s.cfg.Signing = &SigningConfig{Mode: "always", Keys: []SigningKey{{ID: "prod", Active: true, Cert: certPath, SignCommand: []string{"unused"}}}}
+	if err := s.initSigning(); err != nil {
+		t.Fatal(err)
+	}
+	keyInfo := func() model.SigningKeyInfo {
+		t.Helper()
+		var status model.SigningStatus
+		body := callAPI(t, s, "GET", "/api/signing", "", http.StatusOK)
+		if err := json.Unmarshal([]byte(body), &status); err != nil || len(status.Keys) != 1 {
+			t.Fatalf("unexpected signing status: %s", body)
+		}
+		return status.Keys[0]
+	}
+	der, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := keyInfo()
+	sum := sha1.Sum(der)
+	parts := make([]string, len(sum))
+	for i, n := range sum {
+		parts[i] = fmt.Sprintf("%02X", n)
+	}
+	if key.CertSHA256 != signingBytesSHA256(der) || key.CertSHA1 != strings.Join(parts, ":") {
+		t.Fatalf("fingerprints do not identify the pinned certificate: %+v", key)
+	}
+	s.cfg.Signing.Keys[0].Cert = signingAdminCert(t, time.Now().Add(90*24*time.Hour))
+	key = keyInfo()
+	if key.CertSHA256 != "" || key.CertSHA1 != "" || key.Warning == "" {
+		t.Fatalf("replaced certificate shown for console verification: %+v", key)
+	}
+}
+
+func TestHostConsoleURLUpdates(t *testing.T) {
+	s := newAutoServer(t, AutoRollout{})
+	addHost(t, s, "node1", 1)
+	addr := "https://[2001:db8::1]:8006/?console=kvm&vmid=153&node=vmhost#console"
+	hostPath := "/api/hosts/node1"
+	update := func(address string, code int) {
+		t.Helper()
+		callAPI(t, s, "POST", hostPath, string(mustJSON(model.HostUpdateRequest{ConsoleURL: &address})), code)
+	}
+	stored := func() string {
+		t.Helper()
+		var status model.StatusResponse
+		resp := callAPI(t, s, "GET", "/api/status", "", http.StatusOK)
+		if err := json.Unmarshal([]byte(resp), &status); err != nil || len(status.Hosts) != 1 {
+			t.Fatal("host missing from status")
+		}
+		return status.Hosts[0].ConsoleURL
+	}
+	update(addr, http.StatusOK)
+	callAPI(t, s, "POST", hostPath, `{"ring":2}`, http.StatusOK)
+	for _, invalid := range []string{
+		"http://vmhost/", "//vmhost", "javascript:alert(1)", "https:///console", "https://:8006/",
+		"https://user:secret@vmhost/", "https://vmhost/path\\@other", "https://vmhost/\nconsole",
+		"https://[invalid]/", "https://vmhost:65536/", "https://vmhost/?vncticket=sensitive",
+		"https://vmhost/#/console?access_token=sensitive",
+	} {
+		update(invalid, http.StatusBadRequest)
+	}
+	if got := stored(); got != addr {
+		t.Fatalf("saved console URL changed: %q", got)
+	}
+	var err error
+	s, err = NewServer(s.cfg)
+	if err != nil || stored() != addr {
+		t.Fatalf("console URL lost on restart: %v", err)
+	}
+	update("", http.StatusOK)
+	if stored() != "" {
+		t.Fatal("console URL not cleared")
+	}
+	audit, err := os.ReadFile(filepath.Join(s.cfg.DataDir, "audit.log"))
+	if err != nil || !strings.Contains(string(audit), "console_url_changed=true") || strings.Contains(string(audit), "vmid=153") {
+		t.Fatal("console URL change must be audited without the URL")
+	}
+}
+
 func TestMOKRolloutStoresOnlyHostPasswordsAndNeverReboots(t *testing.T) {
 	s := newAutoServer(t, AutoRollout{})
 	s.cfg.Signing = &SigningConfig{Mode: "always", Keys: []SigningKey{{ID: "prod", Active: true, Cert: signingAdminCert(t, time.Now().Add(90*24*time.Hour)), SignCommand: []string{"unused"}}}}
@@ -98,7 +183,12 @@ func TestMOKRolloutStoresOnlyHostPasswordsAndNeverReboots(t *testing.T) {
 		}
 		a, b := st.MOKRequests["a"], st.MOKRequests["b"]
 		password, requestID = a.Password, a.Request.ID
-		if password == "" || password == b.Password || a.Request.PasswordHash == b.Request.PasswordHash || !strings.HasPrefix(a.Request.PasswordHash, "$6$") {
+		for _, enrollment := range []*MOKEnrollment{a, b} {
+			if len(enrollment.Password) != 5 || strings.Trim(enrollment.Password, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
+				t.Fatal("신규 MOK 콘솔 비밀번호는 Base32 문자 5자여야 함")
+			}
+		}
+		if a.Request.PasswordHash == b.Request.PasswordHash || !strings.HasPrefix(a.Request.PasswordHash, "$6$") {
 			t.Fatal("호스트별 임의 비밀번호·SHA512 crypt 해시가 필요함")
 		}
 		requestJSON := string(mustJSON(a.Request))
@@ -127,6 +217,10 @@ func TestMOKRolloutStoresOnlyHostPasswordsAndNeverReboots(t *testing.T) {
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(rec.Body.String(), password) || !strings.Contains(rec.Body.String(), "awaiting_agent") {
 		t.Fatalf("비밀번호 전용 조회 = %d, %s", rec.Code, rec.Body.String())
+	}
+	var current map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &current); err != nil || current["request_id"] != requestID {
+		t.Fatal("password response missing enrollment request identity")
 	}
 	for _, tc := range []struct {
 		status, detail string
@@ -179,30 +273,20 @@ func TestMOKRolloutStoresOnlyHostPasswordsAndNeverReboots(t *testing.T) {
 	callAPI(t, s, "POST", "/api/signing/missing/rollout-cert", "", http.StatusNotFound)
 }
 
-func TestMOKPasswordHashToolFailureIsSanitized(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "openssl"), []byte("#!/bin/sh\nread -r password\nprintf '%s' \"$password\" >&2\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir)
-	_, err := mokPasswordHash("do-not-disclose")
-	if err == nil || strings.Contains(err.Error(), "do-not-disclose") {
-		t.Fatalf("비밀값을 출력하지 않는 도구 실패 필요: %v", err)
-	}
-}
-
 func TestMOKRolloutHashFailureDoesNotPartiallySchedule(t *testing.T) {
 	s := newAutoServer(t, AutoRollout{})
 	s.cfg.Signing = &SigningConfig{Mode: "always", Keys: []SigningKey{{ID: "prod", Active: true, Cert: signingAdminCert(t, time.Now().Add(90*24*time.Hour)), SignCommand: []string{"unused"}}}}
 	addHost(t, s, "a", 1)
 	addHost(t, s, "b", 1)
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "called")
-	script := "#!/bin/sh\nif [ -f '" + marker + "' ]; then exit 1; fi\n: > '" + marker + "'\nprintf '$6$test$hash\\n'\n"
-	if err := os.WriteFile(filepath.Join(dir, "openssl"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
+	calls := 0
+	real := mokPasswordHash
+	t.Cleanup(func() { mokPasswordHash = real })
+	mokPasswordHash = func(password string) (string, error) {
+		if calls++; calls > 1 {
+			return "", errors.New("hash failure")
+		}
+		return real(password)
 	}
-	t.Setenv("PATH", dir)
 	callAPI(t, s, "POST", "/api/signing/prod/rollout-cert", "", http.StatusInternalServerError)
 	s.store.View(func(st *State) {
 		if len(st.MOKRequests) != 0 {

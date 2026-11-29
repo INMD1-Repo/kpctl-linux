@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -167,6 +168,17 @@ type hostResult struct {
 	duration time.Duration
 }
 
+const sshFailureResult = "접속 실패"
+
+func (r hostResult) preflightFailure(err error) hostResult {
+	r.result = "점검 실패"
+	if errors.Is(err, remote.ErrSSHSession) {
+		r.result = sshFailureResult
+	}
+	r.note = err.Error()
+	return r
+}
+
 var printMu sync.Mutex
 
 // progress 는 "[호스트] 메시지" 한 줄을 출력합니다 (여러 호스트가 동시에 출력해도 줄이 섞이지 않게).
@@ -260,8 +272,8 @@ func runAgentInstall(c *client.Client, args []string) ([]hostResult, error) {
 	tokenFile := fs.String("enroll-token-file", "", "등록 토큰 파일 (-group 대신 직접 지정). 토큰에 따라 링·재부팅 정책이 정해짐")
 	ctrlURL := fs.String("controller-url", os.Getenv("KPCTL_URL"), "호스트가 접속할 컨트롤러 주소 (기본: KPCTL_URL)")
 	caFile := fs.String("ca", os.Getenv("KPCTL_CA"), "CA 인증서 파일 → 호스트의 /etc/kpctl/ca.crt (기본: KPCTL_CA)")
-	checkOnly := fs.Bool("check", false, "사전 점검만 하고 아무것도 바꾸지 않음")
-	force := fs.Bool("force", false, "점검에서 문제가 나와도 설치 진행 (원인을 알 때만)")
+	checkOnly := fs.Bool("check", false, "사전 점검만 진행 (Debian은 APT 패키지 목록 갱신)")
+	force := fs.Bool("force", false, "Debian·Ubuntu에서 점검 문제가 있어도 설치 진행 (원인을 알 때만)")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -314,12 +326,13 @@ func runAgentInstall(c *client.Client, args []string) ([]hostResult, error) {
 		})
 		res.hostname = s.Facts.Hostname
 		if err != nil {
-			return hostResult{result: "접속 실패", note: err.Error()}
+			return res.preflightFailure(err)
 		}
 		for _, w := range warnings {
 			progress(target, "경고: "+w)
 		}
-		if len(problems) > 0 && (*checkOnly || !*force) {
+		forceInstall := *force && (s.Facts.Distro == "debian" || s.Facts.Distro == "ubuntu")
+		if len(problems) > 0 && (*checkOnly || !forceInstall) {
 			res.result, res.note = "점검 실패", strings.Join(problems, "\n")
 			return res
 		}
@@ -403,7 +416,7 @@ func cmdUninstall(c *client.Client, args []string) error {
 		problems, _, err := s.Preflight(remote.PreflightOptions{})
 		res.hostname = s.Facts.Hostname
 		if err != nil {
-			return hostResult{result: "접속 실패", note: err.Error()}
+			return res.preflightFailure(err)
 		}
 		if len(problems) > 0 {
 			res.result, res.note = "점검 실패", strings.Join(problems, "\n")
@@ -417,11 +430,11 @@ func cmdUninstall(c *client.Client, args []string) error {
 		res.note = map[bool]string{true: "패치 내림", false: "패치 유지"}[*removePatches]
 
 		if !*keepReg {
-			id, _, err := resolveHost(c, res.hostname)
+			host, err := resolveHost(c, res.hostname)
 			switch {
 			case err != nil:
 				res.note += ", 등록 없음"
-			case c.Do("DELETE", "/api/hosts/"+id, nil, nil) != nil:
+			case c.Do("DELETE", "/api/hosts/"+host.ID, nil, nil) != nil:
 				res.note += ", 등록 삭제 실패 (kpctl host delete 로 직접)"
 			default:
 				res.note += ", 등록 삭제"

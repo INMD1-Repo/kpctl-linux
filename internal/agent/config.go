@@ -38,7 +38,7 @@ type Config struct {
 	KpatchInstallDir string `json:"kpatch_install_dir"`        // kpatch 가 부팅용 모듈을 설치하는 경로
 	ModulePrefix     string `json:"module_prefix"`             // 우리가 만든 패치 모듈 이름 접두사. 이 접두사가 아닌 모듈은 절대 건드리지 않음
 	RebootHook       string `json:"reboot_hook"`               // 재부팅 승인 시 실행할 스크립트
-	MOKAutoImport    bool   `json:"mok_auto_import,omitempty"` // active 인증서 등록 예약 요청, 기본 꺼짐
+	MOKAutoImport    *bool  `json:"mok_auto_import,omitempty"` // 생략하면 컨트롤러의 MOK 자동 예약 정책 사용
 	MokutilBin       string `json:"mokutil_bin,omitempty"`     // MOK 조회·예약 도구, 생략 시 mokutil
 
 	// 아래는 테스트용으로 바꿀 수 있게 둔 경로입니다. 운영에서는 기본값 그대로 두세요.
@@ -103,15 +103,17 @@ func ParseConfig(data []byte) (*Config, error) {
 	setDefault(&cfg.BootIDPath, "/proc/sys/kernel/random/boot_id")
 	setDefault(&cfg.BootTargetPath, cfg.StateDir+"/boot-target.json")
 	setDefault(&cfg.BootDir, "/boot")
-	setDefault(&cfg.GrubConfig, "/boot/grub/grub.cfg")
-	setDefault(&cfg.GrubEnv, "/boot/grub/grubenv")
-	setDefault(&cfg.GrubRebootBin, "grub-reboot")
-	setDefault(&cfg.GrubSetDefaultBin, "grub-set-default")
-	setDefault(&cfg.GrubEditenvBin, "grub-editenv")
+	bootDir, grubCmd := "/boot/grub", "grub"
+	locks := []string{"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"}
+	setDefault(&cfg.GrubConfig, bootDir+"/grub.cfg")
+	setDefault(&cfg.GrubEnv, bootDir+"/grubenv")
+	setDefault(&cfg.GrubRebootBin, grubCmd+"-reboot")
+	setDefault(&cfg.GrubSetDefaultBin, grubCmd+"-set-default")
+	setDefault(&cfg.GrubEditenvBin, grubCmd+"-editenv")
 	setDefault(&cfg.ProcDir, "/proc")
 	setDefault(&cfg.KernelPrepareLock, "/run/lock/kpctl-kernel-prepare.lock")
 	if cfg.PackageLocks == nil {
-		cfg.PackageLocks = []string{"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"}
+		cfg.PackageLocks = locks
 	}
 	if cfg.Hostname == "" {
 		cfg.Hostname, _ = os.Hostname()

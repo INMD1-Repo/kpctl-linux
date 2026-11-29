@@ -82,7 +82,7 @@ type Config struct {
 	MinSoakMinutes map[int]int `json:"min_soak_minutes"`
 	// AutoRollout 은 사람 승인 없이 패치를 배포하는 설정입니다.
 	AutoRollout AutoRollout `json:"auto_rollout"`
-	// NativeAutoPin: Debian/Rocky 네이티브 빌더가 공식 서명 릴리스에서 시험 컴파일을 통과한 수정 후보의 승인 핀을 자동 등록합니다.
+	// NativeAutoPin: Debian 네이티브 빌더가 공식 서명 릴리스에서 시험 컴파일을 통과한 수정 후보의 승인 핀을 자동 등록합니다.
 	NativeAutoPin bool `json:"native_auto_pin,omitempty"`
 	// AutoPrepareKernel: 명시한 빌더 범위 밖 호스트에 공식 GA 커널 준비를 요청합니다.
 	// 기존 설치의 동작을 유지하도록 기본은 꺼짐이며, 재부팅 승인과는 별개입니다.
@@ -96,8 +96,10 @@ type Config struct {
 
 	// SignCommand 는 승인 시 모듈에 서명하는 명령입니다. "{module}" 은 .ko 파일 경로로 바뀝니다.
 	// Secure Boot, lockdown, sig_enforce 등으로 서명이 필요한 호스트에는 반드시 설정합니다.
-	SignCommand []string       `json:"sign_command"`
-	Signing     *SigningConfig `json:"signing,omitempty"`
+	SignCommand    []string       `json:"sign_command"`
+	Signing        *SigningConfig `json:"signing,omitempty"`
+	AutoSigningKey bool           `json:"auto_signing_key"` // Provision a controller-owned signer when no signer is configured.
+	AutoEnrollMOK  bool           `json:"auto_enroll_mok"`  // Schedule enrollment on UEFI hosts that report a missing active key.
 
 	// TestVM is an optional approval gate, implemented by external VM commands.
 	TestVM testvm.Config `json:"test_vm"`
@@ -122,7 +124,7 @@ func LoadConfig(path string) (*Config, error) {
 
 // ParseConfig는 실제 로더의 JSON·기본값·검증을 공유하며 디렉터리는 만들지 않습니다.
 func ParseConfig(data []byte) (*Config, error) {
-	cfg := &Config{}
+	cfg := &Config{AutoSigningKey: true, AutoEnrollMOK: true}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(cfg); err != nil {

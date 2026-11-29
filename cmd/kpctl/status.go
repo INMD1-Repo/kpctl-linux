@@ -159,7 +159,10 @@ func printHosts(st *model.StatusResponse) {
 		}
 		prepared := "준비 필요"
 		if h.Status.Distribution != nil {
-			prepared = "배포판 유지보수"
+			prepared = "기준 커널 대기"
+			if k, ok := model.DistributionTrack(h.NativeJumpTrack); ok {
+				prepared = k.ABI + " 준비 가능"
+			}
 		}
 		if h.Status.BootTarget != nil {
 			prepared = h.Status.BootTarget.Kernel
@@ -209,6 +212,12 @@ func hostState(h *model.Host, target int, now time.Time) string {
 		return "배포 제외"
 	case h.Status.Error != "":
 		return "오류: " + cut(h.Status.Error, 40)
+	case h.RolloutEligibility != nil && h.RolloutEligibility.Status == "pending_kernel_jump":
+		return "커널 점프 가능"
+	case h.RolloutEligibility != nil && h.RolloutEligibility.Status == "pending_reboot":
+		return "재부팅 승인 대기"
+	case h.RolloutEligibility != nil && h.RolloutEligibility.Status == "pending_release":
+		return "패치 배포 대기"
 	case h.Status.Version != target:
 		return "적용대기"
 	}

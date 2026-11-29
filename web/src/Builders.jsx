@@ -4,7 +4,7 @@ import { ago, isSet, ver } from './selectors.js';
 import { Badge, Button, DialogFrame, LiveLog, Resource, useDialog } from './ui.jsx';
 
 const PHASES = {
-  idle: ['대기', 'ok'], discovering: ['CVE 수집', 'warn'], trial: ['CVE 시험 빌드', 'warn'],
+  polling: ['작업 조회 중', ''], idle: ['대기', 'ok'], discovering: ['CVE 수집', 'warn'], trial: ['CVE 시험 빌드', 'warn'],
   building: ['누적 빌드', 'warn'], failed: ['오류 · 로그 확인', 'bad'], stopped: ['종료됨', ''],
 };
 const gib = bytes => Number.isFinite(bytes) ? (bytes / 1073741824).toFixed(1) + ' GiB' : '-';
@@ -12,6 +12,8 @@ const gib = bytes => Number.isFinite(bytes) ? (bytes / 1073741824).toFixed(1) + 
 function health(builder, now, native) {
   if (builder.activity?.phase === 'stopped') return ['종료됨', 'warn'];
   const timerWaiting = native && ['idle', 'failed'].includes(builder.activity?.phase);
+  if (timerWaiting && isSet(builder.last_polled_at) && new Date(now) - new Date(builder.heartbeat_at) > 120000 &&
+      new Date(now) - new Date(builder.last_polled_at) <= 120000) return ['작업 조회 확인', 'warn'];
   if (isSet(builder.heartbeat_at)) return new Date(now) - new Date(builder.heartbeat_at) > (timerWaiting ? 120000 : 30000)
     ? ['상태 보고 지연', 'bad'] : ['연결됨', 'ok'];
   return new Date(now) - new Date(builder.last_seen) > 300000
@@ -64,6 +66,7 @@ function BuilderStatus({ builder, now }) {
 
 export function BuilderLogDialog({ name }) {
   const [following, setFollowing] = useState(true);
+  const { status } = useApp();
   const { revision, reload } = usePolling(5000, following);
   const resource = useResource('/api/builders/' + encodeURIComponent(name), revision);
   return <DialogFrame title={`${name} 상태·실시간 로그`}>
@@ -73,7 +76,7 @@ export function BuilderLogDialog({ name }) {
       <Button onClick={reload}>새로고침</Button>
     </div>
     <Resource resource={resource}>{data => <>
-      <BuilderStatus builder={data.builder} now={new Date().toISOString()} />
+      <BuilderStatus builder={data.builder} now={data.now || status.now} />
       <p className="hint">수집·환경 준비·시험·누적 빌드의 최근 실행 로그입니다. 완료된 작업의 전체 결과 로그는 빌드 작업에서 확인할 수 있습니다.</p>
       {data.builder.log_truncated && <p className="hint">로그가 길어 최근 256 KiB를 표시합니다.</p>}
       <LiveLog text={data.log} following={following} />

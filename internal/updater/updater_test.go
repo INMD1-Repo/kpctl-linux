@@ -238,7 +238,6 @@ func TestReleaseUpdateControllerAndIdempotent(t *testing.T) {
 		"usr/local/share/kpctl/builder/kpctl-builder",
 		"usr/local/share/kpctl/builder/ubuntu/builder-flavor",
 		"usr/local/share/kpctl/builder/debian/builder-flavor",
-		"usr/local/share/kpctl/builder/rocky/builder-flavor",
 		"usr/local/libexec/kpctl-cve-inventory",
 		"etc/systemd/system/kpctl-controller.service",
 	} {
@@ -352,16 +351,16 @@ func TestNowChannelPullsCurrentBranchAndSupportsLocalAhead(t *testing.T) {
 		"[Service]\nUser=natbuild\nGroup=natgroup\n", 0o644)
 
 	// 피처 브랜치 생성 후 원격에 푸시
-	mustRun(t, workDir, "git", "checkout", "-b", "feat/rocky-fix")
-	mustRun(t, workDir, "git", "push", "-u", "origin", "feat/rocky-fix")
+	mustRun(t, workDir, "git", "checkout", "-b", "feat/test-fix")
+	mustRun(t, workDir, "git", "push", "-u", "origin", "feat/test-fix")
 
-	// 다른 클론에서 feat/rocky-fix 에 새 커밋 푸시
+	// 다른 클론에서 feat/test-fix 에 새 커밋 푸시
 	pusher := t.TempDir()
-	mustRun(t, pusher, "git", "clone", "-b", "feat/rocky-fix", bareDir, ".")
+	mustRun(t, pusher, "git", "clone", "-b", "feat/test-fix", bareDir, ".")
 	writeTestFile(t, filepath.Join(pusher, "deploy/kpctl-native-builder.py"), "#!/usr/bin/env python3\n# remote-feature\n", 0o755)
 	mustRun(t, pusher, "git", "add", "-A")
 	mustRun(t, pusher, "git", "commit", "-m", "remote feature commit")
-	mustRun(t, pusher, "git", "push", "origin", "feat/rocky-fix")
+	mustRun(t, pusher, "git", "push", "origin", "feat/test-fix")
 	remoteFeatCommit := mustRun(t, pusher, "git", "rev-parse", "HEAD")
 
 	var ctlCalls []string
@@ -382,7 +381,7 @@ func TestNowChannelPullsCurrentBranchAndSupportsLocalAhead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(now) failed: %v\n%s", err, buf.String())
 	}
-	if plan.TargetBranch != "feat/rocky-fix" || plan.TargetCommit != remoteFeatCommit {
+	if plan.TargetBranch != "feat/test-fix" || plan.TargetCommit != remoteFeatCommit {
 		t.Fatalf("unexpected plan: %+v", plan)
 	}
 	pyData, _ := os.ReadFile(filepath.Join(sysRoot, "opt/kpctl/native-builder/kpctl-native-builder.py"))
@@ -602,7 +601,6 @@ func TestRealBuildArtifactsAndInstalledBinary(t *testing.T) {
 		"usr/local/share/kpctl/builder/kpctl-builder",
 		"usr/local/share/kpctl/builder/ubuntu/kpctl",
 		"usr/local/share/kpctl/builder/debian/kpctl",
-		"usr/local/share/kpctl/builder/rocky/kpctl",
 	} {
 		fi, err := os.Stat(filepath.Join(sysRoot, rel))
 		if err != nil || fi.Size() < 1024 || fi.Mode()&0o111 == 0 {

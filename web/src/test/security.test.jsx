@@ -13,6 +13,7 @@ function mountSecurity({ status = statusFixture(), settings = settingsFixture(),
     const custom = route?.(call);
     if (custom !== undefined) return custom;
     if (call.path === '/api/status') return response(status);
+    if (call.path === '/api/signing') return response(settings.signing);
     if (call.path === '/api/settings') return response(settings);
     if (call.path.endsWith('/patches')) return response([{ id: 'p1', state: 'active', source: 'ubuntu', title: '보안 수정', cves: ['CVE-2099-1234'] }]);
     return response({ message: '완료' });
@@ -26,7 +27,173 @@ async function showPage(name) {
   fireEvent.click(within(navigation).getByRole('button', { name, exact: true }));
 }
 
+async function openMOK(hostname) {
+  const row = screen.getByText(hostname).closest('tr');
+  fireEvent.click(within(row).getByRole('button', { name: 'MOK 등록 관리' }));
+  return within(await screen.findByRole('dialog'));
+}
+
+function mokHost(hostname, requestStatus) {
+  const host = statusFixture().hosts[0];
+  host.id = 'id-' + hostname;
+  host.hostname = hostname;
+  host.status.enrolled_certs = { 'prod-2026': 'not_enrolled' };
+  host.status.mok_pending = Boolean(requestStatus);
+  host.status.mok_list_empty = !requestStatus;
+  host.rollout_eligibility = { status: 'blocked_mok_missing', key_id: 'prod-2026' };
+  if (requestStatus) {
+    host.mok_request = { id: 'request-' + hostname, key_id: 'prod-2026', status: requestStatus };
+    host.status.mok_import = { ...host.mok_request, password_set: requestStatus === 'pending' };
+  }
+  return host;
+}
+
 describe('보안·서명과 VM 증거 화면', () => {
+  it('선택한 미등록 호스트와 키에만 관리자의 MOK 예약 승인을 보낸다', async () => {
+    const a = mokHost('node-a'), b = mokHost('node-b');
+    const app = mountSecurity({ status: statusFixture({ hosts: [a, b] }), route: call => {
+      if (call.path.endsWith('/rollout-cert')) {
+        b.mok_request = { id: 'new-request', key_id: 'prod-2026', status: 'awaiting_agent' };
+        return response({ scheduled_hosts: 1 });
+      }
+    } });
+    await showPage('호스트');
+    const panel = await openMOK(b.hostname);
+    const approve = await panel.findByRole('button', { name: 'MOK 등록 예약 승인' });
+    expect(panel.getByText('prod-2026')).toBeTruthy();
+    expect(panel.getByText(signingFixture().keys[0].cert_sha256)).toBeTruthy();
+    expect(panel.getByText(signingFixture().keys[0].cert_sha1)).toBeTruthy();
+    expect(app.mutations()).toHaveLength(0);
+    fireEvent.click(approve);
+    await panel.findByText('에이전트 예약 결과 대기');
+    expect(panel.queryByRole('button', { name: 'MOK 등록 예약 승인' })).toBeNull();
+    expect(app.mutations()).toMatchObject([{ method: 'POST', path: '/api/signing/prod-2026/hosts/id-node-b/rollout-cert' }]);
+    expect(app.calls.some(call => call.path.endsWith('/mok-password'))).toBe(false);
+  });
+
+  it('호스트의 콘솔 비밀번호는 명시한 조회에서만 보여주고 닫거나 호스트를 바꾸면 지운다', async () => {
+    const a = mokHost('node-a', 'pending'), b = mokHost('node-b', 'pending');
+    const secret = 'MOK-PANEL-FIXTURE';
+    const app = mountSecurity({ status: statusFixture({ hosts: [a, b] }), route: call => {
+      if (call.path.endsWith('/mok-password')) return response({
+        request_id: a.mok_request.id, key_id: a.mok_request.key_id, status: 'pending', password: secret,
+      });
+    } });
+    await showPage('호스트');
+    const panel = await openMOK(a.hostname);
+    const reveal = await panel.findByRole('button', { name: '콘솔 비밀번호 보기' });
+    expect(panel.queryByRole('button', { name: 'MOK 등록 예약 승인' })).toBeNull();
+    const reads = () => app.calls.filter(call => call.path.endsWith('/mok-password'));
+    expect(reads()).toHaveLength(0);
+    fireEvent.click(reveal);
+    expect(await panel.findByText(secret)).toBeTruthy();
+    expect(reads()).toMatchObject([{ method: 'GET', path: '/api/hosts/id-node-a/mok-password' }]);
+    expect(sessionStorage.length).toBe(1);
+    expect(sessionStorage.getItem(TOKEN_KEY)).toBe('security-admin');
+    expect(localStorage.length).toBe(0);
+    fireEvent.click(panel.getByRole('button', { name: '닫기' }));
+    const next = await openMOK(b.hostname);
+    await next.findByRole('button', { name: '콘솔 비밀번호 보기' });
+    expect(document.body.textContent).not.toContain(secret);
+    expect(reads()).toHaveLength(1);
+    expect(app.mutations()).toHaveLength(0);
+  });
+
+  it.each([
+    { request_id: 'replacement-request', key_id: 'prod-2026' },
+    { request_id: 'request-changed-request', key_id: 'other-key' },
+  ])('다른 예약이나 키의 비밀번호 응답을 차단한다 ($request_id, $key_id)', async identity => {
+    const host = mokHost('changed-request', 'pending');
+    const secret = 'PREVIOUS-REQUEST-FIXTURE';
+    const app = mountSecurity({ status: statusFixture({ hosts: [host] }), route: call => {
+      if (call.path.endsWith('/mok-password')) return response({
+        ...identity, status: 'pending', password: secret,
+      });
+    } });
+    await showPage('호스트');
+    const panel = await openMOK(host.hostname);
+    fireEvent.click(await panel.findByRole('button', { name: '콘솔 비밀번호 보기' }));
+    await waitFor(() => expect(app.calls.some(call => call.path.endsWith('/mok-password'))).toBe(true));
+    await panel.findByRole('alert');
+    expect(document.body.textContent).not.toContain(secret);
+    expect(app.mutations()).toHaveLength(0);
+  });
+
+  it('선택한 호스트의 HTTPS 펌웨어 웹 콘솔 주소를 저장하고 해당 콘솔로 연결한다', async () => {
+    const host = mokHost('console-node', 'pending');
+    const url = 'https://vm-console.example.test:8006/?console=kvm&vmid=123';
+    const status = statusFixture({ hosts: [host] });
+    const app = mountSecurity({ status, route: call => {
+      if (call.method === 'POST' && call.path === '/api/hosts/id-console-node') {
+        host.console_url = call.body.console_url;
+        return response({ message: '저장했습니다' });
+      }
+    } });
+    await showPage('호스트');
+    const panel = await openMOK(host.hostname);
+    fireEvent.click(await panel.findByRole('button', { name: '웹 콘솔 주소 설정' }));
+    fireEvent.change(panel.getByLabelText('웹 콘솔 주소'), { target: { value: url } });
+    fireEvent.click(panel.getByRole('button', { name: '주소 저장' }));
+    const link = await panel.findByRole('link', { name: '펌웨어 웹 콘솔 열기' });
+    expect(link.getAttribute('href')).toBe(url);
+    expect(link.target).toBe('_blank');
+    expect(link.relList.contains('noreferrer')).toBe(true);
+    expect(app.mutations()).toMatchObject([{ method: 'POST', path: '/api/hosts/id-console-node', body: { console_url: url } }]);
+    expect(app.calls.some(call => call.path.endsWith('/mok-password') || call.path === url)).toBe(false);
+  });
+
+  it.each([undefined, 'pending_existing'])('외부 예약에서는 비밀번호 조회와 신규 승인을 제공하지 않는다 (%s)', async requestStatus => {
+    const host = mokHost('existing', requestStatus);
+    host.status.mok_pending = true;
+    host.status.mok_list_empty = false;
+    const app = mountSecurity({ status: statusFixture({ hosts: [host] }) });
+    await showPage('호스트');
+    const panel = await openMOK(host.hostname);
+    await panel.findByText('기존 예약의 콘솔 승인 대기');
+    expect(panel.queryByRole('button', { name: '콘솔 비밀번호 보기' })).toBeNull();
+    expect(panel.queryByRole('button', { name: 'MOK 등록 예약 승인' })?.disabled ?? true).toBe(true);
+    expect(app.calls.some(call => call.path.endsWith('/mok-password'))).toBe(false);
+    expect(app.mutations()).toHaveLength(0);
+  });
+
+  it('HTTPS가 아닌 콘솔 주소는 웹 콘솔 링크로 열지 않는다', async () => {
+    const host = mokHost('old-console', 'pending');
+    host.console_url = 'http://old-console.example.test/';
+    mountSecurity({ status: statusFixture({ hosts: [host] }) });
+    await showPage('호스트');
+    const panel = await openMOK(host.hostname);
+    await panel.findByRole('button', { name: '웹 콘솔 주소 설정' });
+    expect(panel.queryByRole('link', { name: '펌웨어 웹 콘솔 열기' })).toBeNull();
+  });
+
+  it('이미 등록된 키의 호스트에는 비밀번호와 재예약을 표시하지 않는다', async () => {
+    const host = mokHost('enrolled-node', 'pending');
+    host.status.enrolled_certs['prod-2026'] = 'enrolled';
+    host.status.mok_pending = false;
+    host.rollout_eligibility = { status: 'eligible', key_id: 'prod-2026' };
+    const app = mountSecurity({ status: statusFixture({ hosts: [host] }) });
+    await showPage('호스트');
+    const panel = await openMOK(host.hostname);
+    await panel.findByText('인증서 등록 완료');
+    expect(panel.queryByRole('button', { name: '콘솔 비밀번호 보기' })).toBeNull();
+    expect(panel.queryByRole('button', { name: 'MOK 등록 예약 승인' })).toBeNull();
+    expect(app.calls.some(call => call.path.endsWith('/mok-password'))).toBe(false);
+    expect(app.mutations()).toHaveLength(0);
+  });
+
+  it('개요의 펌웨어 승인 대기 항목에서 지정한 호스트의 등록 관리를 연다', async () => {
+    const a = mokHost('queue-a', 'pending'), b = mokHost('queue-b', 'pending');
+    const app = mountSecurity({ status: statusFixture({ hosts: [a, b] }) });
+    const section = (await screen.findByRole('heading', { name: '처리할 일' })).closest('section');
+    const entry = within(section).getByText('queue-b · 펌웨어 콘솔 승인 대기').closest('li');
+    fireEvent.click(within(entry).getByRole('button', { name: 'MOK 등록 관리' }));
+    const panel = within(await screen.findByRole('dialog'));
+    expect(panel.getByRole('heading', { name: 'queue-b · MOK 등록 관리' })).toBeTruthy();
+    await panel.findByRole('button', { name: '콘솔 비밀번호 보기' });
+    expect(app.calls.some(call => call.path.endsWith('/mok-password'))).toBe(false);
+    expect(app.mutations()).toHaveLength(0);
+  });
+
   it('트랙과 작업이 없는 Debian 13을 조사 전용으로 표시한다', async () => {
     const status = statusFixture();
     status.tracks = []; status.jobs = [];

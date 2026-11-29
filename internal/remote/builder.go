@@ -15,18 +15,17 @@ import (
 )
 
 // 빌더 묶음 종류. dist/builder/<종류>/ 가 그 배포판 전용 설치 묶음입니다 (Makefile 의 dist).
-// Ubuntu 빌더(setup-builder.sh)와 Debian/Rocky 네이티브 빌더(setup-native-builder.sh)를 서로 다른 디렉터리로 나눠,
+// Ubuntu 빌더(setup-builder.sh)와 Debian 네이티브 빌더(setup-native-builder.sh)를 서로 다른 디렉터리로 나눠,
 // 네이티브 빌더 파일이 바뀌어도 Ubuntu 빌드 서버에 복사되는 묶음은 바뀌지 않게 합니다.
 const (
 	FlavorUbuntu = "ubuntu"
 	FlavorDebian = "debian"
-	FlavorRocky  = "rocky"
 )
 
 // BuilderFlavors 는 지원하는 빌더 묶음 종류입니다 (표시 순서).
-var BuilderFlavors = []string{FlavorUbuntu, FlavorDebian, FlavorRocky}
+var BuilderFlavors = []string{FlavorUbuntu, FlavorDebian}
 
-// builderFlavorMarker 는 묶음마다 들어 있는 종류 표식 파일입니다 (내용: ubuntu | debian | rocky).
+// builderFlavorMarker 는 묶음마다 들어 있는 종류 표식 파일입니다 (내용: ubuntu | debian).
 // setup-native-builder.sh 는 이 값이 호스트 os-release 의 ID 와 다르면 설치를 거부합니다.
 const builderFlavorMarker = "builder-flavor"
 
@@ -47,7 +46,7 @@ var ubuntuBuilderFiles = []string{
 	builderFlavorMarker,
 }
 
-// nativeBuilderFiles 는 setup-native-builder.sh 가 같은 디렉터리에서 찾는 파일·디렉터리입니다 (dist/builder/debian, dist/builder/rocky).
+// nativeBuilderFiles 는 setup-native-builder.sh 가 같은 디렉터리에서 찾는 파일·디렉터리입니다 (dist/builder/debian).
 var nativeBuilderFiles = []string{
 	"kpctl-builder", // -verify-distribution-module
 	"setup-native-builder.sh",
@@ -56,7 +55,7 @@ var nativeBuilderFiles = []string{
 	"kpctl-native-work.sh",
 	"kpctl-native-builder.service",
 	"kpctl-native-builder.timer",
-	"kpctl-kpatch-fixes.sh", // Debian 12·Rocky 9 의 고정 kpatch
+	"kpctl-kpatch-fixes.sh", // Debian 12 의 고정 kpatch
 	"kpctl-kpatch-cold-test.py",
 	"kpatch-fixes",
 	builderFlavorMarker,
@@ -111,9 +110,9 @@ func OpenBuilderBundle(root string) (*BuilderBundles, error) {
 	}
 	if len(bs.flavors) == 0 {
 		if _, err := os.Stat(filepath.Join(root, "setup-builder.sh")); err == nil {
-			return nil, fmt.Errorf("빌더 설치 묶음 %s 는 배포판별로 나뉘기 전의 통합 묶음입니다. make dist 로 dist/builder/{ubuntu,debian,rocky} 를 다시 만드세요", root)
+			return nil, fmt.Errorf("빌더 설치 묶음 %s 는 배포판별로 나뉘기 전의 통합 묶음입니다. make dist 로 dist/builder/{ubuntu,debian} 를 다시 만드세요", root)
 		}
-		return nil, fmt.Errorf("빌더 설치 묶음 %s 에 ubuntu·debian·rocky 묶음이 없습니다 (make dist 로 만든 dist/builder 를 지정하세요)", root)
+		return nil, fmt.Errorf("빌더 설치 묶음 %s 에 ubuntu·debian 묶음이 없습니다 (make dist 로 만든 dist/builder 를 지정하세요)", root)
 	}
 	return bs, nil
 }
@@ -137,11 +136,11 @@ func (bs *BuilderBundles) Flavors() []string {
 	return out
 }
 
-// BuilderFlavor 는 os-release 의 ID 로 고른 이 호스트의 빌더 묶음 종류입니다. Ubuntu·Debian·Rocky 가 아니면 "".
+// BuilderFlavor 는 os-release 의 ID 로 고른 이 호스트의 빌더 묶음 종류입니다. Ubuntu·Debian 가 아니면 "".
 // 지원 시리즈·릴리스 판정은 Preflight 가 따로 합니다.
 func (f Facts) BuilderFlavor() string {
 	switch f.Distro {
-	case FlavorUbuntu, FlavorDebian, FlavorRocky:
+	case FlavorUbuntu, FlavorDebian:
 		return f.Distro
 	}
 	return ""

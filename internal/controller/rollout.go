@@ -23,10 +23,10 @@ func (s *Server) desired(st *State, h *model.Host) model.DesiredPatch {
 		return model.DesiredPatch{}
 	}
 	t := st.Tracks[h.Status.TrackKey()]
+	if pending := s.nativePending(h, t); pending != nil {
+		return model.DesiredPatch{Blocked: true, Warning: pending.Reason, Track: h.Status.TrackKey()}
+	}
 	if t == nil {
-		if h.Status.Distribution != nil {
-			return model.DesiredPatch{Blocked: true, Warning: nativeUnverified, Track: h.Status.TrackKey()}
-		}
 		return model.DesiredPatch{}
 	}
 	v := t.TargetVersion(h.Ring)
@@ -157,9 +157,34 @@ func reportedSigningStatus(h model.HostStatus) bool {
 		h.Firmware != "" || h.ModuleSHA256 != "" || len(h.EnrolledCerts) != 0 || h.MOKPending || h.MOKImport != nil
 }
 
-// rolloutEligibility는 키 선택과 제외 사유를 결정하는 유일한 정책 함수입니다.
-const nativeUnverified = "실행 커널의 패키지 버전과 GNU build ID에 일치하는 배포 트랙이 없습니다. 독립 prepare 결과와 -identify 출력을 대조하세요."
+// nativePending reports the stage before a ring has a target. A verified base
+// can exist before the first build creates a Track. Waiting must preserve any
+// installed module, while an explicitly assigned zero still requests rollback.
+func (s *Server) nativePending(h *model.Host, t *model.Track) *model.RolloutEligibility {
+	k := h.Status.Distribution
+	if k == nil {
+		return nil
+	}
+	track := h.Status.TrackKey()
+	if t != nil {
+		_, assigned := t.RingVersions[h.Ring]
+		if assigned || t.TargetVersion(h.Ring) != 0 || h.UpdateNowKernel == track && h.UpdateNowVersion > 0 {
+			return nil
+		}
+	}
+	if _, ok := s.hasValidBaseProof(track); !ok {
+		return &model.RolloutEligibility{Status: "blocked_unverified", Reason: fmt.Sprintf(
+			"%s %s 실행 커널 %s (패키지 %s, GNU build ID %s)에 맞는 기준 영수증이 필요합니다. 같은 릴리스의 전용 빌더에서 이 커널을 준비하려면 컨트롤러에서 kpctl install-builder <빌더 주소> %s 를 실행하세요.",
+			model.DistroLabel(k.Distro), k.Release, k.ABI, k.Version, k.BuildID, k.ABI)}
+	}
+	e := s.rolloutEligibility(h, nil)
+	if e.Status == "eligible" {
+		e.Status, e.Reason = "pending_release", "실행 커널과 기준 영수증이 일치합니다. 이 링에 배포할 승인 패치를 기다립니다."
+	}
+	return &e
+}
 
+// rolloutEligibility는 키 선택과 제외 사유를 결정합니다.
 func (s *Server) rolloutEligibility(h *model.Host, j *model.Job) model.RolloutEligibility {
 	if reason := h.Status.ManagementBlock(); reason != "" {
 		return model.RolloutEligibility{Status: "blocked_unsupported", Reason: reason}

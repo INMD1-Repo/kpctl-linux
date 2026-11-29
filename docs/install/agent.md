@@ -14,13 +14,13 @@ sudo kpctl install -group canary node-01
 sudo kpctl hosts
 ```
 
-터미널에서 인자 없이 `sudo kpctl install`만 실행하면 질문형으로 설치합니다. 호스트 지정 방법(직접 입력·목록 파일·DHCP 동적 IP를 받은 미등록 호스트), SSH 접속 계정, 등록 그룹을 묻고 점검 → 확인 → 설치 순서로 진행하며, 같은 설치를 다시 할 명령줄도 보여 줍니다. 일부 서버의 점검이 실패하면 SSH 키 재등록 질문에서 `N`을 선택해 실패한 서버를 건너뜁니다. 마지막으로 표시된 목록을 확인하고 Enter를 누르면 점검을 통과한 서버에만 설치합니다.
+터미널에서 인자 없이 `sudo kpctl install`만 실행하면 질문형으로 설치합니다. 호스트 지정 방법(직접 입력·목록 파일·DHCP 동적 IP를 받은 미등록 호스트), SSH 접속 계정, 등록 그룹을 묻고 점검 → 확인 → 설치 순서로 진행하며, 같은 설치를 다시 할 명령줄도 보여 줍니다. SSH 접속에 실패한 서버가 있으면 해당 서버의 키 등록과 재점검을 선택할 수 있습니다. 마지막으로 표시된 목록을 확인하고 Enter를 누르면 점검을 통과한 서버에만 설치합니다.
 
 그룹은 등록 토큰의 링과 재부팅 정책을 선택합니다. `kpctl install`은 접속·권한·커널 기능·컨트롤러 접근을 점검하고 설치 묶음을 보내 등록을 확인합니다. 추가 SSH 키 관리는 `kpctl ssh-key list`와 `kpctl ssh-key add`를 사용합니다. 실제 옵션은 [CLI 정의](../../cmd/kpctl/install.go)와 [SSH 옵션](../../cmd/kpctl/sshflags.go), [질문형 설치](../../cmd/kpctl/wizard.go)에 있습니다.
 
 ### 점검 항목
 
-점검은 호스트를 바꾸지 않습니다. **문제**가 있으면 설치하지 않고(`-force`로 무시), **경고**는 알리기만 합니다. 판정 규칙은 [hostcheck.go](../../internal/remote/hostcheck.go) 한 곳에 있습니다. 실패 문구별 해결과 원인이 겹칠 때의 결과는 [설치·커널 준비 문제 해결](../operations/install-troubleshooting.md)에 있습니다.
+Debian에서는 사전 점검 시 `apt-get update`로 패키지 목록을 갱신합니다. 저장소 갱신에 실패하면 설치를 중단하고 APT 오류를 표시합니다. 미지원 운영체제에서는 `-force`를 지정해도 등록 토큰을 보내기 전에 설치를 중단합니다. 지원 운영체제의 일반 점검 문제는 `-force`로 계속할 수 있습니다. 판정 규칙은 [hostcheck.go](../../internal/remote/hostcheck.go) 한 곳에 있습니다. 실패 문구별 해결과 원인이 겹칠 때의 결과는 [설치·커널 준비 문제 해결](../operations/install-troubleshooting.md)에 있습니다.
 
 | 구분 | 상황 | 대응 |
 |---|---|---|
@@ -45,7 +45,7 @@ cd dist/agent
 sudo ./install-agent.sh https://ctl.mgmt.example.test:8443 @/secure/enroll-canary.token /secure/ca.crt
 ```
 
-선택 옵션 `--enroll-mok`를 뒤에 추가하면 서명이 필요하고 active 인증서가 미등록인 호스트에서 컨트롤러에 등록 예약을 요청합니다. 기본은 요청하지 않습니다. 예약은 재부팅을 실행하지 않으며 비밀번호 조회·콘솔 승인은 [Secure Boot 절차](../operations/secure-boot.md)를 따릅니다.
+기본 설정에서 서명이 필요한 UEFI 호스트는 활성 공개 인증서를 받고 미등록이면 MOK 등록을 자동 예약합니다. 호스트별로 수동 예약을 원하면 `mok_auto_import`를 false로 지정합니다. 예약은 재부팅을 실행하지 않으며 비밀번호 조회·콘솔 승인은 [Secure Boot 절차](../operations/secure-boot.md)를 따릅니다.
 
 설치 스크립트는 kpatch 런타임을 설치하고 Canonical Livepatch 서비스와 커널 자동 갱신·자동 재부팅 정책을 조정합니다. 재실행 시 `agent.json`은 설치 인자로 다시 작성하므로 기존 수동 설정을 먼저 보관하세요. 등록 상태와 이미 적용한 모듈, 기존 재부팅 훅은 유지합니다.
 
@@ -59,8 +59,7 @@ sudo ./install-agent.sh https://ctl.mgmt.example.test:8443 @/secure/enroll-canar
   "ca_file": "/etc/kpctl/ca.crt",
   "state_dir": "/var/lib/kpctl-agent",
   "interval_seconds": 60,
-  "reboot_hook": "/etc/kpctl/reboot-hook.sh",
-  "mok_auto_import": false
+  "reboot_hook": "/etc/kpctl/reboot-hook.sh"
 }
 ```
 

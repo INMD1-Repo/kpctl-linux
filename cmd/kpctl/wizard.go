@@ -248,8 +248,8 @@ func askAgentPlan(p *prompter, dhcpAvailable bool) (*wizardPlan, error) {
 func askBuilderPlan(p *prompter) (*wizardPlan, error) {
 	w := &wizardPlan{command: "install-builder"}
 	fmt.Fprintln(p.out, "■ 빌드 서버 설치 — 질문에 답하면 점검 후 설치합니다. [ ] 안은 엔터를 쳤을 때 값입니다.")
-	fmt.Fprintln(p.out, "  빌드 서버는 패치할 호스트와 같은 OS 버전(Ubuntu 22.04·24.04·26.04, Debian 12, Rocky 9·10)이어야 하고,")
-	fmt.Fprintln(p.out, "  패치 대상 호스트와는 다른 서버여야 합니다 (Debian/Rocky 는 같은 릴리스의 전용 VM).")
+	fmt.Fprintln(p.out, "  빌드 서버는 패치할 호스트와 같은 OS 버전(Ubuntu 22.04·24.04·26.04, Debian 12)이어야 하고,")
+	fmt.Fprintln(p.out, "  패치 대상 호스트와는 다른 서버여야 합니다 (Debian 는 같은 릴리스의 전용 VM).")
 	fmt.Fprintln(p.out)
 
 	v, err := p.need("빌드 서버 주소 (여러 대는 공백으로)")
@@ -300,7 +300,7 @@ func askBuilderPlan(p *prompter) (*wizardPlan, error) {
 		}
 		bad := ""
 		for _, f := range strings.Fields(k) {
-			// Debian/Rocky 커널은 다시 묻지 않고 CLI 와 같이 안내 후 중단합니다 (엔터로 Ubuntu 자동 선택에 빠지지 않도록)
+			// Debian 커널은 다시 묻지 않고 CLI 와 같이 안내 후 중단합니다 (엔터로 Ubuntu 자동 선택에 빠지지 않도록)
 			if why := nativeKernelProblem(f); why != "" {
 				return nil, fmt.Errorf("%s.\n%s", why, nativeBuilderHint)
 			}
@@ -315,19 +315,19 @@ func askBuilderPlan(p *prompter) (*wizardPlan, error) {
 		fmt.Fprintf(p.out, "  %q 는 커널 이름 형식이 아닙니다 (uname -r 값, 예: 6.8.0-136-generic).\n", bad)
 	}
 
-	// 메모리·컴파일러 이미지·ccache 는 Ubuntu setup-builder.sh 전용입니다. Debian/Rocky 커널만 골랐으면 묻지 않습니다
+	// 메모리·컴파일러 이미지·ccache 는 Ubuntu setup-builder.sh 전용입니다. Debian 커널만 골랐으면 묻지 않습니다
 	// (setup-native-builder.sh 는 이 옵션을 받지 않음).
 	native := len(w.kernels) > 0
 	for _, k := range w.kernels {
 		native = native && model.IsDistributionKernelName(k)
 	}
 	if native {
-		fmt.Fprintln(p.out, "  Debian/Rocky 네이티브 빌더: 메모리·컴파일러 이미지·ccache 질문은 Ubuntu 빌더 전용이라 건너뜁니다.")
+		fmt.Fprintln(p.out, "  Debian 네이티브 빌더: 메모리·컴파일러 이미지·ccache 질문은 Ubuntu 빌더 전용이라 건너뜁니다.")
 		return askBuilderUpgrade(p, w)
 	}
 
 	fmt.Fprintln(p.out)
-	fmt.Fprintln(p.out, "  아래 세 질문은 Ubuntu 빌더 전용입니다 (Debian/Rocky 빌드 서버면 엔터로 기본값).")
+	fmt.Fprintln(p.out, "  아래 세 질문은 Ubuntu 빌더 전용입니다 (Debian 빌드 서버면 엔터로 기본값).")
 	for {
 		m, err := p.ask("빌드 메모리 한도 MiB", "12288")
 		if err != nil {
@@ -367,7 +367,7 @@ func askBuilderPlan(p *prompter) (*wizardPlan, error) {
 	return askBuilderUpgrade(p, w)
 }
 
-// askBuilderUpgrade 는 재설치(업그레이드) 여부를 묻습니다. Ubuntu·Debian/Rocky 빌더 공통입니다.
+// askBuilderUpgrade 는 재설치(업그레이드) 여부를 묻습니다. Ubuntu·Debian 빌더 공통입니다.
 func askBuilderUpgrade(p *prompter, w *wizardPlan) (*wizardPlan, error) {
 	fmt.Fprintln(p.out)
 	upgrade, err := p.yes("이미 빌더가 설치된 서버를 다시 설치(업그레이드)하는 건가요", false)
@@ -397,20 +397,24 @@ func askBuilderUpgrade(p *prompter, w *wizardPlan) (*wizardPlan, error) {
 func runWizard(c *client.Client, p *prompter, w *wizardPlan, run func(*client.Client, []string) ([]hostResult, error), sshKey func(*client.Client, []string) error) error {
 	fmt.Fprintf(p.out, "\n입력한 조건으로 다시 실행할 명령:\n  sudo kpctl %s %s\n\n", w.command, shellJoin(w.args(false)))
 	for {
-		fmt.Fprintln(p.out, "■ 점검 (아무것도 바꾸지 않음)")
+		fmt.Fprintln(p.out, "■ 설치 사전 점검 (Debian은 APT 패키지 목록 갱신)")
 		results, err := run(c, w.args(true))
 		if len(results) == 0 {
 			return err
 		}
-		var passed []string
+		var passed, sshFailed []string
 		for _, result := range results {
 			if result.ok {
 				passed = append(passed, result.target)
+			} else if result.result == sshFailureResult {
+				sshFailed = append(sshFailed, result.target)
 			}
 		}
 		if err != nil {
 			fmt.Fprintf(p.out, "\n점검 실패: %v\n", err)
-			fmt.Fprintln(p.out, "SSH 키가 없어 접속에 실패했다면 비밀번호로 로그인해 키를 등록할 수 있습니다.")
+		}
+		if len(sshFailed) > 0 {
+			fmt.Fprintf(p.out, "SSH 접속 실패 대상: %s\n", strings.Join(sshFailed, " "))
 			if len(passed) > 0 {
 				fmt.Fprintf(p.out, "N을 선택하면 점검을 통과한 %d대만 설치 대상으로 남습니다.\n", len(passed))
 			}
@@ -419,7 +423,7 @@ func runWizard(c *client.Client, p *prompter, w *wizardPlan, run func(*client.Cl
 				return err
 			}
 			if again {
-				if err := sshKey(c, w.copyArgs()); err != nil {
+				if err := sshKey(c, w.copyArgs(sshFailed)); err != nil {
 					fmt.Fprintf(p.out, "키 등록 실패: %v\n", err)
 				}
 				continue
@@ -445,14 +449,13 @@ func runWizard(c *client.Client, p *prompter, w *wizardPlan, run func(*client.Cl
 	}
 }
 
-// copyArgs 는 같은 대상·계정으로 kpctl ssh-key copy 를 부를 인자입니다 (커널 이름은 뺌).
-func (w *wizardPlan) copyArgs() []string {
+// copyArgs 는 접속에 실패한 호스트에 키를 등록할 인자입니다.
+func (w *wizardPlan) copyArgs(hosts []string) []string {
 	out := []string{"copy"}
 	if w.user != "" {
 		out = append(out, "-ssh-user", w.user)
 	}
-	out = append(out, w.source...)
-	return append(out, w.hosts...)
+	return append(out, hosts...)
 }
 
 func agentWizard(c *client.Client) error {

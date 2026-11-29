@@ -318,7 +318,7 @@ func TestSigningRotationStateSaveFailureKeepsLiveJobsUnchanged(t *testing.T) {
 		job := st.job(id)
 		job.Status, job.SigningArtifacts, job.ActiveSigningKey, job.SHA256 = model.JobReleased, artifacts, active, artifacts[active].SHA256
 		return nil
-	}, stateAtomicIO{createTemp: func(string, string) (*os.File, error) { return nil, errors.New("injected persistence failure") }, rename: os.Rename, syncDir: (*os.File).Sync})
+	}, nil, stateAtomicIO{createTemp: func(string, string) (*os.File, error) { return nil, errors.New("injected persistence failure") }, rename: os.Rename, syncDir: (*os.File).Sync})
 	if err == nil {
 		t.Fatal("injected persistence failure ignored")
 	}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a signed, published Ubuntu GA kernel. Never reboot or restart services.
+"""Prepare a signed, published kernel. Never reboot or restart services.
 
 Uses isolated official archive indexes, installs only new kernel packages,
 retains the running kernel, and records exact files for a later admin approval.
@@ -14,6 +14,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
 
 
 SERIES = {"22.04": ("jammy", "5.15.0"), "24.04": ("noble", "6.8.0"), "26.04": ("resolute", "7.0.0")}
@@ -231,13 +232,89 @@ def prepare(state_dir, replace_target_id=None, mirrors_file=MIRRORS_FILE):
     result = dict(kernel=target,package_version=versions["linux-image-"+target],entry=boot_entry(grub,target),fallback_entry=fallback,
                   image_sha256=digest(Path("/boot/vmlinuz-"+target)),initrd_sha256=digest(Path("/boot/initrd.img-"+target)),
                   config_sha256=digest(Path("/boot/config-"+target)),grub_sha256=digest(grub_path))
+    publish_target(state_dir, current, result)
+
+
+def publish_target(state_dir, current, result):
     state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     temp = state_dir/"boot-target.json.tmp"
     with temp.open("w") as handle:
         os.fchmod(handle.fileno(),0o600)
         json.dump(result,handle,indent=2);handle.write("\n");handle.flush();os.fsync(handle.fileno())
     os.replace(temp,state_dir/"boot-target.json")
-    print(json.dumps({"running_kernel":current,"prepared_kernel":target,"reboot":"requires_explicit_admin_approval"}),flush=True)
+    print(json.dumps({"running_kernel":current,"prepared_kernel":result["kernel"],"reboot":"requires_explicit_admin_approval"}),flush=True)
+
+
+def native_packages(target, version, checksum, tmp):
+    if command(["dpkg", "--audit"]).strip():
+        raise ValueError("unconfigured packages require review")
+    package = "linux-image-" + target
+    command(["apt-get", "-o", "APT::Update::Error-Mode=any", "update"], capture=False)
+    # Download the exact signed-index package, then install only those verified bytes.
+    subprocess.run(["apt-get", "-o", "APT::Get::AllowUnauthenticated=false", "download", package+"="+version],
+                   cwd=tmp, check=True)
+    files = list(tmp.glob("*.deb"))
+    if len(files) != 1 or digest(files[0]) != checksum:
+        raise ValueError("Debian linux-image differs from the prepared base receipt")
+    return ["dpkg", "--install", str(files[0])]
+
+def prepare_native(state_dir, track, checksum):
+    current = os.uname().release
+    # -identify requires the installed package, running note and disk image to agree.
+    running = command(["/usr/local/bin/kpctl-agent", "-identify"]).strip().split("__")
+    fields = track.split("__")
+    if (len(running) != 7 or len(fields) != 7 or fields[:4] != running[:4] or running[4] != current or
+            not re.fullmatch("[a-f0-9]{40}", fields[6]) or not re.fullmatch("[a-f0-9]{64}", checksum)):
+        raise ValueError("different distribution, release, architecture or invalid receipt")
+    _, distro, release, _, target, encoded, _ = fields
+    version = encoded.replace("_t", "~")
+    m = re.fullmatch(r"6\.1\.0-(\d+)-amd64", target)
+    old = re.fullmatch(r"6\.1\.0-(\d+)-amd64", current)
+    if (distro != "debian" or release != "12" or not m or not old or int(m[1]) <= int(old[1]) or
+            not re.fullmatch(r"6\.1\.\d+-\d+(?:[+~]deb12u\d+)?", version)):
+        raise ValueError("expected a newer Debian 12 AMD64 ABI")
+    command(["dpkg", "--compare-versions", running[5].replace("_t", "~"), "lt", version])
+    if os.path.lexists(state_dir/"boot-target.json"):
+        raise ValueError("an existing boot target needs review")
+    boot = Path("/boot")
+    grub_dir = boot/"grub"
+    cfg, env = grub_dir/"grub.cfg", grub_dir/"grubenv"
+    mount = command(["findmnt","-n","-o","FSTYPE,SOURCE","-T",str(env)]).split()
+    if (len(mount) != 2 or mount[0] not in ("ext2","ext3","ext4") or
+            str(Path(mount[1]).resolve()).startswith(("/dev/dm-", "/dev/md"))):
+        raise ValueError("one-shot GRUB needs a plain supported boot filesystem")
+    if shutil.disk_usage(boot).free < 256*1024*1024:
+        raise ValueError("insufficient /boot space")
+    grub = cfg.read_text()
+    editenv = ["grub-editenv", str(env), "list"]
+    if re.search(r"^(next_entry|tmp_saved_entry)=.+", command(editenv), re.M):
+        raise ValueError("existing boot selection needs review")
+    fallback = boot_entry(grub, current)
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="kpctl-kernel-") as temp:
+        tmp = Path(temp)
+        install = native_packages(target, version, checksum, tmp)
+        set_default = ["grub-set-default", "--boot-directory=/boot", fallback]
+        command(set_default)
+        dropin = Path("/etc/default/grub.d/99-kpctl-boot.cfg")
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text("GRUB_DEFAULT=saved\nGRUB_SAVEDEFAULT=false\n")
+        command(["update-grub"], capture=False)
+        if 'set default="${saved_entry}"' not in cfg.read_text() or "saved_entry="+fallback not in command(editenv).splitlines():
+            raise ValueError("could not pin the running kernel as fallback")
+        try:
+            command(install, capture=False)
+        finally:
+            command(set_default)
+    initrd = boot/("initrd.img-"+target)
+    if not Path("/lib/modules", target, "modules.dep").is_file() or target not in command(["lsinitramfs", str(initrd)]):
+        raise ValueError("installed initrd or module directory does not match target")
+    if "saved_entry="+fallback not in command(editenv).splitlines():
+        raise ValueError("running kernel fallback changed during install")
+    result = dict(kernel=target, package_version=version, track=track, fallback_entry=fallback,
+                  image_sha256=digest(boot/("vmlinuz-"+target)), initrd_sha256=digest(initrd),
+                  config_sha256=digest(boot/("config-"+target)), grub_sha256=digest(cfg))
+    result["entry"] = boot_entry(cfg.read_text(), target)
+    publish_target(state_dir, current, result)
 
 
 if __name__ == "__main__":
@@ -245,9 +322,16 @@ if __name__ == "__main__":
     parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/kpctl-agent"))
     parser.add_argument("--replace-target-id", help="refresh only this exact validated preparation record")
     parser.add_argument("--mirrors", type=Path, default=MIRRORS_FILE, help="mirror order (default: %(default)s)")
+    parser.add_argument("--native-track", help="full verified Debian target track")
+    parser.add_argument("--package-sha256", help="image package checksum from the base receipt")
     args = parser.parse_args()
+    if bool(args.native_track) != bool(args.package_sha256) or args.native_track and args.replace_target_id:
+        parser.error("native preparation requires an exact track and image checksum")
     if os.geteuid() != 0:
         raise SystemExit("root required")
     with open("/run/lock/kpctl-kernel-prepare.lock", "a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        prepare(args.state_dir, args.replace_target_id, args.mirrors)
+        if args.native_track:
+            prepare_native(args.state_dir, args.native_track, args.package_sha256)
+        else:
+            prepare(args.state_dir, args.replace_target_id, args.mirrors)

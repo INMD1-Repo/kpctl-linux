@@ -4,12 +4,15 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"kpctl/internal/model"
 )
@@ -20,11 +23,12 @@ import (
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, who string) {
 	var body []byte
 	validation := s.validationStatus()
+	prepared := s.preparedNativeKernels()
 	s.store.View(func(st *State) {
 		resp := model.StatusResponse{
 			Now: time.Now(), Who: who, Rings: s.cfg.Rings, HostStaleMinutes: s.settings().HostStaleMinutes,
 			Auto: s.autoStatus(st), Unpatchable: st.Unpatchable,
-			Validation: validation,
+			Validation: validation, NativeAutoPin: s.settings().NativeAutoPin,
 		}
 		for _, t := range st.Tracks {
 			resp.Tracks = append(resp.Tracks, t)
@@ -57,6 +61,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, who string
 		for _, h := range st.Hosts {
 			cp := *h
 			cp.TrackKey = h.Status.TrackKey()
+			cp.NativeJumpTrack = nativeJumpTrack(h.Status, prepared)
 			cp.TokenHash = "" // 토큰 해시는 내보내지 않음
 			if e := st.MOKRequests[h.ID]; e != nil {
 				cp.MOKRequest = &model.MOKImportResult{ID: e.Request.ID, KeyID: e.Request.KeyID, Status: "awaiting_agent"}
@@ -66,15 +71,23 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, who string
 			}
 			cp.Status.SignatureRequired, cp.Status.SecurityWarning = hostSecurityPolicy(cp.Status)
 			cp.Status.SecurityWarning = joinSecurityWarnings(cp.Status.SecurityWarning, h.Status.SecurityWarning)
+			t := st.Tracks[cp.TrackKey]
 			if h.Status.ManagementBlock() != "" {
 				e := s.rolloutEligibility(h, nil)
 				cp.RolloutEligibility = &e
-			} else if t := st.Tracks[h.Status.TrackKey()]; t != nil {
+			} else if pending := s.nativePending(h, t); pending != nil {
+				if pending.Status == "blocked_unverified" && cp.NativeJumpTrack != "" {
+					target, _ := model.DistributionTrack(cp.NativeJumpTrack)
+					pending.Status, pending.Reason = "pending_kernel_jump", fmt.Sprintf("현재 커널의 기준 영수증이 없습니다. 검증된 %s 커널로 점프할 수 있습니다.", target.ABI)
+					if h.Status.BootTarget != nil && s.validRebootTarget(h) {
+						pending.Status, pending.Reason = "pending_reboot", fmt.Sprintf("%s 커널 준비 완료. 재부팅 승인을 기다립니다.", h.Status.BootTarget.Kernel)
+					}
+				}
+				cp.RolloutEligibility = pending
+			} else if t != nil {
 				j := st.releasedJob(h.Status.TrackKey(), t.TargetVersion(h.Ring))
 				eligibility := s.rolloutEligibility(h, j)
 				cp.RolloutEligibility = &eligibility
-			} else if h.Status.Distribution != nil {
-				cp.RolloutEligibility = &model.RolloutEligibility{Status: "blocked_unverified", Reason: nativeUnverified}
 			}
 			resp.Hosts = append(resp.Hosts, &cp)
 		}
@@ -124,11 +137,14 @@ func (s *Server) handleSubmitPatch(w http.ResponseWriter, r *http.Request, who s
 	}
 
 	var resp model.SubmitPatchResponse
-	err := s.store.Update(func(st *State) error {
+	// 패치 추가 뒤 createJob 이 거부(차단 커널 등)하거나 저장이 실패해도 메모리에
+	// 고스트 패치·ID 가 남지 않도록 복제본에서 바꾸고 저장 성공 후에만 교체합니다.
+	// 내용 파일은 createJob 이 받아들인 뒤에만 쓰고, 상태 저장이 실패하면 store
+	// 잠금 안에서 지웁니다. 잠금 밖에서 지우면 같은 ID 를 받은 동시 요청이 커밋한
+	// 파일을 지울 수 있습니다.
+	var written string
+	err := s.store.UpdateAtomicWithRollback(func(st *State) error {
 		id := "p" + leftPad(st.NextPatchID+1)
-		if err := os.WriteFile(s.patchFile(id), []byte(req.Content), 0o640); err != nil {
-			return err
-		}
 		st.NextPatchID++
 		title := strings.TrimSpace(req.Title)
 		if title == "" {
@@ -142,8 +158,18 @@ func (s *Server) handleSubmitPatch(w http.ResponseWriter, r *http.Request, who s
 		if err != nil {
 			return err
 		}
+		path := s.patchFile(id)
+		if err := os.WriteFile(path, []byte(req.Content), 0o640); err != nil {
+			_ = os.Remove(path) // 일부만 쓴 파일
+			return err
+		}
+		written = path
 		resp = model.SubmitPatchResponse{PatchID: id, JobID: job.ID, Version: job.Version}
 		return nil
+	}, func() {
+		if written != "" {
+			_ = os.Remove(written) // 커밋되지 않은 패치 ID 의 내용 파일 (store 잠금 안)
+		}
 	})
 	if err != nil {
 		writeErr(w, err)
@@ -574,7 +600,7 @@ func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request, who stri
 
 // ── 호스트 관리 ──
 
-// POST /api/hosts/{id} — 링, 재부팅 정책 변경
+// POST /api/hosts/{id} — 링, 재부팅 정책, 웹 콘솔 주소 변경
 func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who string) {
 	s.rebootMu.Lock()
 	defer s.rebootMu.Unlock()
@@ -592,6 +618,10 @@ func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who st
 		writeErr(w, fail(http.StatusBadRequest, "reboot_policy 는 drain 또는 never 입니다"))
 		return
 	}
+	if req.ConsoleURL != nil && *req.ConsoleURL != "" && !validConsoleURL(*req.ConsoleURL) {
+		writeErr(w, fail(http.StatusBadRequest, "인증 정보가 없는 HTTPS 웹 콘솔 주소를 입력하세요"))
+		return
+	}
 	var name string
 	err := s.store.Update(func(st *State) error {
 		h := st.Hosts[id]
@@ -599,6 +629,9 @@ func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who st
 			return fail(http.StatusNotFound, "호스트 %s 가 없습니다", id)
 		}
 		name = h.Hostname
+		if req.ConsoleURL != nil {
+			h.ConsoleURL = *req.ConsoleURL
+		}
 		if req.Ring != nil {
 			h.Ring = *req.Ring
 		}
@@ -614,8 +647,52 @@ func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who st
 		writeErr(w, err)
 		return
 	}
-	s.audit(who, "호스트 %s(%s) 설정 변경 ring=%v policy=%v", name, id, deref(req.Ring), derefS(req.RebootPolicy))
+	s.audit(who, "호스트 %s(%s) 설정 변경 ring=%v policy=%v console_url_changed=%t", name, id, deref(req.Ring), derefS(req.RebootPolicy), req.ConsoleURL != nil)
 	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
+}
+
+// Administrators save a bookmark for a hypervisor or BMC. The controller
+// never fetches the URL or stores an authenticated console session.
+func validConsoleURL(raw string) bool {
+	if strings.ContainsRune(raw, '\\') || strings.IndexFunc(raw, unicode.IsControl) >= 0 || strings.IndexFunc(raw, unicode.IsSpace) >= 0 {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Hostname() == "" || strings.Contains(u.Host, "%") {
+		return false
+	}
+	if strings.ContainsAny(u.Hostname(), "[]:") || strings.HasPrefix(u.Host, "[") {
+		ip, err := netip.ParseAddr(u.Hostname())
+		if err != nil || !ip.Is6() || !strings.HasPrefix(u.Host, "[") {
+			return false
+		}
+	}
+	if port := u.Port(); port != "" {
+		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+			return false
+		}
+	}
+	// Console deep links commonly carry VM and node identifiers. Reject
+	// session parameters, including those supplied in a single-page route.
+	fragmentParams := u.EscapedFragment()
+	if _, after, found := strings.Cut(fragmentParams, "?"); found {
+		fragmentParams = after
+	}
+	for _, section := range []string{u.RawQuery, fragmentParams} {
+		params, err := url.ParseQuery(section)
+		if err != nil {
+			return false
+		}
+		for key := range params {
+			name := strings.ToLower(key)
+			for _, suffix := range []string{"token", "ticket", "password", "passwd", "secret", "signature", "apikey", "api_key", "authcookie", "authorization"} {
+				if strings.HasSuffix(name, suffix) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // POST /api/kernels/{kernel}/refresh — Ubuntu 최신 CVE 수정을 바로 수집해서 빌드하도록 빌드 서버에 요청
@@ -818,7 +895,7 @@ func (s *Server) handleHostDelete(w http.ResponseWriter, r *http.Request, who st
 			return fail(http.StatusNotFound, "호스트 %s 가 없습니다", id)
 		}
 		name = h.Hostname
-		delete(st.Hosts, id)
+		st.deleteHost(id)
 		return nil
 	})
 	if err != nil {

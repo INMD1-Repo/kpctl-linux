@@ -429,3 +429,80 @@ func TestAutoJumpKernelHostsConfigRequiresExactUniqueIDs(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeJumpFromMissingBaseToVerifiedRelease(t *testing.T) {
+	for _, tc := range []struct{ distro, release, old, next, version, signer string }{
+		{"debian", "12", "6.1.0-9-amd64", "6.1.0-57-amd64", "6.1.192-3", "05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0"},
+	} {
+		t.Run(tc.distro+tc.release, func(t *testing.T) {
+			s, target := rebootFixture(t)
+			k := model.DistributionKernel{Distro: tc.distro, Release: tc.release, Arch: "amd64", ABI: tc.next, Version: tc.version, BuildID: strings.Repeat("2", 40)}
+			old := k
+			old.ABI, old.BuildID = tc.old, strings.Repeat("1", 40)
+			if tc.distro == "debian" {
+				old.Version = "6.1.27-1"
+			} else {
+				old.Version = strings.TrimSuffix(tc.old, ".x86_64")
+			}
+			proof := model.DistributionProof{Track: k.Track(), Revision: strings.Repeat("1", 40), PackageSHA256: strings.Repeat("2", 64), SourceSHA256: strings.Repeat("3", 64), Signer: tc.signer}
+			b, _ := json.Marshal(proof)
+			callAPI(t, s, "POST", "/api/distribution-proofs/base", string(b), 200)
+			zero := 0
+			status := model.HostStatus{BootID: "boot-before", LocalVMCount: &zero, Distribution: &old, Kernel: tc.old, CanPrepareNative: true, SecureBoot: "off", Lockdown: "none", SigEnforce: "off"}
+			report := func(id int) model.ReportResponse {
+				t.Helper()
+				var resp model.ReportResponse
+				body := agentRebootAPI(t, s, "/api/agent/report", model.ReportRequest{Status: status, LastRebootID: id}, 200)
+				if err := json.Unmarshal([]byte(body), &resp); err != nil {
+					t.Fatal(err)
+				}
+				return resp
+			}
+			host := func() *model.Host {
+				t.Helper()
+				var st model.StatusResponse
+				if err := json.Unmarshal([]byte(callAPI(t, s, "GET", "/api/status", "", 200)), &st); err != nil {
+					t.Fatal(err)
+				}
+				return st.Hosts[0]
+			}
+			if resp := report(0); !resp.Desired.Blocked || resp.PrepareKernel {
+				t.Fatal(resp)
+			}
+			if h := host(); h.NativeJumpTrack != k.Track() || h.RolloutEligibility.Status != "pending_kernel_jump" {
+				t.Fatal(h)
+			}
+			request := model.PrepareKernelBody{Kernel: tc.old, FromTrack: old.Track(), TargetTrack: k.Track()}
+			post := func(want int) {
+				b, _ := json.Marshal(request)
+				callAPI(t, s, "POST", "/api/hosts/node/prepare-kernel", string(b), want)
+			}
+			request.FromTrack = k.Track()
+			post(409)
+			request.FromTrack = old.Track()
+			post(200)
+			if resp := report(0); !resp.PrepareKernel || resp.PrepareDistribution == nil || *resp.PrepareDistribution != proof || resp.Reboot != nil {
+				t.Fatal(resp)
+			}
+			target.Track, target.Kernel, target.PackageVersion = k.Track(), tc.next, tc.version
+			target.Entry = "gnulinux-advanced-abc>gnulinux-" + tc.next + "-advanced-abc"
+			target.FallbackEntry = "gnulinux-advanced-abc>gnulinux-" + tc.old + "-advanced-abc"
+			target.ID = model.BootTargetID(target)
+			status.BootTarget = &target
+			if resp := report(0); resp.PrepareKernel || resp.Reboot != nil || host().RolloutEligibility.Status != "pending_reboot" {
+				t.Fatal(resp)
+			}
+			approveReboot(t, s, target)
+			agentRebootAPI(t, s, "/api/agent/reboot/claim", model.RebootClaim{ID: 1, BootID: status.BootID, TargetID: target.ID}, 200)
+			status.Kernel, status.Distribution, status.BootID, status.BootTarget = tc.next, &k, "boot-after", nil
+			wrong := k
+			wrong.BuildID = old.BuildID
+			if target.MatchesBoot(model.HostStatus{Kernel: tc.next, Distribution: &wrong}) {
+				t.Fatal("accepted different running image")
+			}
+			if resp := report(1); resp.RebootResult.Status != "booted" || !resp.Desired.Blocked || host().RolloutEligibility.Status != "pending_release" {
+				t.Fatal(resp)
+			}
+		})
+	}
+}

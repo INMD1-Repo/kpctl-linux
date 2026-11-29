@@ -119,35 +119,32 @@ func installController(sysRoot, repoDir, binDir string) ([]string, error) {
 			return err
 		}
 
-		// debian/, rocky/
-		for _, flavor := range []string{"debian", "rocky"} {
-			ndir := filepath.Join(tmp, flavor)
-			nfiles := []struct {
-				src, dst string
-				mode     os.FileMode
-			}{
-				{filepath.Join(binDir, "kpctl-builder"), "kpctl-builder", 0o755},
-				{filepath.Join(binDir, "kpctl"), "kpctl", 0o755},
-				{filepath.Join(repoDir, "deploy/setup-native-builder.sh"), "setup-native-builder.sh", 0o755},
-				{filepath.Join(repoDir, "deploy/kpctl-native-builder.py"), "kpctl-native-builder.py", 0o755},
-				{filepath.Join(repoDir, "deploy/native_inputs.py"), "native_inputs.py", 0o755},
-				{filepath.Join(repoDir, "deploy/kpctl-native-work.sh"), "kpctl-native-work.sh", 0o755},
-				{filepath.Join(repoDir, "deploy/systemd/kpctl-native-builder.service"), "kpctl-native-builder.service", 0o644},
-				{filepath.Join(repoDir, "deploy/systemd/kpctl-native-builder.timer"), "kpctl-native-builder.timer", 0o644},
-				{filepath.Join(repoDir, "deploy/kpctl-kpatch-fixes.sh"), "kpctl-kpatch-fixes.sh", 0o755},
-				{filepath.Join(repoDir, "deploy/kpctl-kpatch-cold-test.py"), "kpctl-kpatch-cold-test.py", 0o755},
-			}
-			for _, f := range nfiles {
-				if err := atomicCopyFile(f.src, filepath.Join(ndir, f.dst), f.mode); err != nil {
-					return err
-				}
-			}
-			if err := copyDirTree(filepath.Join(repoDir, "deploy/kpatch-fixes"), filepath.Join(ndir, "kpatch-fixes")); err != nil {
+		ndir := filepath.Join(tmp, "debian")
+		nfiles := []struct {
+			src, dst string
+			mode     os.FileMode
+		}{
+			{filepath.Join(binDir, "kpctl-builder"), "kpctl-builder", 0o755},
+			{filepath.Join(binDir, "kpctl"), "kpctl", 0o755},
+			{filepath.Join(repoDir, "deploy/setup-native-builder.sh"), "setup-native-builder.sh", 0o755},
+			{filepath.Join(repoDir, "deploy/kpctl-native-builder.py"), "kpctl-native-builder.py", 0o755},
+			{filepath.Join(repoDir, "deploy/native_inputs.py"), "native_inputs.py", 0o755},
+			{filepath.Join(repoDir, "deploy/kpctl-native-work.sh"), "kpctl-native-work.sh", 0o755},
+			{filepath.Join(repoDir, "deploy/systemd/kpctl-native-builder.service"), "kpctl-native-builder.service", 0o644},
+			{filepath.Join(repoDir, "deploy/systemd/kpctl-native-builder.timer"), "kpctl-native-builder.timer", 0o644},
+			{filepath.Join(repoDir, "deploy/kpctl-kpatch-fixes.sh"), "kpctl-kpatch-fixes.sh", 0o755},
+			{filepath.Join(repoDir, "deploy/kpctl-kpatch-cold-test.py"), "kpctl-kpatch-cold-test.py", 0o755},
+		}
+		for _, f := range nfiles {
+			if err := atomicCopyFile(f.src, filepath.Join(ndir, f.dst), f.mode); err != nil {
 				return err
 			}
-			if err := atomicWriteFile(filepath.Join(ndir, "builder-flavor"), []byte(flavor+"\n"), 0o644); err != nil {
-				return err
-			}
+		}
+		if err := copyDirTree(filepath.Join(repoDir, "deploy/kpatch-fixes"), filepath.Join(ndir, "kpatch-fixes")); err != nil {
+			return err
+		}
+		if err := atomicWriteFile(filepath.Join(ndir, "builder-flavor"), []byte("debian\n"), 0o644); err != nil {
+			return err
 		}
 		return nil
 	}); err != nil {

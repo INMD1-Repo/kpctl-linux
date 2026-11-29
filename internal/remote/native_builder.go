@@ -1,4 +1,4 @@
-// 이 파일: Debian/Rocky 네이티브 빌더 원격 설치 (kpctl install-builder 가 Debian 12·Rocky 9·10 호스트에서 씀).
+// 이 파일: Debian 네이티브 빌더 원격 설치 (kpctl install-builder 가 Debian 12 호스트에서 씀).
 //
 // Ubuntu 빌더(builder.go, setup-builder.sh)와 같은 흐름입니다: 점검 → 묶음 복사 → worker.json·토큰·CA 전달
 // → setup-native-builder.sh 실행. 원격 스크립트가 배포판 패키지·고정 kpatch·공식 Git·서명 패키지를 준비하고,
@@ -7,8 +7,10 @@
 //
 // 보안 경계 (docs/operations/distribution-kernels.md):
 //   - 빌더 호스트는 대상과 같은 릴리스의 전용 VM 입니다. 에이전트 호스트·컨테이너에는 -force 로도 설치하지 않습니다.
-//   - 컨트롤러 승인 핀(distribution-proofs/<track>.json)은 독립 환경에서 운영자가 넣습니다. 여기서 만들지 않습니다.
-//   - 수정 후보 수집(collect)은 사람이 검토합니다. 여기서 실행하지 않습니다.
+//   - 이 원격 설치 자체는 컨트롤러 승인 핀(distribution-proofs/<track>.json)을 만들지 않습니다.
+//     단, kpctl install-builder -auto-pin 으로 실행하면 빌더의 base-proof.json 을 기준 핀으로 등록하고
+//     native_auto_pin 을 켭니다. 이때 빌더 토큰 보유자가 수정 후보 핀을 추가할 수 있어 신뢰 경계가 빌더까지 넓어집니다.
+//   - 기본(수동 모드)에서는 후보 수집(collect)과 핀 설치를 독립 환경에서 사람이 검토합니다.
 package remote
 
 import (
@@ -32,7 +34,7 @@ const (
 
 // IsNativeBuilderOS 는 네이티브 빌더 경로(setup-native-builder.sh)로 다룰 배포판인지 봅니다 (지원 릴리스 여부는 따로 판정).
 func (f Facts) IsNativeBuilderOS() bool {
-	return f.Distro == "debian" || f.Distro == "rocky"
+	return f.Distro == "debian"
 }
 
 // NativeRelease 는 os-release 의 VERSION_ID 에서 주 릴리스만 뗍니다. 예: "10.1" → "10".
@@ -50,9 +52,6 @@ func NativeBuilderHardBlock(f Facts) string {
 	if f.Distro == "debian" && f.Codename != "bookworm" {
 		return fmt.Sprintf("Debian 12 빌더는 bookworm 이어야 합니다 (현재 %s)", f.OSLabel())
 	}
-	if f.Distro == "rocky" && !model.RockyStable(f.ReleaseType, f.ReleaseDescription) {
-		return fmt.Sprintf("Rocky 정식(stable) 릴리스가 아닙니다 (%s %s)", f.OSLabel(), f.ReleaseDescription)
-	}
 	if f.Arch != "x86_64" {
 		return fmt.Sprintf("네이티브 빌더는 AMD64(x86_64) 전용입니다 (현재 %s)", f.Arch)
 	}
@@ -65,13 +64,10 @@ func NativeBuilderHardBlock(f Facts) string {
 	return ""
 }
 
-// nativeBuilderChecks 는 Preflight(ForBuilder) 의 Debian/Rocky 판정입니다.
+// nativeBuilderChecks 는 Preflight(ForBuilder) 의 Debian 판정입니다.
 func nativeBuilderChecks(f Facts, o PreflightOptions) (problems, warnings []string) {
 	if reason := NativeBuilderHardBlock(f); reason != "" {
 		problems = append(problems, reason)
-	}
-	if f.Distro == "rocky" && f.NativeRelease() == "10" && f.X86V3 != "yes" {
-		problems = append(problems, "Rocky 10 빌더에는 x86-64-v3 CPU 기능(AVX2·BMI2·FMA·MOVBE)이 필요합니다. VM CPU 모델을 host 또는 v3 이상으로 바꾸세요")
 	}
 	if f.Systemd == "no" {
 		problems = append(problems, "systemd 로 부팅하지 않은 시스템입니다 (kpctl-native-builder.timer 필요)")
@@ -101,8 +97,8 @@ func nativeBuilderChecks(f Facts, o PreflightOptions) (problems, warnings []stri
 // Track 을 알면(컨트롤러 등록 호스트에서) setup-native-builder.sh 가 prepare 영수증의 track 과 정확히 같은지 확인합니다.
 // 빌드 ID 까지 들어 있어 같은 ABI 의 다른 빌드에 맞춘 모듈을 만들지 않습니다.
 type NativeTarget struct {
-	ABI   string // uname -r, 예: 6.12.0-264.21.1.el10_3.x86_64
-	Track string // native__rocky__10__amd64__<ABI>__<버전>__<build ID> (모르면 "")
+	ABI   string // uname -r, 예: 6.1.0-57-amd64
+	Track string // native__debian__12__amd64__<ABI>__<버전>__<build ID> (모르면 "")
 }
 
 // Arg 는 setup-native-builder.sh 의 --target 값입니다: "ABI" 또는 "ABI=TRACK".

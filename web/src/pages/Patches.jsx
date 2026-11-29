@@ -15,7 +15,7 @@ import {
   VMTestEvidence,
 } from "../ui.jsx";
 
-const sourceNames = { ubuntu: "Ubuntu", debian: "Debian", rocky: "Rocky Linux" };
+const sourceNames = { ubuntu: "Ubuntu", debian: "Debian" };
 
 function PatchVMTest({ patch, jobs }) {
   const tested = jobs.find((job) => job.vm_test && job.patch_ids?.includes(patch.id));

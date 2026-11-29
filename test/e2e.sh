@@ -213,8 +213,8 @@ agent gpu-01
 check "미등록 canary 배포 제외" bash -c "kpctl hosts | grep gpu-01 | grep -q blocked_mok_missing"
 check "미등록 canary에 설치 사본 없음" test ! -e "$W/host-gpu-01/installed/$KERNEL/$(modname 1).ko"
 check "에이전트에 동일한 공개 DER 전달" cmp "$CERT" "$W/host-gpu-01/state/certs/$CERT_SHA.der"
-kpctl signing rollout-cert -host gpu-01 temp-e2e > "$W/out"
-check "canary 한 대만 MOK 예약" grep -q '등록 예약: 1대' "$W/out"
+kpctl hosts mok-status gpu-01 > "$W/out"
+check "서명이 필요한 canary에 자동 MOK 예약" grep -q 'mok_pending: true' "$W/out"
 if kpctl hosts mok-password gpu-02 >"$W/out" 2>&1; then die "다른 호스트에도 MOK 요청 생성"; fi
 agent gpu-01
 kpctl hosts mok-status gpu-01 > "$W/out"

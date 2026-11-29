@@ -39,7 +39,7 @@ func main() {
 			fmt.Println(abi)
 		} else {
 			var check agent.KernelImageCheck
-			if err := check.Verify(k, "/boot", "/lib/modules"); err != nil {
+			if err := check.Verify(k, "/boot"); err != nil {
 				log.Fatal(err)
 			}
 			fmt.Println(k.Track())

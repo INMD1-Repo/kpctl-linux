@@ -477,12 +477,14 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 
 	var resp model.DiscoveredResponse
 	var ignoredReview int
-	update := s.store.Update
 	_, native := model.DistributionTrack(kernel)
-	if native {
-		update = s.store.UpdateAtomic
-	}
-	err := update(func(st *State) error {
+	// 패치 내용 파일은 작업 생성이 끝난 뒤에 쓰고, 이후 상태 저장까지 실패하면
+	// store 잠금 안에서 지웁니다. 복제본 갱신(UpdateAtomic)이라 실패 시 live
+	// 상태에는 새 패치 ID 가 남지 않으므로 파일만 정리하면 고아가 남지 않습니다.
+	type pendingPatch struct{ id, content string }
+	var pending []pendingPatch
+	var written []string
+	err := s.store.UpdateAtomicWithRollback(func(st *State) error {
 		known := map[string]bool{}
 		commits := st.knownCommits(kernel)
 		if req.Prerelease {
@@ -536,6 +538,7 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 			if known[identity] || known[dp.Commit] {
 				continue
 			}
+			cves := normalizeCVEs(dp.CVEs)
 			if native {
 				if req.ExpectedActive == nil || !slices.Equal(req.ExpectedActive, activeIDs) {
 					return fail(409, "active candidates changed; repeat collect")
@@ -556,7 +559,7 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 						return fail(http.StatusBadRequest, "자동 승인 핀 등록에는 기준 영수증(reviewed_base)이 필요합니다")
 					}
 					_, sum, _ := strings.Cut(candidateID, "/")
-					if err := s.installAutoCandidatePins(*req.ReviewedBase, *dp.FixedRelease, paths, normalizeCVEs(dp.CVEs), dp.ParentCandidate, dp.Title, sum); err != nil {
+					if err := s.installAutoCandidatePins(*req.ReviewedBase, *dp.FixedRelease, paths, cves, dp.ParentCandidate, dp.Title, sum); err != nil {
 						return err
 					}
 				}
@@ -569,7 +572,7 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 					if !slices.ContainsFunc(pending, func(item model.ReviewedCandidate) bool {
 						p := item.Pin
 						return p.CandidateID == candidateID && p.Base == *req.ReviewedBase && p.Fixed == *dp.FixedRelease &&
-							p.Parent == dp.ParentCandidate && slices.Equal(p.Paths, paths) && slices.Equal(p.CVEs, dp.CVEs) &&
+							p.Parent == dp.ParentCandidate && slices.Equal(p.Paths, paths) && slices.Equal(p.CVEs, cves) &&
 							(p.Title == "" || p.Title == dp.Title)
 					}) {
 						return fail(409, "candidate review changed during trial: %s", candidateID)
@@ -577,14 +580,12 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			id := "p" + leftPad(st.NextPatchID+1)
-			if err := os.WriteFile(s.patchFile(id), []byte(dp.Content), 0o640); err != nil {
-				return err
-			}
+			pending = append(pending, pendingPatch{id: id, content: dp.Content})
 			st.NextPatchID++
 			st.Patches = append(st.Patches, &model.Patch{
 				ID: id, Paths: paths, ParentCandidate: dp.ParentCandidate, Kernel: kernel, Source: source, Commit: dp.Commit, CandidateID: candidateID, FixedRelease: dp.FixedRelease,
 				Prerelease: req.Prerelease,
-				CVEs:       normalizeCVEs(dp.CVEs), Title: dp.Title, State: model.PatchActive,
+				CVEs:       cves, Title: dp.Title, State: model.PatchActive,
 				AddedBy: "builder", AddedAt: now,
 			})
 			known[identity] = true
@@ -617,7 +618,19 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 			}
 			resp.JobID = job.ID
 		}
+		for _, p := range pending {
+			path := s.patchFile(p.id)
+			if err := os.WriteFile(path, []byte(p.content), 0o640); err != nil {
+				_ = os.Remove(path) // 일부만 쓴 파일
+				return err
+			}
+			written = append(written, path)
+		}
 		return nil
+	}, func() {
+		for _, path := range written {
+			_ = os.Remove(path) // 커밋되지 않은 패치 ID 의 내용 파일 (store 잠금 안)
+		}
 	})
 	if err != nil {
 		writeErr(w, err)

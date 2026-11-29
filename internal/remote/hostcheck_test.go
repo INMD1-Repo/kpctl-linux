@@ -104,15 +104,11 @@ func TestNativePreflightProfiles(t *testing.T) {
 		d, r, c, abi, kind, arch string
 		accept                   bool
 	}{
-		{"rocky", "10.3", "", "6.12.0-264.21.1.el10_3.x86_64", "stable", "x86_64", true},
-		{"rocky", "9.9", "", "5.14.0-741.27.1.el9_9.x86_64", "stable", "x86_64", true},
 		{"debian", "13", "trixie", "6.12.118+deb13-amd64", "", "x86_64", true},
 		{"debian", "12", "bookworm", "6.1.0-57-amd64", "", "x86_64", true},
-		{"rocky", "10.0", "", "6.12.0-1.el10.x86_64", "development", "x86_64", false},
 		{"debian", "13", "testing", "6.12.118+deb13-amd64", "", "x86_64", false},
-		{"rocky", "9.9", "", "5.14.0-741.27.1.el9_9.x86_64", "stable", "aarch64", false},
 	} {
-		f := Facts{Distro: tc.d, Release: tc.r, Codename: tc.c, Kernel: tc.abi, ReleaseType: tc.kind, NativePackage: "verified package", Arch: tc.arch, Livepatch: "yes", Archive: "000", BootFreeKB: "1"}
+		f := Facts{Distro: tc.d, Release: tc.r, Codename: tc.c, Kernel: tc.abi, NativePackage: "verified package", Arch: tc.arch, Livepatch: "yes", Archive: "000", BootFreeKB: "1"}
 		p, w := hostChecks(f, time.Now())
 		if (len(p) == 0) != tc.accept || (len(w) > 0) != (tc.c == "trixie") || tc.c == "trixie" && !strings.Contains(strings.Join(w, " "), "IBT") {
 			t.Fatalf("profile %+v: %v %v", tc, p, w)

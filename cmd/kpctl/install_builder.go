@@ -1,8 +1,8 @@
 // 이 파일: kpctl install-builder — SSH 로 빌드 서버를 한 번에 설치
 //
 // kpctl install 의 빌더판입니다. 점검 → 호스트 배포판(os-release)과 대상 커널 이름으로 빌더 종류 결정 →
-// 그 종류 전용 묶음(dist/builder/ubuntu·debian·rocky)만 복사 → 설정(컨트롤러 주소·빌더 토큰·CA) 작성 →
-// setup-builder.sh(Ubuntu) 또는 setup-native-builder.sh(Debian·Rocky) 실행 → 컨트롤러에 빌더가 보고하는지 확인까지 합니다.
+// 그 종류 전용 묶음(dist/builder/ubuntu·debian)만 복사 → 설정(컨트롤러 주소·빌더 토큰·CA) 작성 →
+// setup-builder.sh(Ubuntu) 또는 setup-native-builder.sh(Debian) 실행 → 컨트롤러에 빌더가 보고하는지 확인까지 합니다.
 // 실제 SSH 작업은 internal/remote/builder.go 가 합니다.
 package main
 
@@ -28,8 +28,8 @@ const installBuilderUsage = `사용법: kpctl install-builder [옵션] <호스�
 
   SSH 로 호스트를 점검하고 묶음과 설정을 복사한 뒤 설치와 컨트롤러 보고를 확인합니다. 옵션은 호스트 이름보다 앞에 써야 합니다.
 
-  빌더는 Ubuntu·Debian·Rocky 전용 묶음으로 나뉘어 있습니다 (dist/builder/ubuntu, debian, rocky).
-  대상 커널 이름(6.8.0-136-generic → Ubuntu, 6.1.0-57-amd64 → Debian, ….el9/el10.x86_64 → Rocky)과
+  빌더는 Ubuntu·Debian 전용 묶음으로 나뉘어 있습니다 (dist/builder/ubuntu, debian).
+  대상 커널 이름(6.8.0-136-generic → Ubuntu, 6.1.0-57-amd64 → Debian)과
   호스트 OS 를 대조해 맞는 묶음 하나만 복사·설치합니다. 커널과 호스트 배포판이 다르면 설치하지 않습니다.
 
   Ubuntu 빌더에서 대상 커널(예: 6.8.0-136-generic)을 생략하면, 컨트롤러에 등록된 호스트 중 빌드 서버와 같은
@@ -37,7 +37,7 @@ const installBuilderUsage = `사용법: kpctl install-builder [옵션] <호스�
   "--" 뒤의 값은 setup-builder.sh 에 그대로 넘깁니다 (--memory-mib, --jobs, --cache-gib, --no-cache,
   --host-mode, --no-start 등; sudo ./setup-builder.sh --help 참고).
 
-  Debian 12·Rocky 9·10 AMD64 는 대상과 같은 릴리스의 전용 VM 에 설치합니다.
+  Debian 12 AMD64 는 대상과 같은 릴리스의 전용 VM 에 설치합니다.
   커널을 생략하면 같은 릴리스의 식별된 등록 호스트 커널을 준비합니다. 등록된 track 은 빌드 ID 까지 대조합니다.
   setup-native-builder.sh 에는 -- 뒤에 --jobs N, --no-start 를 줄 수 있습니다.
   기존 /etc/kpctl/native-builder/worker.json 과 토큰은 -reset-config 를 줄 때 갱신합니다.
@@ -51,7 +51,6 @@ const installBuilderUsage = `사용법: kpctl install-builder [옵션] <호스�
   예) kpctl install-builder -check build-noble                       점검만
       kpctl install-builder build-noble                               등록 호스트 기준 커널 자동 선택
       kpctl install-builder build-jammy 5.15.0-160-generic -- --memory-mib 16384
-      kpctl install-builder build-rocky10 6.12.0-264.21.1.el10_3.x86_64 -- --jobs 4
       kpctl install-builder -stop-running build-noble                 실행 중인 빌더 업그레이드
       kpctl install-builder -ssh-user ubuntu -build-user builder build-noble   접속·실행 계정 지정
 
@@ -62,18 +61,18 @@ var buildUserName = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 var kernelArg = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[A-Za-z0-9_-]+$`)
 
 // nativeBuilderHint 는 빌드할 수 없는 배포판 커널을 받았을 때의 안내입니다.
-const nativeBuilderHint = "Debian/Rocky 커널은 대상과 같은 배포판·릴리스의 전용 VM 에 kpctl install-builder 로 네이티브 빌더를 설치해 빌드합니다. " +
-	"지원: Debian 12, Rocky 9·10 AMD64 (docs/operations/distribution-kernels.md)"
+const nativeBuilderHint = "Debian 커널은 대상과 같은 배포판·릴리스의 전용 VM 에 kpctl install-builder 로 네이티브 빌더를 설치해 빌드합니다. " +
+	"지원: Debian 12 AMD64 (docs/operations/distribution-kernels.md)"
 
 // nativeKernelProblem 은 네이티브 빌더로도 빌드할 수 없는 배포판 커널이면 이유를 돌려줍니다.
-// Ubuntu 모양이거나 빌드할 수 있는 Debian 12·Rocky 9·10 커널이면 "".
+// Ubuntu 모양이거나 빌드할 수 있는 Debian 12 커널이면 "".
 func nativeKernelProblem(k string) string {
 	if !model.IsDistributionKernelName(k) {
 		return ""
 	}
 	d, r := model.DistributionForABI(k)
 	if d == "" {
-		return fmt.Sprintf("%s 는 지원하지 않는 배포판 커널입니다 (Debian 12·13, Rocky 9·10 AMD64 지원 프로필에 없음)", k)
+		return fmt.Sprintf("%s 는 지원하지 않는 배포판 커널입니다 (Debian 12·13 AMD64 지원 프로필에 없음)", k)
 	}
 	if ok, reason := model.NativeBuilderRelease(d, r); !ok {
 		return fmt.Sprintf("%s 는 %s %s 커널이라 빌드할 수 없습니다: %s", k, model.DistroLabel(d), r, reason)
@@ -81,7 +80,7 @@ func nativeKernelProblem(k string) string {
 	return ""
 }
 
-// registeredNativeKernels 는 컨트롤러 등록 호스트 중 식별이 끝난(track 이 있는) 빌드 가능한 Debian/Rocky 커널입니다 (track 순, 중복 제거).
+// registeredNativeKernels 는 컨트롤러 등록 호스트 중 식별이 끝난(track 이 있는) 빌드 가능한 Debian 커널입니다 (track 순, 중복 제거).
 func registeredNativeKernels(st *model.StatusResponse) []model.DistributionKernel {
 	seen := map[string]bool{}
 	var out []model.DistributionKernel
@@ -166,25 +165,20 @@ func nativeProofHint(targets []remote.NativeTarget) string {
 }
 
 // kernelFlavor 는 커널 이름(uname -r)으로 그 커널을 빌드할 빌더 묶음 종류를 고릅니다.
-// 6.1.0-57-amd64 처럼 Debian 모양이면 debian, ….el9_9.x86_64 처럼 RHEL 계열이면 rocky, 그 밖의 Ubuntu 모양이면 ubuntu.
+// 지원하는 커널의 빌더 묶음을 선택합니다.
 // 커널 이름이 아니면 "".
 func kernelFlavor(k string) string {
 	if d, _ := model.DistributionForABI(k); d != "" {
 		return d
 	}
 	if model.IsDistributionKernelName(k) {
-		if rhelKernel.MatchString(k) {
-			return remote.FlavorRocky
-		}
-		return remote.FlavorDebian
+		return ""
 	}
 	if kernelArg.MatchString(k) {
 		return remote.FlavorUbuntu
 	}
 	return ""
 }
-
-var rhelKernel = regexp.MustCompile(`\.el[0-9]+`)
 
 // kernelsByFlavor 는 대상 커널을 빌더 종류별로 나눕니다 (종류 순서는 remote.BuilderFlavors).
 func kernelsByFlavor(kernels []string) map[string][]string {
@@ -196,7 +190,7 @@ func kernelsByFlavor(kernels []string) map[string][]string {
 	return out
 }
 
-// flavorSummary 는 "Ubuntu 빌더: 6.8.0-136-generic · Rocky 빌더: 6.12.0-…" 처럼 커널 이름으로 고른 빌더 안내입니다.
+// flavorSummary 는 "Ubuntu 빌더: 6.8.0-136-generic" 처럼 커널 이름으로 고른 빌더 안내입니다.
 func flavorSummary(kernels []string) string {
 	by := kernelsByFlavor(kernels)
 	var parts []string
@@ -217,7 +211,7 @@ func flavorMismatch(kernels []string, flavor, osLabel string) string {
 		flavorSummary(kernels), osLabel)
 }
 
-// isKernelArg 는 위치 인자가 호스트가 아니라 커널 이름(uname -r)인지 봅니다. Debian/Rocky 모양도 커널로 봅니다.
+// isKernelArg 는 위치 인자가 호스트가 아니라 커널 이름(uname -r)인지 봅니다. Debian 모양도 커널로 봅니다.
 func isKernelArg(a string) bool {
 	return kernelArg.MatchString(a) || model.IsDistributionKernelName(a)
 }
@@ -229,7 +223,7 @@ var managedSetupArgs = map[string]string{
 }
 
 // defaultBuilderBundleDir: KPCTL_BUILDER_BUNDLE → kpctl 실행 파일 옆 builder/ → /usr/local/share/kpctl/builder
-// 묶음 디렉터리 아래에 배포판별 전용 묶음 ubuntu/, debian/, rocky/ 가 있습니다.
+// 묶음 디렉터리 아래에 배포판별 전용 묶음 ubuntu/, debian/ 가 있습니다.
 func defaultBuilderBundleDir() string {
 	if d := os.Getenv("KPCTL_BUILDER_BUNDLE"); d != "" {
 		return d
@@ -246,7 +240,7 @@ func defaultBuilderBundleDir() string {
 }
 
 // splitBuilderArgs 는 위치 인자를 호스트, 대상 커널, "--" 뒤 setup-builder.sh 옵션으로 나눕니다.
-// Debian/Rocky 커널을 호스트로 오인해 SSH 로 접속하지 않습니다. 빌드할 수 없는 배포판 커널(Debian 13, Rocky 8 등)은
+// Debian 커널을 호스트로 오인해 SSH 로 접속하지 않습니다. 빌드할 수 없는 배포판 커널(Debian 13 등)은
 // 접속 전에 이유와 함께 거부합니다.
 func splitBuilderArgs(args []string) (hosts, kernels, setup []string, err error) {
 	var native []string
@@ -258,7 +252,7 @@ func splitBuilderArgs(args []string) (hosts, kernels, setup []string, err error)
 		switch {
 		case nativeKernelProblem(a) != "":
 			native = append(native, nativeKernelProblem(a))
-		case isKernelArg(a): // Ubuntu 커널, 또는 네이티브 빌더로 빌드할 Debian 12·Rocky 9·10 커널
+		case isKernelArg(a): // Ubuntu 커널, 또는 네이티브 빌더로 빌드할 Debian 12 커널
 			kernels = append(kernels, a)
 		case strings.HasPrefix(a, "-"):
 			return nil, nil, nil, fmt.Errorf("%q 가 옵션처럼 보입니다. kpctl 옵션은 호스트 앞에, setup-builder.sh 옵션은 -- 뒤에 쓰세요", a)
@@ -290,7 +284,7 @@ func hasArg(args []string, name string) bool {
 }
 
 // kernelsForSeries 는 커널 목록에서 codename 시리즈의 것만 고릅니다. GA generic 이 아닌 Ubuntu 커널(시리즈 판정 불가)은
-// 그대로 두고, Debian/Rocky 커널은 Ubuntu 빌더 대상이 아니므로 뺍니다.
+// 그대로 두고, Debian 커널은 Ubuntu 빌더 대상이 아니므로 뺍니다.
 func kernelsForSeries(kernels []string, codename string) []string {
 	var out []string
 	for _, k := range kernels {
@@ -366,11 +360,20 @@ func cmdInstallBuilder(c *client.Client, args []string) error {
 	return err
 }
 
+// addAutoPinFlags 는 -auto-pin / -no-auto-pin 을 등록하고, 파싱 뒤 수동 독립 핀
+// 검증을 쓸지(true) 돌려주는 함수를 반환합니다. 기본은 수동이며 -no-auto-pin 이
+// -auto-pin 보다 우선합니다.
+func addAutoPinFlags(fs *flag.FlagSet) (manualPins func() bool) {
+	autoPin := fs.Bool("auto-pin", false, "네이티브 빌더 설치 후 빌더의 기준 영수증을 컨트롤러 승인 핀으로 등록하고 native_auto_pin(자동 수집·후보 핀 등록)을 켬. 빌더 토큰 보유자가 승인 핀을 추가할 수 있게 되어 신뢰 경계가 빌더까지 넓어짐")
+	noAutoPin := fs.Bool("no-auto-pin", false, "수동 독립 핀 검증 사용 (기본값. 이전 버전 호환용이며 -auto-pin 보다 우선)")
+	return func() bool { return *noAutoPin || !*autoPin }
+}
+
 func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 	fs := flag.NewFlagSet("install-builder", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, installBuilderUsage); fs.PrintDefaults() }
 	r := addRemoteFlags(fs)
-	fs.Lookup("bundle").Usage = "빌더 설치 묶음 디렉터리 (ubuntu/·debian/·rocky/ 가 든 dist/builder 전체; 기본: kpctl 옆 builder/ 또는 /usr/local/share/kpctl/builder)"
+	fs.Lookup("bundle").Usage = "빌더 설치 묶음 디렉터리 (ubuntu/·debian/ 가 든 dist/builder 전체; 기본: kpctl 옆 builder/ 또는 /usr/local/share/kpctl/builder)"
 	fs.Lookup("bundle").DefValue = defaultBuilderBundleDir()
 	r.bundleDir = defaultBuilderBundleDir()
 	tokenDir := os.Getenv("KPCTL_TOKEN_DIR")
@@ -380,11 +383,11 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 	tokenFile := fs.String("builder-token-file", filepath.Join(tokenDir, "builder.token"), "빌더 토큰 파일 (컨트롤러 builder_token 과 같은 값)")
 	ctrlURL := fs.String("controller-url", os.Getenv("KPCTL_URL"), "빌드 서버가 접속할 컨트롤러 주소 (기본: KPCTL_URL)")
 	caFile := fs.String("ca", os.Getenv("KPCTL_CA"), "CA 인증서 파일 → 빌드 서버의 /etc/kpctl/tls/ca.crt (기본: KPCTL_CA)")
-	checkOnly := fs.Bool("check", false, "사전 점검만 하고 아무것도 바꾸지 않음")
+	checkOnly := fs.Bool("check", false, "사전 점검만 진행 (Debian은 APT 패키지 목록 갱신)")
 	force := fs.Bool("force", false, "점검에서 문제가 나와도 설치 진행 (원인을 알 때만)")
 	stopRunning := fs.Bool("stop-running", false, "실행 중인 kpctl-builder 를 멈추고 다시 설치 (진행 중인 빌드는 실패)")
 	resetConfig := fs.Bool("reset-config", false, "호스트에 있는 builder.json 을 버리고 이 컨트롤러 기준으로 새로 만듦")
-	noAutoPin := fs.Bool("no-auto-pin", false, "네이티브 빌더 설치 후 컨트롤러 승인 핀 자동 등록·자동 수집 활성화를 건너뜀 (수동 독립 검증 사용)")
+	manualPins := addAutoPinFlags(fs)
 	buildUser := fs.String("build-user", "", "빌드 서비스 실행 계정 (비우면 kpbuild, 재설치 때는 기존 서비스 계정). 없으면 만듭니다")
 	timeout := fs.Duration("timeout", 4*time.Hour, "설치 명령 하나의 최대 시간 (커널 git clone·이미지 준비 포함)")
 	if err := fs.Parse(args); err != nil {
@@ -460,12 +463,13 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 	noStart := hasArg(setupArgs, "--no-start")
 	var registered []string
 	var registeredNative []model.DistributionKernel
+	var installStarted time.Time
 	anyNative := false
 	for _, k := range kernels {
 		anyNative = anyNative || model.IsDistributionKernelName(k)
 	}
 	if len(kernels) == 0 && !hostMode || anyNative {
-		// 커널을 생략했으면 등록 호스트에서 고르고, Debian/Rocky 커널을 지정했으면 등록 호스트의 track(빌드 ID)과 대조합니다
+		// 커널을 생략했으면 등록 호스트에서 고르고, Debian 커널을 지정했으면 등록 호스트의 track(빌드 ID)과 대조합니다
 		var st model.StatusResponse
 		if err := c.Do("GET", "/api/status", nil, &st); err != nil {
 			if !anyNative {
@@ -475,6 +479,7 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 		} else {
 			registered = registeredKernels(&st)
 			registeredNative = registeredNativeKernels(&st)
+			installStarted = st.Now
 		}
 	}
 	series := make([]string, 0, len(model.SupportedLTS))
@@ -512,7 +517,7 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 		})
 		res.hostname = s.Facts.Hostname
 		if err != nil {
-			return hostResult{result: "접속 실패", note: err.Error()}
+			return res.preflightFailure(err)
 		}
 
 		// 빌더 종류: 호스트 OS(os-release) 기준. 실행 중인 커널 이름이 다른 배포판 모양이면 알려 주고,
@@ -543,9 +548,9 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 
 		if s.Facts.IsNativeBuilderOS() {
 			return installNativeOnHost(c, s, nativeRun{
-				target: target, problems: problems, warnings: warnings, kernels: kernels, registered: registeredNative,
+				target: target, problems: problems, warnings: warnings, kernels: kernels, registered: registeredNative, installStarted: installStarted,
 				hostMode: hostMode, noStart: noStart, checkOnly: *checkOnly, force: *force, stopRunning: *stopRunning,
-				resetConfig: *resetConfig, noAutoPin: *noAutoPin, ctrlURL: *ctrlURL, caFile: *caFile, token: token, setupArgs: setupArgs, bundle: bundle,
+				resetConfig: *resetConfig, noAutoPin: manualPins(), ctrlURL: *ctrlURL, caFile: *caFile, token: token, setupArgs: setupArgs, bundle: bundle,
 				assign: assign,
 			}, res)
 		}
@@ -570,7 +575,7 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 		for _, w := range warnings {
 			progress(target, "경고: "+w)
 		}
-		// Ubuntu 도 Debian/Rocky 도 아닌 빌드 서버는 -force 로도 진행하지 않습니다. setup-builder.sh 가 어차피 거부하며,
+		// Ubuntu 도 Debian 도 아닌 빌드 서버는 -force 로도 진행하지 않습니다. setup-builder.sh 가 어차피 거부하며,
 		// 그 전에 빌더 토큰이 담긴 builder.json 을 보내거나 (-stop-running 이면) 기존 서비스를 멈추게 됩니다.
 		if len(problems) > 0 && (*checkOnly || !*force || s.Facts.Distro != "ubuntu") {
 			res.result, res.note = "점검 실패", strings.Join(problems, "\n")
@@ -603,7 +608,7 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 
 		// 3) 컨트롤러에 빌더가 보고하는지 확인
 		progress(target, "컨트롤러에 빌더 보고 확인")
-		b, err := waitBuilder(c, res.hostname, "kpctl-builder", 2*time.Minute)
+		b, err := waitBuilder(c, res.hostname, "kpctl-builder", time.Time{}, 2*time.Minute)
 		if err != nil {
 			res.result, res.note = "보고 미확인", err.Error()
 			return res
@@ -612,7 +617,7 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 		res.note = fmt.Sprintf("%s, Ubuntu 빌더, 시리즈 %s, 커널 %s", b.Name, b.Series, strings.Join(b.Kernels, " "))
 		return res
 	})
-	// 지정했지만 어느 호스트의 대상도 되지 못한 커널 (예: Rocky 커널을 Ubuntu 빌드 서버에만 지정)
+	// 지정했지만 어느 호스트의 대상도 되지 못한 커널 (예: Debian 커널을 Ubuntu 빌드 서버에만 지정)
 	for _, k := range kernels {
 		if !assigned[k] {
 			fmt.Printf("경고: 대상 커널 %s (%s 빌더용) 을 맡은 빌드 서버가 없습니다. 같은 배포판·릴리스의 빌드 서버를 지정하세요\n", k, model.DistroLabel(kernelFlavor(k)))
@@ -623,14 +628,15 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 
 // waitBuilder 는 빌드 서버가 컨트롤러에 최근 작업 확인(보고)을 했는지 기다립니다.
 // 빌더 이름은 builder.json 의 name, 비우면 hostname 입니다.
-func waitBuilder(c *client.Client, name, service string, timeout time.Duration) (*model.BuilderInfo, error) {
+func waitBuilder(c *client.Client, name, service string, after time.Time, timeout time.Duration) (*model.BuilderInfo, error) {
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for {
 		var st model.StatusResponse
 		if err := c.Do("GET", "/api/status", nil, &st); err != nil {
 			lastErr = err
-		} else if b := st.Builders[name]; b != nil && st.Now.Sub(b.LastSeen) < 2*time.Minute {
+		} else if b := st.Builders[name]; b != nil && st.Now.Sub(b.LastSeen) < 2*time.Minute &&
+			(service != "kpctl-native-builder" || b.Environment == "distribution" && b.HeartbeatAt.After(after) && st.Now.Sub(b.HeartbeatAt) < 2*time.Minute) {
 			return b, nil
 		} else {
 			lastErr = fmt.Errorf("컨트롤러에 빌더 %s 의 최근 보고가 없습니다 (빌드 서버에서 journalctl -u %s 확인. 빌더 이름을 따로 줬다면 웹의 빌드 서버 목록 확인)", name, service)
@@ -648,6 +654,7 @@ type nativeRun struct {
 	problems, warnings []string
 	kernels            []string
 	registered         []model.DistributionKernel
+	installStarted     time.Time
 	hostMode, noStart  bool
 	checkOnly, force   bool
 	stopRunning        bool
@@ -656,14 +663,14 @@ type nativeRun struct {
 	ctrlURL, caFile    string
 	token              string
 	setupArgs          []string
-	bundle             *remote.Bundle       // 이 호스트 배포판 전용 묶음 (dist/builder/debian 또는 rocky)
+	bundle             *remote.Bundle       // 이 호스트 배포판 전용 묶음 (dist/builder/debian)
 	assign             func(abis ...string) // 대상이 된 지정 커널 기록 (nil 이면 기록 안 함)
 }
 
 // nativeSetupArgs 는 setup-native-builder.sh 가 받는 "--" 뒤 옵션입니다 (나머지는 Ubuntu setup-builder.sh 전용).
 var nativeSetupArgs = map[string]bool{"--jobs": true, "--no-start": true, "--user": true}
 
-// installNativeOnHost 는 Preflight 가 끝난 Debian/Rocky 호스트에 네이티브 빌더를 점검·설치합니다.
+// installNativeOnHost 는 Preflight 가 끝난 Debian 호스트에 네이티브 빌더를 점검·설치합니다.
 // -force 는 일반 점검 문제만 넘기고, NativeBuilderHardBlock(지원 릴리스·컨테이너·에이전트 호스트)은 넘기지 않습니다.
 func installNativeOnHost(c *client.Client, s *remote.Session, n nativeRun, res hostResult) hostResult {
 	problems, warnings := n.problems, n.warnings
@@ -685,7 +692,7 @@ func installNativeOnHost(c *client.Client, s *remote.Session, n nativeRun, res h
 			problems = append(problems, fmt.Sprintf("지정한 커널 중 %s %s 커널이 없습니다", model.DistroLabel(distro), release))
 		} else {
 			problems = append(problems, fmt.Sprintf("컨트롤러에 %s %s 커널을 쓰는 식별된 등록 호스트가 없어 대상 커널을 고르지 못했습니다. 대상 호스트의 uname -r 값을 직접 지정하세요 (예: kpctl install-builder %s %s)",
-				model.DistroLabel(distro), release, n.target, nativeExampleKernel(distro, release)))
+				model.DistroLabel(distro), release, n.target, "6.1.0-57-amd64"))
 		}
 	}
 	for _, t := range targets {
@@ -734,13 +741,14 @@ func installNativeOnHost(c *client.Client, s *remote.Session, n nativeRun, res h
 		return res
 	}
 	if n.noAutoPin {
-		hint := "컨트롤러 승인 핀과 수정 후보 준비 (-no-auto-pin)" + nativeProofHint(targets)
+		hint := "컨트롤러 승인 핀과 수정 후보 준비 (수동 독립 검증. 자동화는 -auto-pin)" + nativeProofHint(targets)
 		progress(n.target, hint)
 		fmt.Fprintln(&s.Log, hint)
 	} else if err := autoPinNativeBuilder(c, s, n.target, targets); err != nil {
-		warn := fmt.Sprintf("경고: 컨트롤러 승인 핀 자동 등록 실패 (%v). 수동 등록 안내:%s", err, nativeProofHint(targets))
-		progress(n.target, warn)
-		fmt.Fprintln(&s.Log, warn)
+		res.result, res.note = "설치됨 · 자동 수집 설정 실패", fmt.Sprintf("%v. 수동 등록 안내:%s", err, nativeProofHint(targets))
+		progress(n.target, res.note)
+		fmt.Fprintln(&s.Log, res.note)
+		return res
 	}
 	if n.noStart {
 		res.ok, res.result = true, "설치 완료"
@@ -748,7 +756,7 @@ func installNativeOnHost(c *client.Client, s *remote.Session, n nativeRun, res h
 		return res
 	}
 	progress(n.target, "컨트롤러에 빌더 보고 확인")
-	b, err := waitBuilder(c, res.hostname, "kpctl-native-builder", 3*time.Minute)
+	b, err := waitBuilder(c, res.hostname, "kpctl-native-builder", n.installStarted, 3*time.Minute)
 	if err != nil {
 		res.result, res.note = "보고 미확인", err.Error()
 		return res
@@ -782,15 +790,4 @@ func autoPinNativeBuilder(c *client.Client, s *remote.Session, target string, ta
 	progress(target, note)
 	fmt.Fprintln(&s.Log, note)
 	return nil
-}
-
-// nativeExampleKernel 은 안내문에 쓸 그 릴리스의 커널 이름 예입니다 (docs/operations/distribution-kernels.md 표의 값).
-func nativeExampleKernel(distro, release string) string {
-	switch distro + release {
-	case "debian12":
-		return "6.1.0-57-amd64"
-	case "rocky9":
-		return "5.14.0-741.27.1.el9_9.x86_64"
-	}
-	return "6.12.0-264.21.1.el10_3.x86_64"
 }

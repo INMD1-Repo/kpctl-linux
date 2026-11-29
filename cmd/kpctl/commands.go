@@ -220,8 +220,8 @@ const hostUsage = `사용법:
   kpctl host set <호스트> [-ring N] [-policy drain|never]
   kpctl host cordon <호스트>      신규 VM 배치 차단 (드레인 시작)
   kpctl host uncordon <호스트>    배치 차단 해제
-  kpctl host prepare-kernel <호스트> [-cancel]   커널 점프 1단계: 다음 공식 GA 커널 디스크 설치 요청 (재부팅 안 함)
-  kpctl host reboot <호스트> -kernel <새-GA-커널>  준비된 커널로 5분 내 1회 재부팅 승인
+  kpctl host prepare-kernel <호스트> [-cancel]   커널 점프 1단계: 다음 공식 커널 디스크 설치 요청 (재부팅 안 함)
+  kpctl host reboot <호스트> -kernel <새-커널>  준비된 커널로 5분 내 1회 재부팅 승인
   kpctl host cancel-reboot <호스트>             실행 전 승인 취소
   kpctl host delete <호스트>      등록 삭제
 <호스트> 자리에는 호스트 ID(h-...) 또는 호스트 이름을 쓸 수 있습니다.`
@@ -231,11 +231,12 @@ func cmdHost(c *client.Client, args []string) error {
 		return fmt.Errorf("%s", hostUsage)
 	}
 	action, target, rest := args[0], args[1], args[2:]
-	id, name, err := resolveHost(c, target)
+	host, err := resolveHost(c, target)
 	if err != nil {
 		return err
 	}
 
+	id, name := host.ID, host.Hostname
 	switch action {
 	case "set":
 		fs := flag.NewFlagSet("host set", flag.ContinueOnError)
@@ -272,22 +273,16 @@ func cmdHost(c *client.Client, args []string) error {
 
 	case "reboot":
 		fs := flag.NewFlagSet("host reboot", flag.ContinueOnError)
-		kernel := fs.String("kernel", "", "승인할 새 GA 커널 (필수)")
+		kernel := fs.String("kernel", "", "승인할 새 커널 (필수)")
 		if err := fs.Parse(rest); err != nil {
 			return err
 		}
 		if *kernel == "" {
-			return fmt.Errorf("-kernel 에 승인할 새 GA 커널을 지정하세요 (준비: 호스트에서 sudo kpctl-prepare-kernel)")
-		}
-		var status model.StatusResponse
-		if err := c.Do("GET", "/api/status", nil, &status); err != nil {
-			return err
+			return fmt.Errorf("-kernel 에 승인할 새 커널을 지정하세요 (준비: kpctl host prepare-kernel <호스트>)")
 		}
 		var targetID string
-		for _, h := range status.Hosts {
-			if h.ID == id && h.Status.BootTarget != nil && h.Status.BootTarget.Kernel == *kernel {
-				targetID = h.Status.BootTarget.ID
-			}
+		if t := host.Status.BootTarget; t != nil && t.Kernel == *kernel {
+			targetID = t.ID
 		}
 		if targetID == "" {
 			return fmt.Errorf("%s 에 %s 커널의 검증된 준비 기록이 없습니다", name, *kernel)
@@ -308,7 +303,14 @@ func cmdHost(c *client.Client, args []string) error {
 		var resp struct {
 			Message string `json:"message"`
 		}
-		if err := c.Do("POST", "/api/hosts/"+id+"/prepare-kernel", model.PrepareKernelBody{Cancel: *cancel}, &resp); err != nil {
+		req := model.PrepareKernelBody{Kernel: host.Status.Kernel, Cancel: *cancel}
+		if host.Status.Distribution != nil && !*cancel {
+			req.FromTrack, req.TargetTrack = host.TrackKey, host.NativeJumpTrack
+			if req.TargetTrack == "" {
+				return fmt.Errorf("%s 호스트의 같은 릴리스에 준비된 더 새로운 기준 커널이 없습니다", name)
+			}
+		}
+		if err := c.Do("POST", "/api/hosts/"+id+"/prepare-kernel", req, &resp); err != nil {
 			return err
 		}
 		fmt.Println(resp.Message)
@@ -331,17 +333,17 @@ func cmdHost(c *client.Client, args []string) error {
 }
 
 // resolveHost 는 호스트 ID 또는 이름으로 호스트를 찾습니다.
-func resolveHost(c *client.Client, target string) (id, name string, err error) {
+func resolveHost(c *client.Client, target string) (*model.Host, error) {
 	var st model.StatusResponse
 	if err := c.Do("GET", "/api/status", nil, &st); err != nil {
-		return "", "", err
+		return nil, err
 	}
 	for _, h := range st.Hosts {
 		if h.ID == target || h.Hostname == target {
-			return h.ID, h.Hostname, nil
+			return h, nil
 		}
 	}
-	return "", "", fmt.Errorf("호스트 %q 를 찾지 못했습니다 (kpctl hosts 로 확인)", target)
+	return nil, fmt.Errorf("호스트 %q 를 찾지 못했습니다 (kpctl hosts 로 확인)", target)
 }
 
 // ── 자동 배포 ──

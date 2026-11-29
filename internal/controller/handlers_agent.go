@@ -22,7 +22,7 @@ import (
 // POST /api/agent/register — 등록 토큰으로 호스트 등록, 호스트 전용 토큰 발급
 func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var req model.RegisterRequest
-	if err := readJSON(r, &req); err != nil {
+	if err := readJSONLimit(r, &req, maxSmallBody); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -34,6 +34,12 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	req.Hostname = strings.TrimSpace(req.Hostname)
 	if req.Hostname == "" || !validKernel(req.Kernel) {
 		writeErr(w, fail(http.StatusBadRequest, "hostname 과 kernel 이 필요합니다"))
+		return
+	}
+	// 호스트명은 audit.log 한 줄과 스케줄러·SSH 인자에 그대로 들어가므로
+	// 개행·제어문자·공백, '-' 로 시작하는 이름(옵션 오인)을 받지 않습니다.
+	if !validHostname(req.Hostname) {
+		writeErr(w, fail(http.StatusBadRequest, "hostname 이 잘못됐습니다 (영문·숫자·'.'·'-'·'_', %d자 이하, '-'·'.' 로 시작 불가)", maxHostnameLen))
 		return
 	}
 	if !s.cfg.AllowSelfEnroll && isSelfHostname(req.Hostname) {
@@ -55,14 +61,17 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		Status:       model.HostStatus{Kernel: req.Kernel},
 	}
 
+	var replaced []string
 	err := s.store.Update(func(st *State) error {
-		// 같은 이름으로 다시 등록하면 (에이전트 재설치 등) 기존 설정을 이어받고 옛 기록은 지움
+		// 같은 이름으로 다시 등록하면 (에이전트 재설치 등) 기존 설정을 이어받고 옛 기록은 지움.
+		// 옛 호스트 ID 의 MOK 등록 요청(일회용 비밀번호 포함)도 함께 지웁니다.
 		for id, old := range st.Hosts {
 			if old.Hostname == req.Hostname {
 				host.Ring = old.Ring
 				host.RebootPolicy = old.RebootPolicy
 				host.Cordoned = old.Cordoned
-				delete(st.Hosts, id)
+				st.deleteHost(id)
+				replaced = append(replaced, id)
 			}
 		}
 		st.Hosts[host.ID] = host
@@ -72,8 +81,8 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	s.audit("enroll:"+enroll.Name, "호스트 등록 %s(%s) kernel=%s ring=%d policy=%s",
-		host.Hostname, host.ID, req.Kernel, host.Ring, host.RebootPolicy)
+	s.audit("enroll:"+enroll.Name, "호스트 등록 %s(%s) kernel=%s ring=%d policy=%s 대체=%v ← %s",
+		host.Hostname, host.ID, req.Kernel, host.Ring, host.RebootPolicy, replaced, r.RemoteAddr)
 	writeJSON(w, http.StatusOK, model.RegisterResponse{HostID: host.ID, HostToken: token})
 }
 
@@ -202,12 +211,20 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 			record.Result = &cp
 		}
 		h.LastSeen = time.Now()
+		// 에이전트가 재부팅 요청을 실행하고 돌아왔으면 요청을 지움 (재부팅 반복 방지)
+		before := h.RebootRequestID
+		reconcileReboot(h, req)
+		rebootDone = before != 0 && h.RebootRequestID == 0
+		resp.RebootResult = h.RebootResult
 		if h.Status.ManagementBlock() != "" {
 			resp.Desired = s.desired(st, h)
 			blockedLegacy = req.Status.IdentityError == "" && req.Status.Distribution == nil
 			return nil
 		}
-		if req.AutoImportCert && hostSignatureRequired(h.Status) {
+		fleetEnroll := s.cfg.AutoEnrollMOK && !req.ManualMOK && h.Status.Firmware == "uefi" &&
+			h.Status.MOKListEmpty && !h.Status.MOKPending
+		if (req.AutoImportCert || fleetEnroll) && hostSignatureRequired(h.Status) && s.signingConfig().Mode != "never" &&
+			h.RebootApproval == nil && h.RebootRequestID == 0 {
 			for _, cert := range certs {
 				if cert.Active && h.Status.EnrolledCerts[cert.ID] == "not_enrolled" {
 					if scheduled, warning, err := s.scheduleMOK(st, h, cert, false, ""); err != nil {
@@ -232,10 +249,6 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 			h.VMCountCheckedAt = h.LastSeen
 		}
 
-		// 에이전트가 재부팅 요청을 실행하고 돌아왔으면 요청을 지움 (재부팅 반복 방지)
-		before := h.RebootRequestID
-		reconcileReboot(h, req)
-		rebootDone = before != 0 && h.RebootRequestID == 0
 		jumped = s.maybeApproveKernelJump(st, h, time.Now())
 
 		resp.Desired = s.desired(st, h)
@@ -243,6 +256,13 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 			blockedLegacy = true
 		}
 		resp.PrepareKernel = s.shouldPrepareKernel(st, h)
+		if req := h.KernelPrepareRequest; resp.PrepareKernel && req != nil && req.TargetTrack != "" {
+			if proof, ok := s.hasValidBaseProof(req.TargetTrack); ok {
+				resp.PrepareDistribution = &proof
+			} else {
+				resp.PrepareKernel = false
+			}
+		}
 		if r := h.KernelPrepareRequest; resp.PrepareKernel && r != nil {
 			at := r.RequestedAt
 			resp.PrepareKernelRequest = &at
@@ -288,13 +308,24 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 }
 
 func (s *Server) shouldPrepareKernel(st *State, h *model.Host) bool {
-	if r := h.KernelPrepareRequest; r != nil && (r.Kernel != h.Status.Kernel || h.Status.BootTarget != nil) {
+	if r := h.KernelPrepareRequest; r != nil && (r.Kernel != h.Status.Kernel || r.FromTrack != "" && r.FromTrack != h.Status.TrackKey() || h.Status.BootTarget != nil) {
 		h.KernelPrepareRequest = nil // 준비가 끝났거나 커널이 바뀜
 	}
 	if (!s.cfg.AutoPrepareKernel && h.KernelPrepareRequest == nil) || h.RebootPolicy != model.RebootDrain ||
 		h.Status.BootTarget != nil || h.RebootApproval != nil || h.RebootRequestID != 0 ||
-		!validKernel(h.Status.Kernel) || model.LTSForKernel(h.Status.Kernel) == nil ||
+		h.Status.ManagementBlock() != "" ||
 		model.IsHWESignature(h.Status.KernelSignature) {
+		return false
+	}
+	if h.Status.Distribution != nil {
+		req := h.KernelPrepareRequest
+		if !h.Status.CanPrepareNative || req == nil || req.FromTrack != h.Status.TrackKey() {
+			return false
+		}
+		k, ok := model.DistributionTrack(req.TargetTrack)
+		return ok && model.NewerNativeABI(h.Status.Kernel, k.ABI)
+	}
+	if model.LTSForKernel(h.Status.Kernel) == nil {
 		return false
 	}
 	// BootProblem 은 준비 기록이 없는 정상 상태에서도 설정됩니다. 손상 여부와
@@ -327,10 +358,8 @@ func (s *Server) handleArtifact(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, fail(http.StatusConflict, "%s", reason))
 		return
 	}
-	if !native && key == "" {
-		http.ServeFile(w, r, path)
-		return
-	}
+	// 승인 전(JobBuilt)·폐기된 모듈도 같은 경로에 남으므로 무키 경로도 배포 승인과
+	// SHA256 검증을 거쳐야 합니다. artifactFile 은 승인 시 active 서명 사본(j.SHA256)으로 교체됩니다.
 	var expected string
 	// Native artifacts can share uname -r across package updates. An agent may
 	// only download the signed bytes selected for its current report and ring.
@@ -357,7 +386,7 @@ func (s *Server) handleArtifact(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, job := range st.Jobs {
 			if job.Kernel == kernel && job.ModuleName == module && job.Status == model.JobReleased && (!native || job.CandidateProofVerified) {
-				if native && key == "" {
+				if key == "" {
 					expected = job.SHA256
 				} else if artifact, ok := job.SigningArtifacts[key]; ok {
 					expected = artifact.SHA256

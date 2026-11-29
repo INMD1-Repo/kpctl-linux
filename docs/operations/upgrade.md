@@ -51,7 +51,7 @@ kpctl update -uninstall-hook    # 설치한 자동 업데이트 훅 제거
 | --- | --- | --- | --- |
 | 컨트롤러 | `kpctl-controller.service`, `/etc/kpctl/controller.json`, `/usr/local/bin/kpctl-controller` | `/usr/local/bin/{kpctl-controller,kpctl}`, `/usr/local/share/kpctl/{agent,builder}`, `/usr/local/libexec/kpctl-cve-inventory`, 컨트롤러 관련 systemd 유닛 | `kpctl-controller` |
 | Ubuntu 빌더 | `kpctl-builder.service`, `/etc/kpctl/builder.json` | `/usr/local/bin/{kpctl-builder,kpctl}`, `/usr/local/sbin/kpctl-kernel-debug`, `/usr/local/libexec/kpctl-kernel-inputs`, sandbox 빌드 환경 도우미·레시피, `kpctl-builder.service` | `kpctl-builder` |
-| Debian·Rocky 네이티브 빌더 | `kpctl-native-builder.{service,timer}`, `/etc/kpctl/native-builder/worker.json`, `/opt/kpctl/native-builder/kpctl-native-builder.py` | `/usr/local/bin/{kpctl-builder,kpctl}`, `/opt/kpctl/native-builder/*`, `kpctl-native-builder.{service,timer}` | `kpctl-native-builder.timer` |
+| Debian 네이티브 빌더 | `kpctl-native-builder.{service,timer}`, `/etc/kpctl/native-builder/worker.json`, `/opt/kpctl/native-builder/kpctl-native-builder.py` | `/usr/local/bin/{kpctl-builder,kpctl}`, `/opt/kpctl/native-builder/*`, `kpctl-native-builder.{service,timer}` | `kpctl-native-builder.timer` |
 
 - **보존되는 항목**: `/etc/kpctl/*.json` 설정, 토큰, TLS 인증서, 서명 키, SSH 키, `/var/lib/kpctl*` 데이터 디렉터리, 빌더 서비스의 커스텀 `User=`/`Group=`과 drop-in 설정(`*.service.d/`)은 건드리지 않습니다.
 - **안전 장치**: 저장소에 커밋되지 않은 변경이 있으면 pull을 거부합니다. 네이티브 빌더는 진행 중인 커널 빌드를 끊지 않도록 타이머만 재시작합니다.

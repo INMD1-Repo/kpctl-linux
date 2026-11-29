@@ -1,5 +1,5 @@
 [Unit]
-Description=kpctl Debian/Rocky native live patch builder (one poll per track)
+Description=kpctl Debian native live patch builder (one poll per track)
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/kpctl/native-builder/worker.json

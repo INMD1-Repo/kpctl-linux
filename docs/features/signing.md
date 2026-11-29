@@ -41,7 +41,7 @@
 
 운영에서는 실제 키·인증서를 준비하고 호스트와 시험 VM에 필요한 신뢰를 구성해야 합니다. 이 설정 예제의 검증 통과가 해당 파일 존재·서명 성공·MOK 등록을 검증하는 것은 아닙니다.
 
-기존 `sign_command`만 있으면 always 모드의 default active 키 하나로 해석하고 정적인 `.der` 인자에서 인증서를 추정합니다. 추정 인증서를 읽지 못했다고 기존 구성의 시작 조건을 새로 강화하지는 않습니다. `signing`과 `sign_command`를 함께 주면 오류입니다. 서명 명령 자체가 없던 이전 구성은 하위 호환 경로를 유지하므로 always라는 이름만으로 운영 키가 자동 준비되지는 않습니다.
+기존 `sign_command`만 있으면 always 모드의 default active 키 하나로 해석하고 정적인 `.der` 인자에서 인증서를 추정합니다. 추정 인증서를 읽지 못했다고 기존 구성의 시작 조건을 새로 강화하지는 않습니다. `signing`과 `sign_command`를 함께 주면 오류입니다. 서명 명령과 키 설정이 비어 있으면 컨트롤러가 데이터 디렉터리에 공통 `kpctl-managed` 키를 한 번 생성하고 기존 키를 재사용합니다. `auto_signing_key: false`로 자동 생성을 끌 수 있습니다.
 
 ### 사본 선택과 기존 보호 유지
 
@@ -75,13 +75,13 @@ VM 검사를 사용하는 환경에서 이전 누적본에 새 키 사본이 없
 
 ### 예약, 비밀번호와 만료
 
-MOK 예약은 호스트별 임의 비밀번호를 컨트롤러 상태에만 저장합니다. 에이전트에는 해시를 전달하고 임시 파일을 통해 `mokutil --import ... --hash-file ...`을 실행한 뒤 등록 대기를 다시 확인합니다. 지원하지 않는 환경은 unsupported와 수동 절차를 보고합니다. 이 경로는 재부팅 함수를 호출하지 않습니다.
+새 MOK 예약은 호스트별로 5자 임의 비밀번호를 발급하고 원문을 컨트롤러 상태에만 저장합니다. 기존 예약과 같은 키의 단순 재시도는 최초 비밀번호를 유지합니다. 에이전트에는 해시를 전달하고 임시 파일을 통해 `mokutil --import ... --hash-file ...`을 실행한 뒤 등록 대기를 다시 확인합니다. 지원하지 않는 환경은 unsupported와 수동 절차를 보고합니다. 이 경로는 재부팅 함수를 호출하지 않습니다.
 
 `kpctl hosts mok-status node-01`에서 마지막 보고 시각, 키별 등록 결과와 마지막 예약 결과를 확인합니다. `mok-status`는 컨트롤러 요청 ID와 상태, 마지막 에이전트 결과, 비밀번호 없이 확인한 빈 MokNew 여부를 보여줍니다. 퇴역 키 요청은 최근 빈 목록 보고와 처리 완료 증거가 있는 경우에만 단일 호스트의 요청 ID를 지정해 복구합니다. [요청 교체 조건](../operations/secure-boot.md#mok-enrollment)
 
 `pending_existing`은 이전 예약자가 설정한 비밀번호가 필요합니다. 이때 `mok-password`는 새 요청의 비밀번호를 표시하지 않습니다. 구 에이전트의 출처 미확인 `pending`에는 조회된 값이 기존 비밀번호와 다를 수 있다는 경고가 붙습니다. `mok_pending`은 호스트 전체의 대기 신호입니다. 키별 `enrolled` 판정에는 해당 DER에 대한 명시적인 조회 결과가 필요합니다.
 
-`kpctl hosts mok-password`는 관리자 조회이며 감사됩니다. 만료 30일 이내 경고는 `kpctl signing list`와 Settings에 표시합니다. 시작 시와 기본 60초 자동 확인 루프에서 새 만료·제거 경고를 감사하며 자동 배포를 꺼도 이 확인은 실행합니다.
+관리자 웹의 **호스트 → MOK 등록 관리**에서 대상 호스트의 예약을 승인하고 펌웨어 웹 콘솔을 열 수 있습니다. **콘솔 비밀번호 보기**와 `kpctl hosts mok-password` 조회는 관리자 감사 로그에 남습니다. 만료 30일 이내 경고는 `kpctl signing list`와 Settings에 표시합니다. 시작 시와 기본 60초 자동 확인 루프에서 새 만료·제거 경고를 감사하며 자동 배포를 꺼도 이 확인은 실행합니다.
 
 구현: [model/signing.go](../../internal/model/signing.go)의 `SignaturePolicy`; [controller/signing.go](../../internal/controller/signing.go)의 `signingConfig`, `pinnedUnsignedArtifact`, `prepareSigningArtifactsWithRotations`, `publishSigningRotationsLocked`; [rollout.go](../../internal/controller/rollout.go)의 `rolloutEligibility`; [signing_admin.go](../../internal/controller/signing_admin.go)의 `scheduleMOK`, `auditSigningWarnings`; [agent/signing.go](../../internal/agent/signing.go)의 `mokTestResult`, `enrollmentStatus`, `importMOK`.
 

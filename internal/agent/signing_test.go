@@ -153,7 +153,8 @@ func TestMOKImportCycleDefersIndependentRebootUntilNextCycle(t *testing.T) {
 	a, approval, root, _ := rebootAgentFixture(t)
 	fakeMOKFixture(t, a, root, "not_enrolled")
 	a.st.HostID, a.st.HostToken = "host", "host-token"
-	a.cfg.MOKAutoImport = true
+	autoImport := true
+	a.cfg.MOKAutoImport = &autoImport
 	cert := signingCertFixture(t)
 	request := &model.MOKImportRequest{ID: "request-1", KeyID: cert.ID, PasswordHash: "$6$test$only-a-fake-password-hash"}
 	var reports []model.ReportRequest

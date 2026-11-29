@@ -30,7 +30,7 @@ async function ready() { await screen.findByRole('navigation', { name: '화면' 
 async function page(name) { fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name, exact: true })); }
 
 describe('React 관리자 화면', () => {
-  it.each([['debian', '12'], ['rocky', '10']])('%s %s 타이머의 정상 대기와 이전 빌더의 작업 조회를 구분한다', async (distro, release) => {
+  it.each([['debian', '12']])('%s %s 타이머의 정상 대기와 이전 빌더의 작업 조회를 구분한다', async (distro, release) => {
     const native = builderFixture({ name: distro, series: distro + release, up_to_date: false,
       kernels: [`native__${distro}__${release}__amd64__fixture`], environment: 'distribution',
       heartbeat_at: new Date(Date.now() - 70000).toISOString(), activity: { phase: 'idle' } });
@@ -296,6 +296,51 @@ describe('React 관리자 화면', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '설치 요청' }));
     await waitFor(() => expect(app.mutations()).toHaveLength(1));
     expect(app.mutations()[0]).toMatchObject({ path: '/api/hosts/host-1/prepare-kernel', body: { kernel: '6.8.0-136-generic' } });
+  });
+
+  it.each([
+    ['debian', '12', '6.1.0-9-amd64', '6.1.27-1', '6.1.0-57-amd64', '6.1.192-3'],
+  ])('%s 커널 준비는 현재 트랙과 검증한 대상 트랙을 지정한다', async (distro, release, abi, version, next, nextVersion) => {
+    const status = statusFixture();
+    const host = status.hosts[0];
+    const prefix = `native__${distro}__${release}__amd64__`;
+    host.track_key = prefix + abi + '__' + version + '__' + '1'.repeat(40);
+    host.native_jump_track = prefix + next + '__' + nextVersion + '__' + '2'.repeat(40);
+    host.rollout_eligibility = { status: 'pending_kernel_jump' };
+    Object.assign(host.status, { kernel: abi, kernel_signature: '', boot_target: null, can_prepare_native: true,
+      distribution: { distro, release, arch: 'amd64', abi, version, build_id: '1'.repeat(40) } });
+    const app = mount({ status }); await ready(); await page('호스트');
+    expect(screen.getByText('커널 점프 가능')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '새 커널 준비 → ' + next }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '설치 요청' }));
+    await waitFor(() => expect(app.mutations()).toHaveLength(1));
+    expect(app.mutations()[0]).toMatchObject({ path: '/api/hosts/host-1/prepare-kernel',
+      body: { kernel: abi, from_track: host.track_key, target_track: host.native_jump_track } });
+  });
+
+  it('기준 커널로 부팅한 호스트는 전체 트랙으로 최신 수정 빌드를 요청한다', async () => {
+    const status = statusFixture({ native_auto_pin: true, jobs: [], tracks: [] });
+    const host = status.hosts[0], abi = '6.1.0-57-amd64', version = '6.1.192-3';
+    host.track_key = `native__debian__12__amd64__${abi}__${version}__${'2'.repeat(40)}`;
+    host.rollout_eligibility = { status: 'pending_release' };
+    Object.assign(host.status, { version: 0, kernel: abi, boot_target: null, kernel_signature: '',
+      distribution: { distro: 'debian', release: '12', abi, version } });
+    const app = mount({ status }); await ready(); await page('호스트');
+    expect(screen.getByText('패치 배포 대기')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '확인·빌드' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '빌드 요청' }));
+    await waitFor(() => expect(app.mutations()).toHaveLength(1));
+    expect(app.mutations()[0]).toMatchObject({ method: 'POST', path: `/api/kernels/${host.track_key}/refresh` });
+  });
+
+  it('네이티브 빌더 상세는 컨트롤러의 보고 시각을 기준으로 연결을 표시한다', async () => {
+    const now = '2024-01-01T01:02:00Z';
+    const builder = builderFixture({ name: 'debian', environment: 'distribution', heartbeat_at: '2024-01-01T01:00:55Z', activity: { phase: 'idle' } });
+    mount({ status: statusFixture({ builders: { debian: builder } }), route: call =>
+      call.path === '/api/builders/debian' ? response({ now, builder, log: '' }) : undefined });
+    await ready(); await page('빌드 작업');
+    fireEvent.click(screen.getByRole('button', { name: '실시간 상태·로그' }));
+    expect(await within(screen.getByRole('dialog')).findByText('연결됨')).toBeTruthy();
   });
 
   it('커널 준비를 요청한 호스트는 요청 상태와 취소만 보여 준다', async () => {

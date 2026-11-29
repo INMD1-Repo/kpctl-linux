@@ -33,6 +33,9 @@ export function hostState(status, host) {
   if (host.status.error) return ['오류', 'bad'];
   if (isHWE(host)) return ['HWE 미지원', ''];
   if (host.rollout_eligibility?.status?.startsWith('blocked_')) return ['배포 제외', 'warn'];
+  if (host.rollout_eligibility?.status === 'pending_reboot') return ['재부팅 승인 대기', 'warn'];
+  if (host.rollout_eligibility?.status === 'pending_kernel_jump') return ['커널 점프 가능', 'warn'];
+  if (host.rollout_eligibility?.status === 'pending_release') return ['패치 배포 대기', ''];
   if (host.status.version !== hostTarget(status, host)) return ['적용대기', 'warn'];
   if ((host.status.loaded || []).some(p => p.transition)) return ['전환중', 'warn'];
   return ['정상', 'ok'];

@@ -1,5 +1,5 @@
 [Unit]
-Description=Poll the kpctl controller for Debian/Rocky native builds
+Description=Poll the kpctl controller for Debian native builds
 
 [Timer]
 OnBootSec=2min

@@ -11,7 +11,7 @@
 
 `kpctl bootstrap`은 새 호스트가 설치 묶음을 받을 스크립트 또는 cloud-init 출력을 생성합니다. 출력에는 등록에 필요한 비밀 정보가 있으므로 일반 공개 파일로 보관하지 않습니다. `kpctl uninstall`은 서비스와 에이전트 제거를 수행하며, 실행 패치 제거 여부는 명시 옵션으로 결정합니다.
 
-직접 사용하는 `deploy/install-agent.sh --enroll-mok`는 새 설정에 `mok_auto_import=true`를 넣는 선택입니다. 기본은 꺼짐이며 에이전트가 active 인증서의 등록 예약을 요청하게 합니다. 등록 예약이나 설치 스크립트가 이 때문에 자동 재부팅하지 않습니다. 실제 등록과 콘솔 확인은 [서명 운영](../operations/secure-boot.md)에 따릅니다.
+직접 사용하는 `deploy/install-agent.sh --enroll-mok`는 새 설정에 `mok_auto_import=true`를 넣는 선택입니다. 기본은 컨트롤러의 전체 자동 예약 정책을 따릅니다. 서명이 필요한 UEFI 호스트가 미등록과 빈 대기 목록을 보고하면 활성 인증서의 등록을 예약합니다. 등록 예약이나 설치 스크립트가 이 때문에 자동 재부팅하지 않습니다. 실제 등록과 콘솔 확인은 [서명 운영](../operations/secure-boot.md)에 따릅니다.
 
 구현: [install.go](../../cmd/kpctl/install.go), [bootstrap.go](../../cmd/kpctl/bootstrap.go), [steps.go](../../internal/remote/steps.go)의 `Preflight`, `Install`, `Uninstall`; [install-agent.sh](../../deploy/install-agent.sh). 검증: [e2e.sh](../../test/e2e.sh), [signing_test.go](../../internal/agent/signing_test.go). 배포 순서는 [설치 목차](../install/README.md)에 있습니다.
 

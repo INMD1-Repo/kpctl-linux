@@ -1,15 +1,16 @@
 #!/bin/bash
-# Debian 12·Rocky 9·10 AMD64 네이티브 빌더 설치. dist/builder/debian 또는 dist/builder/rocky 에서 root 로 실행합니다 (보통 kpctl install-builder 가 SSH 로 실행).
+# Debian 12 AMD64 네이티브 빌더 설치. dist/builder/debian 에서 root 로 실행합니다 (보통 kpctl install-builder 가 SSH 로 실행).
 #
 # 빌더 호스트는 대상과 같은 배포판·릴리스의 전용 VM 입니다. 이 스크립트는 그 VM 에
-#   배포판 공식 빌드 도구 → (Debian 12·Rocky 9) 고정 kpatch → 전용 계정·디렉터리 → 공식 패키징 Git
+#   배포판 공식 빌드 도구 → (Debian 12) 고정 kpatch → 전용 계정·디렉터리 → 공식 패키징 Git
 #   → 대상 커널마다 릴리스 계획(base.json)·prepare 영수증(base-proof.json) → worker.json·토큰·CA
 #   → kpctl-native-builder.timer (kpctl-native-builder.py work 를 1분마다, flock 직렬화, systemd 샌드박스)
 # 를 준비합니다. 다시 실행해도 안전해야 합니다 (기존 계정·Git·캐시·설정 재사용).
 #
 # 하지 않는 것 (보안 경계, docs/operations/distribution-kernels.md):
-#   - 컨트롤러 승인 핀(distribution-proofs/<track>.json) 작성: 빌더와 독립된 환경에서 운영자가 합니다.
-#   - 후보 경로와 CVE 선정: 독립 검토자가 승인 핀을 등록하면 타이머가 수집·시험 컴파일합니다.
+#   - 컨트롤러 승인 핀(distribution-proofs/<track>.json) 작성. 수동 모드(기본값)에서는 빌더와 독립된
+#     환경에서 운영자가 합니다. 자동 모드(kpctl install-builder -auto-pin)에서는 kpctl install-builder 와 컨트롤러가 등록합니다.
+#   - CVE 선정: 자동 모드의 후보는 CVE 없이 .c 파일 단위로 제출됩니다. 필요하면 검토자가 확인합니다.
 #
 # 설치 경로
 #   /opt/kpctl/native-builder/             kpctl-native-builder.py, native_inputs.py, kpctl-native-work.sh (root 0755)
@@ -18,7 +19,7 @@
 #   /etc/kpctl/native-builder/token        빌더 토큰 (root:<계정> 0640)
 #   /etc/kpctl/tls/ca.crt                  컨트롤러 CA (선택)
 #   /var/lib/kpctl-native/                 <계정> 0700
-#     inputs/<debian-linux|rocky-kernel>   공식 패키징 Git (--no-checkout, 태그·원격 브랜치 포함, shallow 금지)
+#     inputs/debian-linux   공식 패키징 Git (--no-checkout, 태그·원격 브랜치 포함, shallow 금지)
 #     cache/  work/                        서명 인덱스·패키지 캐시, 작업마다 새 하위 디렉터리
 #     tracks/<track>/base.json             대상 ABI·패키지 버전·Git 커밋을 고정한 계획
 #     tracks/<track>/base-proof.json       prepare --fetch 영수증 (track 에 실행 커널 build ID 포함)
@@ -53,8 +54,6 @@ step() { echo "■ $*" >&2; }
 # 커널과 패키지 버전 형식은 internal/model/distribution.go 의 profiles 와 같습니다.
 profile() {
   if [[ $1 =~ ^6\.1\.0-[0-9]+-amd64$ ]]; then echo debian__12
-  elif [[ $1 =~ ^5\.14\.0-[0-9]+(\.[0-9]+)*\.el9(_[0-9]+)?\.x86_64$ ]]; then echo rocky__9
-  elif [[ $1 =~ ^6\.12\.0-[0-9]+(\.[0-9]+)*\.el10(_[0-9]+)?\.x86_64$ ]]; then echo rocky__10
   else return 1
   fi
 }
@@ -68,11 +67,7 @@ valid_target() {
   version=${track#"$prefix"}
   [[ $version == *__* ]] || return 1
   version=${version%__*}
-  if [[ $family == debian__12 ]]; then
-    [[ $version =~ ^6\.1\.[0-9]+-[0-9]+((\+|_t)deb12u[0-9]+)?$ ]]
-  else
-    [[ $version.x86_64 == "$abi" ]]
-  fi
+  [[ $version =~ ^6\.1\.[0-9]+-[0-9]+((\+|_t)deb12u[0-9]+)?$ ]]
 }
 
 UNIT_DIR=/etc/systemd/system
@@ -110,7 +105,7 @@ parse_args() {
     [[ -z $input || -f $input && -r $input ]] || bad_arg "입력 파일을 읽을 수 없습니다: $input"
   done
   if [[ -z $JOBS ]]; then JOBS=$(nproc); ((JOBS <= 256)) || JOBS=256; fi
-  [[ $JOBS =~ ^[1-9][0-9]{0,2}$ ]] && ((JOBS <= 256)) || bad_arg "--jobs 는 1~256 사이 정수입니다"
+  if ! [[ $JOBS =~ ^[1-9][0-9]{0,2}$ ]] || ((JOBS > 256)); then bad_arg "--jobs 는 1~256 사이 정수입니다"; fi
   if [[ -f $UNIT_DIR/$UNIT.service ]]; then
     installed=$(sed -n 's/^User=//p' "$UNIT_DIR/$UNIT.service")
   fi
@@ -127,47 +122,30 @@ check_host() {
   DISTRO=$ID RELEASE=${VERSION_ID%%.*}
   case "$DISTRO:$RELEASE" in
     debian:12) [[ ${VERSION_CODENAME:-} == bookworm ]] || fail "Debian 12 bookworm 이 필요합니다" ;;
-    rocky:9|rocky:10)
-      local desc=${VERSION:-}; desc=${desc,,}
-      [[ ${RELEASE_TYPE:-stable} == stable && $desc != *beta* && $desc != *candidate* && $desc != *" rc"* ]] || fail "Rocky 정식 릴리스가 필요합니다" ;;
-    *) fail "지원하지 않는 릴리스: $DISTRO $VERSION_ID (Debian 12·Rocky 9·10 지원)" ;;
+    *) fail "지원하지 않는 릴리스: $DISTRO $VERSION_ID (Debian 12 지원)" ;;
   esac
-  # make dist 의 배포판별 묶음에는 builder-flavor(debian | rocky) 가 있습니다. 다른 배포판 묶음이면 설치하지 않습니다.
+  # make dist 의 배포판별 묶음에는 builder-flavor(debian) 가 있습니다. 다른 배포판 묶음이면 설치하지 않습니다.
   if [[ -f $HERE/builder-flavor ]]; then
     local flavor; flavor=$(tr -d '[:space:]' < "$HERE/builder-flavor")
     [[ $flavor == "$DISTRO" ]] || fail "이 묶음은 ${flavor:-?} 빌더용입니다 ($DISTRO 호스트에는 dist/builder/$DISTRO 를 쓰세요)"
   fi
   [[ $(uname -m) == x86_64 ]] || fail "AMD64 전용 빌더입니다"
   [[ ! -x $AGENT ]] || fail "에이전트가 설치된 운영 호스트입니다"
-  local virt flag target
+  local virt target
   virt=$(systemd-detect-virt --container) || [[ $? == 1 && $virt == none ]] || fail "컨테이너 여부를 확인하지 못했습니다"
   [[ $virt == none ]] || fail "컨테이너($virt) 안에는 설치할 수 없습니다"
   if ! systemd-detect-virt --vm --quiet; then echo "경고: 대상과 같은 릴리스의 전용 VM 을 권장합니다" >&2; fi
   systemctl show --property=Version --value >/dev/null || fail "systemd 로 부팅한 전용 VM 이 필요합니다"
-  if [[ $DISTRO == rocky && $RELEASE == 10 ]]; then
-    for flag in avx2 bmi2 fma movbe; do
-      grep -qw "$flag" /proc/cpuinfo || fail "Rocky 10 에 필요한 x86-64-v3 CPU 기능 누락: $flag"
-    done
-  fi
   FREE_KB=$(df -Pk /var | awk 'NR == 2 {print $4}')
-  [[ $FREE_KB =~ ^[0-9]+$ ]] && ((FREE_KB >= 40 * 1024 * 1024)) || fail "/var 여유 공간이 40 GiB 이상 필요합니다"
+  if ! [[ $FREE_KB =~ ^[0-9]+$ ]] || ((FREE_KB < 40 * 1024 * 1024)); then fail "/var 여유 공간이 40 GiB 이상 필요합니다"; fi
   for target in "${TARGETS[@]}"; do
     [[ $(profile "${target%%=*}") == "${DISTRO}__${RELEASE}" ]] || fail "$target 은 $DISTRO $RELEASE 커널이 아닙니다"
   done
-  if [[ $DISTRO == debian ]]; then
-    KEYRING=/usr/share/keyrings/debian-archive-keyring.gpg
-    GIT_DIR=$ROOT_DIR/inputs/debian-linux
-    GIT_URL=https://salsa.debian.org/kernel-team/linux.git
-    PACKAGES=(ca-certificates git python3 dpkg-dev gpgv gcc make binutils kmod libelf-dev libssl-dev bc bison flex
-              cpio xz-utils zstd dwarves debian-archive-keyring rsync elfutils patchutils gawk libdw-dev libxxhash-dev)
-  else
-    KEYRING=/etc/pki/rpm-gpg/RPM-GPG-KEY-Rocky-$RELEASE
-    GIT_DIR=$ROOT_DIR/inputs/rocky-kernel
-    GIT_URL=https://git.rockylinux.org/staging/rpms/kernel.git
-    PACKAGES=(ca-certificates dnf-plugins-core rpm-build rpmdevtools cpio git gnupg2 gcc make elfutils-libelf-devel
-              elfutils-devel kmod python3 patchutils redhat-rpm-config)
-    if [[ $RELEASE == 10 ]]; then PACKAGES+=('xxhash-libs >= 0.8' 'xxhash-devel >= 0.8'); fi
-  fi
+  KEYRING=/usr/share/keyrings/debian-archive-keyring.gpg
+  GIT_DIR=$ROOT_DIR/inputs/debian-linux
+  GIT_URL=https://salsa.debian.org/kernel-team/linux.git
+  PACKAGES=(ca-certificates git python3 dpkg-dev gpgv gcc make binutils kmod libelf-dev libssl-dev bc bison flex
+            cpio xz-utils zstd dwarves debian-archive-keyring rsync elfutils patchutils gawk libdw-dev libxxhash-dev)
 }
 
 show_plan() {
@@ -182,49 +160,23 @@ PY
 
 install_packages() {
   step "2. 배포판 공식 빌드 패키지 설치"
-  if [[ $DISTRO == debian ]]; then
-    local sources=$TEMP/sources.list
-    cat > "$sources" <<APT
+  local sources=$TEMP/sources.list
+  cat > "$sources" <<APT
 deb [signed-by=$KEYRING] https://deb.debian.org/debian bookworm main
 deb [signed-by=$KEYRING] https://security.debian.org/debian-security bookworm-security main
 deb-src [signed-by=$KEYRING] https://deb.debian.org/debian bookworm main
 deb-src [signed-by=$KEYRING] https://security.debian.org/debian-security bookworm-security main
 APT
-    local apt=(apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$TEMP/lists")
-    mkdir -p "$TEMP/lists/partial"
-    export DEBIAN_FRONTEND=noninteractive
-    "${apt[@]}" update
-    "${apt[@]}" -y --no-install-recommends install "${PACKAGES[@]}"
-    "${apt[@]}" -y --no-install-recommends build-dep linux
-    return
-  fi
-  local repos=baseos,appstream,crb target version srpm signature specdir
-  [[ $RELEASE != 10 ]] || repos+=,devel
-  local dnf=(dnf -y '--disablerepo=*' "--enablerepo=$repos" --setopt=gpgcheck=1)
-  "${dnf[@]}" install "${PACKAGES[@]}"
-  rpmkeys --dbpath "$TEMP/rpmdb" --import "$KEYRING"
-  for target in "${TARGETS[@]}"; do
-    version=${target%%=*}; version=${version%.x86_64}
-    srpm="$TEMP/kernel-$version.src.rpm"
-    [[ ! -f $srpm ]] || continue
-    "${dnf[@]}" --enablerepo=baseos-source download --source --destdir "$TEMP" "kernel-$version"
-    signature=$(LC_ALL=C rpm --dbpath "$TEMP/rpmdb" -Kv "$srpm")
-    grep -Eiq 'signature.*: OK$' <<< "$signature" || fail "$version SRPM 의 Rocky 서명을 확인하지 못했습니다"
-    [[ $(rpm --dbpath "$TEMP/rpmdb" -qp --qf '%{NAME}-%{VERSION}-%{RELEASE} %{SOURCEPACKAGE}' "$srpm") == "kernel-$version 1" ]] || fail "다른 버전의 SRPM 입니다: $version"
-    "${dnf[@]}" builddep "$srpm"
-    # SRPM 헤더에는 배포판이 SRPM을 만들 때 활성화한 BuildRequires만 남습니다.
-    # 패키징 매크로 설치 후, 이 x86_64 빌더에서 %prep에 사용할 spec 조건도 풉니다.
-    specdir=$(mktemp -d "$TEMP/srpm.XXXXXX")
-    (cd "$specdir" && rpm2cpio "$srpm" | cpio --quiet -idm --no-absolute-filenames)
-    "${dnf[@]}" builddep --define "dist .${version##*.}" --define "_sourcedir $specdir" \
-      --define "_specdir $specdir" "$specdir/kernel.spec"
-    rm -rf "$specdir"
-  done
+  local apt=(apt-get -o "Dir::Etc::sourcelist=$sources" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$TEMP/lists")
+  mkdir -p "$TEMP/lists/partial"
+  export DEBIAN_FRONTEND=noninteractive
+  "${apt[@]}" update
+  "${apt[@]}" -y --no-install-recommends install "${PACKAGES[@]}"
+  "${apt[@]}" -y --no-install-recommends build-dep linux
 }
 
 install_kpatch() {
   step "3. 커널 빌드 도구 준비"
-  if [[ $DISTRO == rocky && $RELEASE == 10 ]]; then echo "Rocky 10 커널 소스의 klp-build 사용"; return; fi
   local marker=/usr/local/share/kpctl/kpatch-ref
   if [[ -f $marker && $(cat "$marker") == "$KPATCH_REF" ]] && command -v kpatch-build >/dev/null; then return; fi
   git clone --no-checkout https://github.com/dynup/kpatch.git "$TEMP/kpatch"
@@ -238,6 +190,8 @@ install_kpatch() {
 }
 
 as_builder() {
+  # Expand HOME and the arguments in the build user’s shell.
+  # shellcheck disable=SC2016
   runuser -u "$BUILD_USER" -- env HOME="$ROOT_DIR" sh -c 'cd "$HOME" && exec "$@"' sh "$@"
 }
 
@@ -295,21 +249,6 @@ def write_plan(index, plan):
     dest = stage / str(index)
     dest.mkdir()
     (dest / "base.json").write_text(json.dumps(dict(plan, jobs=int(jobs)), indent=2) + "\n")
-
-if distro == "rocky":
-    # ABI에 NVR이 있으므로 요청한 태그만 해석합니다. prepare에서 태그·조상·서명과 %prep을 검사합니다.
-    for index, target in enumerate(targets):
-        abi = target.partition("=")[0]
-        version = abi.removesuffix(".x86_64")
-        tag = f"patched/r{release}/kernel-{version}"
-        rev = subprocess.run(["git", "-C", git, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"],
-                             stdout=subprocess.PIPE, text=True)
-        if rev.returncode == 1:
-            sys.exit(f"!! {abi}: 공식 Git 태그를 찾지 못했습니다 ({tag})")
-        rev.check_returncode()
-        write_plan(index, dict(distro=distro, release=release, suite="BaseOS", git=git, keyring=keyring,
-                               abi=abi, version=version, revision=rev.stdout.strip()))
-    sys.exit(0)
 
 driver = [sys.executable, "-Es", str(tools / "kpctl-native-builder.py"), "discover",
           "--plan", str(stage / "suite.json"), "--cache", str(root / "cache"),
@@ -425,7 +364,7 @@ PY
     install -m 0644 "$CA_INPUT" "$CA_TEMP"
     mv -fT "$CA_TEMP" "$ca"
   fi
-  as_builder test -r "$conf" && as_builder test -r "$token" || fail "빌드 계정이 읽을 수 있는 worker.json 과 토큰이 필요합니다"
+  if ! as_builder test -r "$conf" || ! as_builder test -r "$token"; then fail "빌드 계정이 읽을 수 있는 worker.json 과 토큰이 필요합니다"; fi
   as_builder python3 -I - "$conf" "$token" <<'PY'
 import json, sys
 from pathlib import Path

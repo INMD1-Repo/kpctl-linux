@@ -84,6 +84,8 @@ type ExcludedHost struct {
 type SigningKeyInfo struct {
 	ID            string     `json:"id"`
 	Active        bool       `json:"active"`
+	CertSHA256    string     `json:"cert_sha256,omitempty"`
+	CertSHA1      string     `json:"cert_sha1,omitempty"` // MokManager의 인증서 지문과 대조하는 표시용 값
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 	EnrolledHosts int        `json:"enrolled_hosts"`
 	Warning       string     `json:"warning,omitempty"`

@@ -26,6 +26,9 @@ import (
 	"time"
 )
 
+// ErrSSHSession marks an SSH connection or session failure (ssh exit status 255).
+var ErrSSHSession = errors.New("SSH 연결 또는 세션 실패")
+
 // SSH 는 접속 설정입니다. 비워 둔 값은 ~/.ssh/config 와 ssh 기본값을 따릅니다.
 type SSH struct {
 	User    string // 호스트에 user@ 가 없을 때 쓸 사용자
@@ -211,7 +214,7 @@ func (s *SSH) execStream(parent context.Context, tool, bin string, args []string
 	case tool == "scp":
 		return out.String(), fmt.Errorf("SCP 파일 전송 실패: %w", err)
 	case exitErr.ExitCode() == 255:
-		return out.String(), fmt.Errorf("SSH 연결 또는 세션 실패: %w", err)
+		return out.String(), fmt.Errorf("%w: %w", ErrSSHSession, err)
 	default:
 		return out.String(), fmt.Errorf("원격 명령 실패: %w", err)
 	}

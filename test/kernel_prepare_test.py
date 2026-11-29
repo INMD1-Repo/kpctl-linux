@@ -122,6 +122,21 @@ submenu 'Advanced options for Ubuntu' $menuentry_id_option 'gnulinux-advanced-ab
         with self.assertRaises(ValueError):
             prepare.boot_entry(grub.replace("gnulinux-advanced-abc","gnulinux-advanced-def"),kernel)
 
+
+    def test_native_download_must_match_verified_image_package(self):
+        for distro, current, target, version, filename in [
+            ("debian", "6.1.0-9-amd64", "6.1.0-57-amd64", "6.1.192-3", "linux-image.deb"),
+        ]:
+            with self.subTest(distro=distro), tempfile.TemporaryDirectory() as directory:
+                tmp = Path(directory)
+                package = tmp / filename
+                package.write_bytes(b"downloaded image package")
+                with mock.patch.object(prepare, "command", return_value=""), mock.patch.object(prepare.subprocess, "run"):
+                    with self.assertRaisesRegex(ValueError, "differs"):
+                        prepare.native_packages(target, version, "0" * 64, tmp)
+                    install = prepare.native_packages(target, version, prepare.digest(package), tmp)
+                    self.assertIn(str(package), install)
+
     def run_mirrors(self, behaviour):
         """behaviour: 미러 이름 → "ok" | "fail" | "empty". 실제 apt 대신 sources.list 를 보고 흉내 냄."""
         calls=[]

@@ -24,7 +24,8 @@ export function coverageFixture(overrides = {}) {
 }
 export function signingFixture(overrides = {}) {
   return { mode: 'always', keys: [
-    { id: 'prod-2026', active: true, expires_at: new Date(Date.now() + 365 * 86400000).toISOString(), enrolled_hosts: 1 },
+    { id: 'prod-2026', active: true, expires_at: new Date(Date.now() + 365 * 86400000).toISOString(),
+      cert_sha256: 'ab'.repeat(32), cert_sha1: Array(20).fill('CD').join(':'), enrolled_hosts: 1 },
     { id: 'prod-2025', active: false, expires_at: new Date(Date.now() + 90 * 86400000).toISOString(), enrolled_hosts: 0 },
   ], warnings: [], ...overrides };
 }

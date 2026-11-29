@@ -55,11 +55,11 @@ func TestInstalledImageBuildIDMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	var check KernelImageCheck
-	if err := check.Verify(&k, root, ""); err != nil {
+	if err := check.Verify(&k, root); err != nil {
 		t.Fatal(err)
 	}
 	k.BuildID = "different"
-	if err := check.Verify(&k, root, ""); err == nil {
+	if err := check.Verify(&k, root); err == nil {
 		t.Fatal("cached image masked running build ID mismatch")
 	}
 }

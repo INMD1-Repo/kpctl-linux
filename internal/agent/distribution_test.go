@@ -21,8 +21,6 @@ func TestIdentifyOfficialDistribution(t *testing.T) {
 	for _, tc := range []struct{ id, version, codename, abi, pkg string }{
 		{"debian", "12", "bookworm", "6.1.0-57-amd64", "6.1.192-3"},
 		{"debian", "13", "trixie", "6.12.118+deb13-amd64", "6.12.118-1"},
-		{"rocky", "9.9", "", "5.14.0-741.27.1.el9_9.x86_64", "5.14.0-741.27.1.el9_9"},
-		{"rocky", "10.3", "", "6.12.0-264.21.1.el10_3.x86_64", "6.12.0-264.21.1.el10_3"},
 	} {
 		t.Run(tc.id+tc.version, func(t *testing.T) {
 			dir := t.TempDir()
@@ -31,15 +29,8 @@ func TestIdentifyOfficialDistribution(t *testing.T) {
 			writeTestFile(t, distro, "ID="+tc.id+"\nVERSION_ID=\""+tc.version+"\"\nVERSION_CODENAME="+tc.codename+"\n")
 			path := filepath.Join(dir, "version")
 			writeTestFile(t, path, "#1 SMP Debian "+tc.pkg+" (release)")
-			bin, out := "rpm", "kernel-core x86_64 0 "+tc.pkg
-			if tc.id == "debian" {
-				bin, out = "dpkg-query", "ok.installed linux-image-"+tc.abi+" amd64 "+tc.pkg
-			}
-			check := ""
-			if bin == "rpm" {
-				check = "test \"$1\" = -q && test \"$2\" = 'kernel-core-" + tc.abi + "' || exit 1\n"
-			}
-			if err := os.WriteFile(filepath.Join(dir, bin), []byte("#!/bin/sh\n"+check+"echo '"+out+"'\n"), 0700); err != nil {
+			bin, out := "dpkg-query", "ok.installed linux-image-"+tc.abi+" amd64 "+tc.pkg
+			if err := os.WriteFile(filepath.Join(dir, bin), []byte("#!/bin/sh\n"+"echo '"+out+"'\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			notes := make([]byte, 36)

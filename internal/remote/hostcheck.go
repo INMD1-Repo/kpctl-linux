@@ -43,7 +43,7 @@ func hostChecks(f Facts, now time.Time) (problems, warnings []string) {
 	}
 	if !ubuntu {
 		release, _, _ := strings.Cut(f.Release, ".")
-		if f.Distro == "rocky" && !model.RockyStable(f.ReleaseType, f.ReleaseDescription) || !model.SupportsDistributionABI(f.Distro, release, f.Arch, f.Kernel) || f.Distro == "debian" && !(f.Release == "12" && f.Codename == "bookworm" || f.Release == "13" && f.Codename == "trixie") {
+		if !model.SupportsDistributionABI(f.Distro, release, f.Arch, f.Kernel) || f.Distro == "debian" && !(f.Release == "12" && f.Codename == "bookworm" || f.Release == "13" && f.Codename == "trixie") {
 			problem("지원하지 않는 배포판 기본 AMD64 커널: %s %s %s %s", f.Distro, f.Release, f.Arch, f.Kernel)
 		} else if f.NativePackage == "" {
 			problem("실행 커널 %s와 일치하는 정식 배포판 이미지 패키지를 확인할 수 없습니다", f.Kernel)

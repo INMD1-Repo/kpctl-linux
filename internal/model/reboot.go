@@ -2,9 +2,11 @@
 package model
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -22,10 +24,46 @@ func NewerGAKernel(current, target string) bool {
 	return e1 == nil && e2 == nil && bi > ai
 }
 func BootTargetID(t BootTarget) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{t.Kernel, t.PackageVersion, t.Entry, t.FallbackEntry, t.ImageSHA256, t.InitrdSHA256, t.ConfigSHA256, t.GrubSHA256}, "\n"))))
+	fields := []string{t.Kernel, t.PackageVersion, t.Entry, t.FallbackEntry, t.ImageSHA256, t.InitrdSHA256, t.ConfigSHA256, t.GrubSHA256}
+	if t.Track != "" {
+		fields = append(fields, t.Track, t.EntrySHA256, t.FallbackSHA256)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(fields, "\n"))))
 }
+
+var abiDigits = regexp.MustCompile(`[0-9]+`)
+
+// NewerNativeABI compares the ABI numbers of supported Debian kernels.
+func NewerNativeABI(current, target string) bool {
+	d, r := DistributionForABI(current)
+	td, tr := DistributionForABI(target)
+	if d == "" || d != td || r != tr || d == "debian" && r == "13" {
+		return false
+	}
+	numeric := func(a, b string) int {
+		return slices.CompareFunc(abiDigits.FindAllString(a, -1), abiDigits.FindAllString(b, -1), func(x, y string) int {
+			x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
+			if len(x) != len(y) {
+				return cmp.Compare(len(x), len(y))
+			}
+			return strings.Compare(x, y)
+		})
+	}
+	return numeric(target, current) > 0
+}
+
+func (t BootTarget) MatchesBoot(s HostStatus) bool {
+	if s.IdentityError != "" || s.Kernel != t.Kernel {
+		return false
+	}
+	if t.Track != "" {
+		return s.Distribution != nil && s.TrackKey() == t.Track
+	}
+	return s.Distribution == nil && SignatureVersion(s.KernelSignature) == t.PackageVersion
+}
+
 func ValidBootTarget(current string, t *BootTarget) bool {
-	if t == nil || !NewerGAKernel(current, t.Kernel) || t.ID != BootTargetID(*t) {
+	if t == nil || t.ID != BootTargetID(*t) {
 		return false
 	}
 	for _, h := range []string{t.ImageSHA256, t.InitrdSHA256, t.ConfigSHA256, t.GrubSHA256} {
@@ -33,5 +71,13 @@ func ValidBootTarget(current string, t *BootTarget) bool {
 			return false
 		}
 	}
-	return strings.HasPrefix(t.PackageVersion, KernelABI(t.Kernel)+".") && regexp.MustCompile(`^gnulinux-advanced-[a-fA-F0-9-]+>gnulinux-`+regexp.QuoteMeta(t.Kernel)+`-advanced-[a-fA-F0-9-]+$`).MatchString(t.Entry) && regexp.MustCompile(`^gnulinux-advanced-[a-fA-F0-9-]+>gnulinux-`+regexp.QuoteMeta(current)+`-advanced-[a-fA-F0-9-]+$`).MatchString(t.FallbackEntry)
+	if t.Track != "" {
+		k, ok := DistributionTrack(t.Track)
+		if !ok || k.Version != t.PackageVersion || k.ABI != t.Kernel || !NewerNativeABI(current, k.ABI) {
+			return false
+		}
+	} else if !NewerGAKernel(current, t.Kernel) || !strings.HasPrefix(t.PackageVersion, KernelABI(t.Kernel)+".") {
+		return false
+	}
+	return t.EntrySHA256 == "" && t.FallbackSHA256 == "" && regexp.MustCompile(`^gnulinux-advanced-[a-fA-F0-9-]+>gnulinux-`+regexp.QuoteMeta(t.Kernel)+`-advanced-[a-fA-F0-9-]+$`).MatchString(t.Entry) && regexp.MustCompile(`^gnulinux-advanced-[a-fA-F0-9-]+>gnulinux-`+regexp.QuoteMeta(current)+`-advanced-[a-fA-F0-9-]+$`).MatchString(t.FallbackEntry)
 }
