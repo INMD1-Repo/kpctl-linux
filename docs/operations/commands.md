@@ -112,13 +112,14 @@ kpctl ssh-key show -cloud-init > kpctl-client.yaml
 
 | 명령 | 동작 |
 | --- | --- |
-| `kpctl update -check` | 현재 설치 버전, 감지된 역할, 원격 새 커밋만 확인 (변경 없음) |
-| `sudo kpctl update` | 릴리즈 버전(`origin/main`) 기준으로 pull·빌드·재시작 |
-| `sudo kpctl update -dev` | 개발 버전(`origin/Dev`) 기준으로 pull·빌드·재시작 |
+| `kpctl update -check` | 현재 설치 버전, 감지된 역할, 등록된 원격 빌더, 원격 새 커밋만 확인 (변경 없음) |
+| `sudo kpctl update` | 릴리즈 버전(`origin/main`) 기준으로 pull·빌드·재시작 (컨트롤러에서는 원격 빌더도 SSH로 동시 갱신) |
+| `sudo kpctl update -dev` | 개발 버전(`origin/Dev`) 기준으로 pull·빌드·재시작 (원격 빌더 포함) |
 | `sudo kpctl update now` | 현재 체크아웃된 자기 브랜치의 최신 커밋으로 업데이트 (`-now`와 동일) |
+| `sudo kpctl update -builders` | 컨트롤러가 이미 최신이어도 등록된 원격 빌더만 SSH로 다시 업데이트 |
 | `kpctl update -install-hook` | 저장소에 `post-merge` 훅 설치 (이후 `git pull` 시 자동 업데이트) |
 | `kpctl update -uninstall-hook` | 설치한 `post-merge` 훅 제거 |
 
-자주 쓰는 추가 옵션: `-role auto|controller|builder|native-builder`, `-branch <이름>`, `-repo <경로>`, `-web`(관리자 웹 재빌드), `-force`(강제 재설치), `-no-restart`(재시작 생략), `-no-hook`(훅 자동 설치 생략).
+자주 쓰는 추가 옵션: `-no-builders`(원격 빌더 동시 업데이트 건너뛰기), `-builder-hosts <이름|IP,...>`(특정 빌더만 지정), `-role auto|controller|builder|native-builder`, `-branch <이름>`, `-repo <경로>`, `-web`(관리자 웹 재빌드), `-force`(강제 재설치), `-no-restart`(재시작 생략), `-no-hook`(훅 자동 설치 생략).
 
 근거: [명령 등록](../../cmd/kpctl/main.go), [배포·호스트 명령](../../cmd/kpctl/commands.go), [서명 명령](../../cmd/kpctl/signing.go), [설치 명령](../../cmd/kpctl/install.go), [빌더 설치 명령](../../cmd/kpctl/install_builder.go), [질문형 설치](../../cmd/kpctl/wizard.go), [자동 업데이트 명령](../../cmd/kpctl/update.go).

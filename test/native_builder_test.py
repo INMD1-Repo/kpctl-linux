@@ -64,6 +64,94 @@ class NativeFixtures(unittest.TestCase):
             self.assertTrue(live["job_log"].endswith("CC kernel/time/time.o"))
             self.assertLessEqual(len(live["job_log"].encode()), monitor.limit)
 
+    def test_activity_log_persists_across_timer_runs(self):
+        from unittest.mock import Mock
+        client = Mock()
+        client.request.return_value = None
+        history = self.root / "activity.log"
+        plan = {"distro": "debian", "release": "12", "jobs": 2}
+        target = {"proof": {"track": "native-track"}}
+        for _ in range(3):  # three oneshot timer runs with nothing to do
+            nb.work_once(client, plan, target, "debian", self.root / "build", history=history)
+        idle = client.request.call_args.args[1]
+        self.assertEqual(idle["activity"]["phase"], "idle")
+        lines = idle["log"].splitlines()
+        self.assertEqual(len(lines), 1, "consecutive identical idle results collapse")
+        self.assertTrue(lines[0].endswith("[native-track] 대기 중인 빌드 작업·수집 요청 없음"))
+
+        # A failing compile keeps its tail in the history; live output is shown only while compiling.
+        work = self.root / "build"
+        work.mkdir()
+        monitor = nb.NativeMonitor(client, {"native_track": "native-track"}, 2, work, history)
+        with self.assertRaises(ValueError), monitor.running("discovering", "후보 확인"), \
+                monitor.compiler(work, "6.1.192-4 fs/x.c"):
+            (work / "build.log").write_text("".join(f"line {i}\n" for i in range(100)) + "error: boom\n")
+            monitor.send()
+            live = client.request.call_args.args[1]
+            self.assertIn("── 컴파일 출력 (진행 중) ──\nline 0", live["log"])
+            self.assertEqual(live["job_log"], "")
+            raise ValueError("compile failed")
+        failed = client.request.call_args.args[1]
+        self.assertEqual(failed["activity"]["phase"], "failed")
+        self.assertNotIn("(진행 중)", failed["log"])
+        self.assertIn("컴파일 실패", failed["log"])
+        self.assertIn("error: boom", failed["log"])
+        self.assertNotIn("line 0\n", failed["log"], "only the last compiler lines are kept")
+        self.assertIn("오류: compile failed", failed["log"])
+
+        # The next run still shows the earlier history, and the file stays bounded.
+        import contextlib, io
+        nb.work_once(client, plan, target, "debian", self.root / "build2", history=history)
+        self.assertIn("error: boom", client.request.call_args.args[1]["log"])
+        with contextlib.redirect_stderr(io.StringIO()):
+            monitor.note("x" * 3000)
+            for i in range(200):
+                monitor.note(f"event {i} " + "y" * 2000)
+        self.assertLessEqual(history.stat().st_size, 2 * nb.NativeMonitor.limit)
+        self.assertGreater(history.stat().st_size, nb.NativeMonitor.limit, "compaction preserves truncated flag")
+        self.assertRegex(history.read_text().splitlines()[0], r"^\d{4}/")
+        monitor.send()
+        report = client.request.call_args.args[1]
+        self.assertTrue(report["log_truncated"])
+        self.assertLessEqual(len(report["log"].encode()), nb.NativeMonitor.limit)
+        self.assertRegex(report["log"].splitlines()[0], r"^\d{4}/", "heartbeat starts at a whole line")
+        self.assertTrue(report["log"].endswith("y" * 2000 + "\n"))
+
+    def test_activity_log_redacts_token_caps_huge_lines_and_summarizes_errors(self):
+        import contextlib, io
+        from unittest.mock import Mock
+        client = Mock()
+        client.token = "super-secret-builder-token-123456"
+        client.request.return_value = None
+        history = self.root / "activity.log"
+        work = self.root / "build"
+        work.mkdir()
+        monitor = nb.NativeMonitor(client, {"native_track": "native-track"}, 2, work, history)
+
+        # Multi-KiB compile failure summarizes the note instead of duplicating a 4000-char wall,
+        # and redacts the builder token everywhere.
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(ValueError), monitor.running("discovering", "후보 확인"), \
+                    monitor.compiler(work, "6.1.192-4 fs/x.c"):
+                (work / "build.log").write_text("Authorization: Bearer super-secret-builder-token-123456\nerror: bad\n")
+                raise ValueError("livepatch build failed\nfs/x.c:9: error: bad token super-secret-builder-token-123456\n" + "z" * 6000)
+        failed = client.request.call_args.args[1]
+        self.assertNotIn(client.token, failed["log"])
+        self.assertNotIn(client.token, failed["activity"]["message"])
+        self.assertNotIn(client.token, history.read_text())
+        self.assertIn("[REDACTED]", failed["log"])
+        self.assertIn("컴파일 실패 (0초): 6.1.192-4 fs/x.c: livepatch build failed: fs/x.c:9: error: bad token [REDACTED]", failed["log"])
+        self.assertNotIn("z" * 500, failed["log"], "long compiler error body is not repeated inside note lines")
+
+        # Single giant line with invalid UTF-8 bytes never wipes history or exceeds BuilderLogLimit.
+        raw_giant = b"\xff\xfe" + ("한".encode() * (nb.NativeMonitor.limit // 3 + 100)) + b"\n"
+        history.write_bytes(raw_giant)
+        monitor.send()
+        report = client.request.call_args.args[1]
+        self.assertTrue(report["log"])
+        self.assertLessEqual(len(report["log"].encode()), nb.NativeMonitor.limit)
+        self.assertTrue(report["log_truncated"])
+
     def test_timer_collects_only_reproduced_review_then_builds_job(self):
         plan = dict(distro="debian", release="12", suite="bookworm", git="repo",
                     abi="6.1.0-50-amd64", version="6.1.176-1", revision="1"*40)
@@ -141,7 +229,15 @@ class NativeFixtures(unittest.TestCase):
         phases = [r["activity"]["phase"] for r in reports]
         for phase in ("discovering", "trial", "building", "failed", "idle"):
             self.assertIn(phase, phases)
-        self.assertEqual(reports[-1]["log"], "compiler fixture log\nCC kernel/time/time.o")
+        # Idle heartbeats carry the persistent activity log (like the Ubuntu builder's
+        # process log), not a stale compiler tail; the full compiler log is in the result.
+        history = reports[-1]["log"]
+        self.assertEqual(history, (self.root / "activity.log").read_text())
+        self.assertRegex(history.splitlines()[0], r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d \[" + track + r"\] ")
+        for line in ("수집 실패: trial failed", "컴파일 완료", "후보 확인 완료",
+                     "작업 1 v1: 모듈 fixture 제출 완료"):
+            self.assertIn(line, history)
+        self.assertNotIn("컴파일 출력 (진행 중)", history)
         self.assertIn("CC kernel/time/time.o", results[0]["log"])
         self.assertEqual(reports[-1]["activity"]["phase"], "idle")
         self.assertEqual(compiled, ["trial", "build"])

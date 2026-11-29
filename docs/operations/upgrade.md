@@ -18,10 +18,12 @@
 
 | 원하는 동작 | 명령 | 설명 |
 | --- | --- | --- |
-| 업데이트 여부만 확인 | `kpctl update -check` | 파일 변경·재시작 없이 현재 설치 버전, 감지된 역할, 새 커밋 목록만 출력 |
-| 릴리즈 버전 업데이트 (기본) | `sudo kpctl update` | 원격 릴리즈(`origin/main`)와 현재 설치 버전을 비교해 최신 릴리즈로 갱신 |
-| 개발 버전 업데이트 | `sudo kpctl update -dev` | 원격 개발 브랜치(`origin/Dev`)로 전환·pull 후 갱신 |
+| 업데이트 여부만 확인 | `kpctl update -check` | 파일 변경·재시작 없이 현재 설치 버전, 감지된 역할, 원격 빌더 목록, 새 커밋만 출력 |
+| 릴리즈 버전 업데이트 (기본) | `sudo kpctl update` | 원격 릴리즈(`origin/main`)와 현재 설치 버전을 비교해 최신 릴리즈로 갱신 (컨트롤러에서는 등록된 원격 빌더도 SSH로 함께 갱신) |
+| 개발 버전 업데이트 | `sudo kpctl update -dev` | 원격 개발 브랜치(`origin/Dev`)로 전환·pull 후 갱신 (등록된 원격 빌더 포함) |
 | 현재 브랜치 최신 커밋 반영 | `sudo kpctl update now` | 브랜치를 바꾸지 않고 현재 체크아웃된 자기 브랜치의 최신 커밋으로 갱신 (`-now`와 동일) |
+| 원격 빌더만 다시 갱신 | `sudo kpctl update -builders` | 컨트롤러가 이미 최신 상태여도 등록된 원격 빌더(Ubuntu·Debian 네이티브)를 SSH로 다시 갱신 |
+| 원격 빌더 제외하고 업데이트 | `sudo kpctl update -no-builders` | 컨트롤러 업데이트 시 원격 빌더 동시 업데이트 건너뛰기 |
 | 강제 재빌드·재설치 | `sudo kpctl update -force` | 이미 같은 커밋이 설치되어 있어도 다시 빌드해 덮어씀 |
 | 관리자 웹까지 다시 빌드 | `sudo kpctl update -web` | `npm`으로 React 관리자 웹을 다시 빌드해 컨트롤러 바이너리에 포함 |
 
@@ -54,9 +56,10 @@ kpctl update -uninstall-hook    # 설치한 자동 업데이트 훅 제거
 | Debian 네이티브 빌더 | `kpctl-native-builder.{service,timer}`, `/etc/kpctl/native-builder/worker.json`, `/opt/kpctl/native-builder/kpctl-native-builder.py` | `/usr/local/bin/{kpctl-builder,kpctl}`, `/opt/kpctl/native-builder/*`, `kpctl-native-builder.{service,timer}` | `kpctl-native-builder.timer` |
 
 - **보존되는 항목**: `/etc/kpctl/*.json` 설정, 토큰, TLS 인증서, 서명 키, SSH 키, `/var/lib/kpctl*` 데이터 디렉터리, 빌더 서비스의 커스텀 `User=`/`Group=`과 drop-in 설정(`*.service.d/`)은 건드리지 않습니다.
+- **원격 빌더 동시 업데이트**: 컨트롤러에서 `kpctl update`를 실행하면 `/usr/local/share/kpctl/builder`를 새로 설치한 뒤, 컨트롤러에 등록된 원격 빌더(Ubuntu 빌더·Debian 네이티브 빌더)를 `/etc/kpctl/kpctl.env`와 저장된 SSH 키(`/etc/kpctl/ssh/keys/*` 포함)로 접속해 함께 갱신합니다. Ubuntu 빌더가 작업 중이면 `--no-block`으로 재시작을 예약하고, Debian 네이티브 빌더는 진행 중인 빌드를 끊지 않고 타이머를 재시작합니다. 건너뛰려면 `-no-builders`, 특정 빌더만 갱신하려면 `-builder-hosts <이름|IP,...>`를 사용하세요.
 - **안전 장치**: 저장소에 커밋되지 않은 변경이 있으면 pull을 거부합니다. 네이티브 빌더는 진행 중인 커널 빌드를 끊지 않도록 타이머만 재시작합니다.
 - **저장소 탐색 순서**: `-repo` → `KPCTL_REPO_DIR` → `/etc/kpctl/update.json`에 기록된 경로 → 현재 디렉터리의 Git 저장소 → `/opt/kpctl/src`(없으면 자동 복제).
-- **유용한 보조 옵션**: `-role controller|builder|native-builder`(역할 수동 지정), `-branch <이름>`(특정 브랜치 지정), `-no-restart`(파일만 교체하고 재시작 생략).
+- **유용한 보조 옵션**: `-role controller|builder|native-builder`(역할 수동 지정), `-branch <이름>`(특정 브랜치 지정), `-no-restart`(파일만 교체하고 재시작 생략), `-builders`(원격 빌더만 강제 갱신), `-no-builders`(원격 빌더 제외), `-builder-hosts <목록>`(대상 빌더 지정).
 
 ---
 

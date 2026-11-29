@@ -88,9 +88,11 @@ func (s *Server) handleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	err := s.store.Update(func(st *State) error {
-		// A native oneshot sends an empty idle heartbeat between timer runs.
-		// Keep the previous compiler output available until the next activity.
-		keepLog := req.Environment == "distribution" && (req.Activity.Phase == "idle" || req.Activity.Phase == "polling") && req.Log == ""
+		// Native builders run one oneshot poll per minute. Current bundles send
+		// their persistent activity log every time; older bundles send an empty
+		// log outside compilation (including discovery), which must not wipe
+		// what the builder reported before.
+		keepLog := req.Environment == "distribution" && req.Log == ""
 		if !keepLog {
 			if err := saveLiveLog(s.builderLogFile(req.Builder), req.Log); err != nil {
 				return err

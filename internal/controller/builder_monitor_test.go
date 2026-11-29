@@ -286,6 +286,8 @@ func TestNativeIdleHeartbeatPreservesCompilerLog(t *testing.T) {
 	heartbeat(t, s, req, http.StatusNoContent)
 	req.Activity.Phase, req.Log, req.LogTruncated = "polling", "", false
 	heartbeat(t, s, req, http.StatusNoContent)
+	req.Activity.Phase = "discovering" // older native bundles: empty log while collecting
+	heartbeat(t, s, req, http.StatusNoContent)
 	req.Activity.Phase = "idle"
 	heartbeat(t, s, req, http.StatusNoContent)
 	var detail model.BuilderDetail

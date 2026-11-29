@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 
 from native_inputs import digest, discover, DEBIAN, KEYS, SALSA, NoRedirect, public_module_cert, git, native_environment, prepare, require, run
@@ -239,17 +240,140 @@ def assigned_patches(task):
     return result
 
 
+def tail_lines(text, count):
+    return "\n".join(text.rstrip("\n").splitlines()[-count:])
+
+
+def short_error(err, limit=300):
+    """Compact one-line error summary so multi-KiB compiler tails are not duplicated in activity notes."""
+    lines = [" ".join(line.split()) for line in str(err).splitlines()]
+    lines = [line for line in lines if line]
+    if not lines:
+        return ""
+    if lines[0] == "livepatch build failed" and len(lines) > 1:
+        summary = f"{lines[0]}: {lines[1]}"
+    else:
+        summary = lines[0]
+    return summary[:limit]
+
+
+def _utf8_tail(data, limit, drop_partial_line=False):
+    """Return a valid UTF-8 string whose encoded length never exceeds limit bytes."""
+    if len(data) > limit:
+        data = data[-limit:]
+        drop_partial_line = True
+    if drop_partial_line:
+        nl = data.find(b"\n")
+        if 0 <= nl < len(data) - 1:
+            data = data[nl + 1:]
+    # Drop any leading UTF-8 continuation bytes left after a raw byte slice.
+    i = 0
+    while i < len(data) and (data[i] & 0xC0) == 0x80:
+        i += 1
+    if i:
+        data = data[i:]
+    text = data.decode(errors="replace")
+    raw = text.encode()
+    if len(raw) > limit:
+        # Replacement characters (U+FFFD) expand 1 bad byte into 3 bytes; re-cap cleanly.
+        raw = raw[-limit:]
+        j = 0
+        while j < len(raw) and (raw[j] & 0xC0) == 0x80:
+            j += 1
+        text = raw[j:].decode(errors="ignore")
+    return text
+
+
+def say(monitor, message):
+    """Progress line for the controller's activity log (stderr only without a monitor)."""
+    if monitor is not None:
+        monitor.note(message)
+    else:
+        print(message, file=sys.stderr)
+
+
 class NativeMonitor:
     limit = 256 * 1024  # model.BuilderLogLimit
+    failure_tail = 60   # compiler lines kept in the activity log when a compile fails
 
-    def __init__(self, client, claim, jobs, work):
+    def __init__(self, client, claim, jobs, work, history=None):
         self.client, self.claim = client, claim
         self.jobs, self.disk = jobs, work.parent
         self.activity = {"kernel": claim["native_track"], "phase": "idle", "message": "다음 작업 조회 대기"}
         self.compile_dir = None
         self.log = ""
         self.truncated = False
-        self.lock = threading.Lock()
+        # The timer runs one oneshot poll per minute, so the activity log that the
+        # controller shows (like the Ubuntu builder's process log) lives on disk.
+        self.history = history
+        self.lock = threading.RLock()
+
+    def redact(self, text):
+        token = getattr(self.client, "token", "")
+        if isinstance(token, str) and token:
+            return text.replace(token, "[REDACTED]")
+        return text
+
+    def read_history(self):
+        if self.history is None:
+            return "", False
+        try:
+            with self.history.open("rb") as stream:
+                end = stream.seek(0, os.SEEK_END)
+                stream.seek(max(0, end - self.limit))
+                data = stream.read(self.limit)
+        except OSError:
+            return "", False
+        truncated = end > self.limit
+        text = _utf8_tail(data, self.limit, drop_partial_line=truncated)
+        return self.redact(text), truncated
+
+    def note(self, message):
+        """Append one timestamped line to the persistent activity log; consecutive repeats for a track collapse."""
+        clean = self.redact(" ".join(str(message).split())[:4000])
+        print(clean, file=sys.stderr)
+        if self.history is None:
+            return
+        prefix = f"[{self.claim['native_track']}] "
+        with self.lock:
+            text, _ = self.read_history()
+            for line in reversed(text.splitlines()):
+                _, sep, rest = line.partition(" ")[2].partition(" ")
+                if sep and rest.startswith(prefix):
+                    if rest == prefix + clean:
+                        return
+                    break
+            stamp = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
+            self.append_history(f"{stamp} {prefix}{clean}\n")
+
+    def append_history(self, block):
+        """Append to the activity log. The file grows to twice the heartbeat limit before
+        it is compacted to ~1.25× the limit so heartbeats keep reporting truncation."""
+        if self.history is None:
+            return
+        block = self.redact(block)
+        with self.lock:
+            try:
+                self.history.parent.mkdir(parents=True, exist_ok=True)
+                with self.history.open("ab") as stream:
+                    stream.write(block.encode(errors="replace"))
+                    size = stream.tell()
+                if size > 2 * self.limit:
+                    keep = self.limit + self.limit // 4
+                    data = self.history.read_bytes()[-keep:]
+                    nl = data.find(b"\n")
+                    if 0 <= nl < len(data) - 1:
+                        data = data[nl + 1:]
+                    else:
+                        i = 0
+                        while i < len(data) and (data[i] & 0xC0) == 0x80:
+                            i += 1
+                        data = data[i:]
+                    tmp = self.history.with_name(self.history.name + ".tmp")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, self.history)
+            except OSError as err:
+                print("builder activity log:", err, file=sys.stderr)
 
     def read_log(self):
         if self.compile_dir is None:
@@ -284,16 +408,19 @@ class NativeMonitor:
                         mem[key] = int(value.split()[0]) * 1024
                 disk = shutil.disk_usage(self.disk)
                 activity = self.activity.copy()
-                activity["message"] = activity["message"].encode()[:4000].decode(errors="ignore")
-                log = self.log
-                truncated = self.truncated
-                if activity["phase"] == "failed":
-                    data = (log + "\n" + activity["message"]).encode()
-                    log = data[-self.limit:].decode(errors="ignore")
-                    truncated = truncated or len(data) > self.limit
+                activity["message"] = self.redact(activity["message"]).encode()[:4000].decode(errors="ignore")
+                log, truncated = self.read_history()
+                if self.compile_dir is not None and self.log:
+                    # Live compiler output follows the activity history while it runs.
+                    combined = (log + "── 컴파일 출력 (진행 중) ──\n" + self.redact(self.log)).encode()
+                    log = _utf8_tail(combined, self.limit)
+                    truncated = truncated or self.truncated or len(combined) > self.limit
+                else:
+                    log = _utf8_tail(log.encode(), self.limit)
+                job_log = _utf8_tail(self.redact(self.log).encode(), self.limit) if activity.get("job_id") else ""
                 self.client.request("/api/builder/heartbeat", dict(
                     self.claim, activity=activity, environment="distribution", log=log,
-                    job_log=log if activity.get("job_id") else "", log_truncated=truncated,
+                    job_log=job_log, log_truncated=truncated,
                     resources=dict(cpus=os.cpu_count() or 1, jobs=self.jobs, load1=os.getloadavg()[0],
                                    memory_total=mem["MemTotal"], memory_available=mem["MemAvailable"],
                                    disk_total=disk.total, disk_available=disk.free)))
@@ -305,6 +432,8 @@ class NativeMonitor:
         self.activity.update(phase=phase, message=message, started_at=datetime.now(timezone.utc).isoformat())
         if job:
             self.activity.update(job_id=job["id"], job_started_at=job["started_at"], version=job["version"])
+        if phase != "polling":  # one poll per minute; work_once records the outcome instead
+            self.note(f"작업 {job['id']} v{job['version']}: {message}" if job else message)
         self.send()
         stop = threading.Event()
         def repeat():
@@ -316,7 +445,8 @@ class NativeMonitor:
             yield
         except Exception as err:
             self.activity = dict(kernel=self.claim["native_track"], phase="failed",
-                                 message=str(err).encode()[-4000:].decode(errors="ignore"))
+                                 message=self.redact(str(err)).encode()[-4000:].decode(errors="ignore"))
+            self.note("오류: " + short_error(err))
             raise
         else:
             self.activity = dict(kernel=self.claim["native_track"], phase="idle", message="다음 작업 조회 대기")
@@ -332,9 +462,23 @@ class NativeMonitor:
             self.activity = dict(previous, phase="building" if previous.get("job_id") else "trial", message=message)
             self.compile_dir = work
             self.log, self.truncated = "", False
+        self.note("컴파일 시작: " + message)
         self.send()
+        started = time.monotonic()
         try:
             yield
+        except Exception as err:
+            with self.lock:
+                self.read_log()
+            elapsed = round(time.monotonic() - started)
+            self.note(f"컴파일 실패 ({elapsed}초): {message}: {short_error(err)}")
+            if self.log:
+                with self.lock:
+                    self.append_history(f"── 컴파일 출력 마지막 {self.failure_tail}줄: {message} ──\n"
+                                        + tail_lines(self.log, self.failure_tail) + "\n")
+            raise
+        else:
+            self.note(f"컴파일 완료 ({round(time.monotonic() - started)}초): {message}")
         finally:
             with self.lock:
                 self.read_log()
@@ -342,7 +486,7 @@ class NativeMonitor:
                 self.activity = previous
 
 
-def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect=False, collect=None):
+def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect=False, collect=None, history=None):
     require_build_target(plan)
     track = inputs["proof"]["track"]
     claim = {"builder": name, "series": plan["distro"] + plan["release"], "native_track": track, "kernels": [track]}
@@ -355,9 +499,11 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
     if can_collect:
         claim["can_collect_reviewed"] = True
         claim["can_auto_discover"] = True
-    monitor = NativeMonitor(client, claim, plan.get("jobs", 2), work)
+    monitor = NativeMonitor(client, claim, plan.get("jobs", 2), work, history)
     with monitor.running("polling", "컨트롤러 작업 조회 중"):
         task = client.request("/api/builder/next", claim)
+        if not task:
+            monitor.note("대기 중인 빌드 작업·수집 요청 없음")
     if not task:
         return
     if task.get("reviewed_candidates") or task.get("auto_discover"):
@@ -367,6 +513,7 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
             return items
         with monitor.running("discovering", "배포판 릴리스와 후보 확인 중"):
             collect(items, monitor)
+            monitor.note("후보 확인 완료")
         return
     job = task["job"]
     result = {"builder": name, "job_started_at": job["started_at"]}
@@ -386,6 +533,7 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
         reply = client.request(f"/api/builder/jobs/{job['id']}/result", result)
         require(reply.get("result") == "ok", "controller no longer owns this build attempt")
         require(result["success"], result.get("error", ""))
+        monitor.note(f"작업 {job['id']} v{job['version']}: 모듈 {result['module_name']} 제출 완료")
 
 
 def newer_version(distro, previous, fixed):
@@ -472,7 +620,9 @@ def process_release(action, plan, base, fixed, *, work, cache, fetch, paths, cve
     request = {"expected_active": active_ids, "patches": [added]}
     if reviewed is not None:
         request["reviewed_base"] = inputs["proof"]
-    print(json.dumps(client.request(path + "/discovered", request)))
+    reply = client.request(path + "/discovered", request)
+    print(json.dumps(reply))
+    say(monitor, f"후보 {candidate_id} 제출: 패치 {reply.get('added_patches', 0)}건, 작업 {reply.get('job_id', '-')}")
 
 
 def reviewed_plan(base, fixed):
@@ -507,7 +657,7 @@ def collect_reviewed(client, plan, base_proof, items, cache, work, monitor=None)
                                 client=client, reviewed=pin, monitor=monitor)
             break  # Give the resulting cumulative job priority on the next poll.
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as err:
-            print(f"{pin['candidate_id']}: {err}", file=sys.stderr)
+            say(monitor, f"검토 후보 {pin['candidate_id']} 수집 실패: {short_error(err)}")
             failures.append(pin["candidate_id"])
     require(not failures, "reviewed collection failed: " + ", ".join(failures))
 
@@ -540,7 +690,7 @@ def _save_auto_tried(state_path, data):
     os.replace(tmp, state_path)
 
 
-def _discover_newer_releases(plan, cache, work):
+def _discover_newer_releases(plan, cache, work, monitor=None):
     distro = plan["distro"]
     found = {}
     stable = DEBIAN[plan["release"]][0]
@@ -550,7 +700,7 @@ def _discover_newer_releases(plan, cache, work):
         try:
             releases = discover(suite_plan, cache, work, True)
         except (OSError, ValueError, subprocess.SubprocessError) as err:
-            print(f"[auto-discover] {suite} 조회 건너뜀: {err}", file=sys.stderr)
+            say(monitor, f"[auto-discover] {suite} 조회 건너뜀: {err}")
             continue
         for item in releases:
             rev = item.get("revision", "")
@@ -578,9 +728,11 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
     subprocess.run(["git", "-C", plan["git"], "fetch", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*"],
                    env={**os.environ, "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}, check=True)
 
-    newer = _discover_newer_releases(plan, cache, work)
+    newer = _discover_newer_releases(plan, cache, work, monitor)
     if not newer:
+        say(monitor, "[auto-discover] 기준보다 새로운 공식 서명 릴리스 없음")
         return False
+    say(monitor, "[auto-discover] 새 공식 서명 릴리스 " + ", ".join(r["version"] for r in newer))
 
     track = base_proof["track"]
     api_base = "/api/builder/kernels/" + track
@@ -614,7 +766,7 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
             try:
                 fixed_tree, fixed_proof = prepare(fixed, scratch / f"fixed-{idx}", cache, True, source_only=True)
             except (OSError, ValueError, subprocess.SubprocessError) as err:
-                print(f"[auto-discover] {fixed['version']} 소스 준비 건너뜀: {err}", file=sys.stderr)
+                say(monitor, f"[auto-discover] {fixed['version']} 소스 준비 건너뜀: {err}")
                 continue
             fixed_receipt = {**fixed_proof, "abi": fixed["abi"], "version": fixed["version"]}
             changed_c = [
@@ -652,7 +804,7 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
                     with monitor.compiler(trial, f"{fixed['version']} {rel}") if monitor else nullcontext():
                         compile_module(plan, base_inputs, 1, active_bytes + [patch.encode()], trial)
                 except (OSError, ValueError, subprocess.SubprocessError) as err:
-                    print(f"[auto-discover] {fixed['version']} {rel} 시험 빌드 건너뜀: {err}", file=sys.stderr)
+                    say(monitor, f"[auto-discover] {fixed['version']} {rel} 시험 빌드 건너뜀: {short_error(err)}")
                     tried[candidate_id] = str(err)[:400]
                     _save_auto_tried(state_path, tried)
                     continue
@@ -670,8 +822,11 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
                     "auto_pin": True,
                     "patches": [added],
                 }
-                print(json.dumps(client.request(api_base + "/discovered", req)))
+                reply = client.request(api_base + "/discovered", req)
+                print(json.dumps(reply))
+                say(monitor, f"[auto-discover] {fixed['version']} {rel} 시험 빌드 통과 → 자동 핀 등록·작업 {reply.get('job_id', '-')}")
                 return True
+    say(monitor, "[auto-discover] 시험할 새 후보 없음")
     return False
 
 
@@ -726,6 +881,8 @@ def main():
             return prepare(plan, work / "base", opts.cache.resolve(), opts.fetch, source_only=preview)
         if opts.action == "work":
             config = json.loads(opts.controller.read_text())
+            # Shared by every track's oneshot run; survives the per-run scratch directory.
+            history = opts.work_dir.resolve() / "activity.log"
             if opts.proof:
                 receipt = json.loads(opts.proof.read_text())
                 require(receipt["revision"] == plan["revision"], "wrong polling receipt for plan")
@@ -737,9 +894,9 @@ def main():
                     else:
                         collect_reviewed(client, plan, receipt, items, opts.cache.resolve(), work, monitor)
                 work_once(client, plan, {"proof": receipt}, config["builder"], work / "build", target_inputs,
-                          can_collect=opts.fetch, collect=collect)
+                          can_collect=opts.fetch, collect=collect, history=history)
             else:
-                work_once(Controller(config), plan, target_inputs(), config["builder"], work / "build")
+                work_once(Controller(config), plan, target_inputs(), config["builder"], work / "build", history=history)
             return
         base = target_inputs()
         if opts.action in ("inspect","prepare"):
