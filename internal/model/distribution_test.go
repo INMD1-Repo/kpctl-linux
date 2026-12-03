@@ -5,6 +5,25 @@ import (
 	"testing"
 )
 
+func TestKernelFamily(t *testing.T) {
+	for family, kernels := range map[string][]string{
+		KernelFamilyUnknown: {"", "custom"},
+		KernelFamilyDistribution: {"native__invalid", "6.1.0-57-amd64", "6.1.0-57-cloud-amd64", "6.1.0-57-arm64",
+			"6.1.0-0.deb11.17-amd64", "6.12.12+bpo-amd64", "custom-arm64", "custom.x86_64+debug",
+			"6.12.48+deb13-amd64", "5.14.0-570.el9_6.x86_64", "5.14.0-570.el9.aarch64"},
+		KernelFamilyUbuntu: {"6.8.0-85-generic", "6.8.0-85-aws", "5.4.0-216-generic", "6.8.0-85-lowlatency", "6.8.0-85-generic-64k"},
+	} {
+		for _, k := range kernels {
+			if got := KernelFamily(k); got != family {
+				t.Errorf("KernelFamily(%q) = %q, want %q", k, got, family)
+			}
+			if family == KernelFamilyDistribution && (KernelBuildBlock(k) == "" || (HostStatus{Kernel: k, KernelSignature: "Ubuntu 1.2-generic 1.2"}).TrackKey() != "") {
+				t.Errorf("ambiguous native release %q has a usable track", k)
+			}
+		}
+	}
+}
+
 func TestDistributionTrackSeparation(t *testing.T) {
 	k := DistributionKernel{"debian", "12", "amd64", "6.1.0-57-amd64", "6.1.192-1", strings.Repeat("a", 40)}
 	original := k.Track()

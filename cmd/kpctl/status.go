@@ -146,7 +146,7 @@ func printHosts(st *model.StatusResponse) {
 	}
 
 	tw := newTable()
-	fmt.Fprintln(tw, "호스트\tID\t링\t커널\t적용/목표\t상태\t드레인\t정책\t마지막 보고\t준비된 다음 커널\t서명 필요\t배포 자격·경고")
+	fmt.Fprintln(tw, "호스트\tID\t주소\tOS\t아키텍처\t에이전트\t링\t커널\t적용/목표\t상태\t드레인\t정책\t마지막 보고\t준비된 다음 커널\t서명 필요\t배포 자격·경고")
 	excluded := 0
 	for _, h := range st.Hosts {
 		target := 0
@@ -193,8 +193,19 @@ func printHosts(st *model.StatusResponse) {
 		if warning != "" {
 			eligibility += " / 경고: " + warning
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			h.Hostname, h.ID, h.Ring, h.Status.TrackKey(), model.VersionLabel(h.Status.Version), model.VersionLabel(target),
+		var osName, arch, agentVersion string
+		if i := h.Info; i != nil {
+			if i.OS != "" {
+				osName = strings.TrimSpace(model.DistroLabel(i.OS) + " " + i.OSVersion)
+			}
+			arch, agentVersion = i.Arch, i.AgentVersion
+		}
+		kernel := h.Status.TrackKey()
+		if kernel == "" {
+			kernel = h.Status.Kernel
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			h.Hostname, h.ID, dash(h.Addr), dash(osName), dash(arch), dash(agentVersion), h.Ring, kernel, model.VersionLabel(h.Status.Version), model.VersionLabel(target),
 			state, drainState(h), h.RebootPolicy, ago(st.Now, h.LastSeen), prepared, yes(required), eligibility)
 	}
 	tw.Flush()

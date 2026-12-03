@@ -354,7 +354,7 @@ func runAgentInstall(c *client.Client, args []string) ([]hostResult, error) {
 
 		// 3) 컨트롤러에 등록됐는지 확인
 		progress(target, "컨트롤러 등록 확인")
-		h, err := waitRegistered(c, res.hostname, time.Minute)
+		h, err := waitRegistered(c, s, time.Minute)
 		if err != nil {
 			res.result, res.note = "등록 미확인", err.Error()
 			return res
@@ -366,8 +366,29 @@ func runAgentInstall(c *client.Client, args []string) ([]hostResult, error) {
 	return results, printResults(results, r.logDir)
 }
 
+func registrationDifferences(f remote.Facts, i *model.AgentInfo) []string {
+	if i == nil {
+		return nil
+	}
+	arch := f.Arch
+	switch arch {
+	case "x86_64":
+		arch = "amd64"
+	case "aarch64":
+		arch = "arm64"
+	}
+	var warnings []string
+	for _, field := range [][3]string{{"OS", f.Distro, i.OS}, {"OS 버전", f.Release, i.OSVersion}, {"아키텍처", arch, i.Arch}, {"커널", f.Kernel, i.Kernel}} {
+		if field[1] != "" && field[2] != "" && field[1] != field[2] {
+			warnings = append(warnings, fmt.Sprintf("%s 불일치 (SSH %q, 등록 %q)", field[0], field[1], field[2]))
+		}
+	}
+	return warnings
+}
+
 // waitRegistered 는 호스트가 컨트롤러에 등록되어 최근에 보고했는지 확인합니다.
-func waitRegistered(c *client.Client, hostname string, timeout time.Duration) (*model.Host, error) {
+func waitRegistered(c *client.Client, s *remote.Session, timeout time.Duration) (*model.Host, error) {
+	hostname := s.Facts.Hostname
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for {
@@ -377,6 +398,9 @@ func waitRegistered(c *client.Client, hostname string, timeout time.Duration) (*
 		} else {
 			for _, h := range st.Hosts {
 				if h.Hostname == hostname && st.Now.Sub(h.LastSeen) < 2*time.Minute {
+					for _, warning := range registrationDifferences(s.Facts, h.Info) {
+						progress(s.Target, "경고: "+warning)
+					}
 					return h, nil
 				}
 			}

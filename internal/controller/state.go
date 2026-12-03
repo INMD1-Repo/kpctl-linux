@@ -155,7 +155,7 @@ func (st *State) excludedCommit(kernel, commit string) *model.Unpatchable {
 
 // hostKernels 는 등록된 호스트들이 지금 쓰는 커널 목록입니다 (커널 이름순).
 // uname -r 이 같아도 HWE 커널(예: 22.04 의 6.8)은 GA 커널과 다른 커널이므로 따로 셉니다.
-func (st *State) hostKernels() []model.HostKernel {
+func (st *State) hostKernels(family string) []model.HostKernel {
 	type key struct {
 		kernel string
 		hwe    bool
@@ -164,6 +164,9 @@ func (st *State) hostKernels() []model.HostKernel {
 	for _, h := range st.Hosts {
 		k := h.Status.TrackKey()
 		if k == "" {
+			continue
+		}
+		if family != "all" && model.IsDistributionKernelKey(k) != (family == model.KernelFamilyDistribution) {
 			continue
 		}
 		kk := key{k, model.IsHWESignature(h.Status.KernelSignature)}

@@ -97,8 +97,10 @@ func TestSplitBuilderArgsDistributionKernels(t *testing.T) {
 		t.Fatalf("hosts=%v kernels=%v err=%v", hosts, kernels, err)
 	}
 	for kernel, want := range map[string]string{
-		"6.12.118+deb13-amd64": "IBT",
-		"6.1.0-57-686-pae":     "지원하지 않는 배포판 커널",
+		"6.12.118+deb13-amd64":   "IBT",
+		"6.1.0-57-686-pae":       "지원하지 않는 배포판 커널",
+		"6.1.0-0.deb11.17-amd64": "지원하지 않는 배포판 커널",
+		"6.12.12+bpo-amd64":      "지원하지 않는 배포판 커널",
 	} {
 		_, _, _, err := splitBuilderArgs([]string{"10.0.0.176", kernel})
 		if err == nil || !strings.Contains(err.Error(), kernel) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Debian 12 AMD64") {

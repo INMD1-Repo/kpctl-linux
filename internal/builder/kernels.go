@@ -28,6 +28,21 @@ func (b *Builder) kernels() []KernelConfig {
 	return b.availableKernels(nil)
 }
 
+// Older controllers ignore the family query.
+func (b *Builder) hostKernels() ([]model.HostKernel, error) {
+	var resp model.HostKernelsResponse
+	if err := b.c.Do("GET", "/api/builder/kernels?family=ubuntu", nil, &resp); err != nil {
+		return nil, err
+	}
+	hosts := resp.Kernels[:0]
+	for _, hk := range resp.Kernels {
+		if !model.IsDistributionKernelKey(hk.Kernel) {
+			hosts = append(hosts, hk)
+		}
+	}
+	return hosts, nil
+}
+
 // When a caller asks for specific kernels, record why any of those must wait.
 func (b *Builder) availableKernels(requested map[string]error) []KernelConfig {
 	hasSpace := func(hosts []model.HostKernel, window kernelRange) bool {
@@ -80,8 +95,8 @@ func (b *Builder) availableKernels(requested map[string]error) []KernelConfig {
 		}
 		return ready
 	}
-	var resp model.HostKernelsResponse
-	if err := b.c.Do("GET", "/api/builder/kernels", nil, &resp); err != nil {
+	hosts, err := b.hostKernels()
+	if err != nil {
 		log.Printf("호스트 커널 목록 조회 실패: %v", err)
 		if client.Retryable(err) {
 			for kernel := range requested {
@@ -103,17 +118,17 @@ func (b *Builder) availableKernels(requested map[string]error) []KernelConfig {
 		log.Printf("최근 커널 범위 확인 실패, 이번 주기는 범위 제한 없이 진행: %v", werr)
 	}
 	var out []KernelConfig
-	for _, hk := range resp.Kernels {
+	for _, hk := range hosts {
 		if s := model.LTSForKernel(hk.Kernel); s != nil && s.Codename == b.cfg.Series && !model.IsHWESignature(hk.Signature) &&
 			window.contains(hk.Kernel) {
 			b.activeKernels = append(b.activeKernels, hk.Kernel)
 		}
 	}
-	if !hasSpace(resp.Kernels, window) {
+	if !hasSpace(hosts, window) {
 		return nil
 	}
 	b.maintainSandbox()
-	for _, hk := range resp.Kernels {
+	for _, hk := range hosts {
 		if s := model.LTSForKernel(hk.Kernel); s != nil && s.Codename == b.cfg.Series && !model.IsHWESignature(hk.Signature) && werr == nil {
 			if !window.contains(hk.Kernel) {
 				// 디버그 심볼 설치·GCC 프로파일 준비보다 먼저 거릅니다. 수집 문제가 아니므로 자동 배포 보류도 걸지 않습니다.
@@ -273,6 +288,9 @@ func recentABIs(kernel, latestTag string, tags []string, n int) (kernelRange, er
 // autoKernel 은 호스트 커널 하나의 자동 수집 설정을 만듭니다.
 // 준비하지 못한 이유를 돌려줍니다. 다른 시리즈면 빈 설정을 돌려줍니다.
 func (b *Builder) autoKernel(hk model.HostKernel) (KernelConfig, error) {
+	if model.IsDistributionKernelKey(hk.Kernel) {
+		return KernelConfig{}, nil
+	}
 	s := model.LTSForKernel(hk.Kernel)
 	if s == nil {
 		return KernelConfig{}, errors.New("지원 LTS 의 GA generic 커널이 아님 (필요하면 kernels 에 직접 적으세요)")

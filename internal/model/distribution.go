@@ -56,6 +56,33 @@ func IsDistributionKernelName(kernel string) bool {
 	return false
 }
 
+const (
+	KernelFamilyUnknown      = ""
+	KernelFamilyUbuntu       = "ubuntu"
+	KernelFamilyDistribution = "distribution"
+)
+
+// Backports and local package versions can have a nonstandard ABI prefix.
+var nativeArchSuffix = regexp.MustCompile(`(-(amd64|arm64|i386|686|686-pae|armmp|armmp-lpae|ppc64el|s390x|riscv64|loong64)|\.(x86_64|aarch64|ppc64le|s390x)(\+[a-z0-9_]+)?)$`)
+
+var ubuntuKernelName = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
+// KernelFamily classifies both uname releases and controller track keys.
+// Debian architecture suffixes can also match the Ubuntu flavour pattern.
+func KernelFamily(key string) string {
+	switch {
+	case strings.HasPrefix(key, "native__"), IsDistributionKernelName(key), nativeArchSuffix.MatchString(key):
+		return KernelFamilyDistribution
+	case ubuntuKernelName.MatchString(key):
+		return KernelFamilyUbuntu
+	default:
+		return KernelFamilyUnknown
+	}
+}
+
+func IsUbuntuKernelKey(k string) bool       { return KernelFamily(k) == KernelFamilyUbuntu }
+func IsDistributionKernelKey(k string) bool { return KernelFamily(k) == KernelFamilyDistribution }
+
 func (k DistributionKernel) Track() string {
 	p, ok := profiles[k.Distro+k.Release]
 	if !ok || k.Distro != "debian" || k.Arch != "amd64" || !buildID.MatchString(k.BuildID) || !p[0].MatchString(k.ABI) {
@@ -114,7 +141,7 @@ func KernelBuildBlock(key string) string {
 	if profiles["debian13"][0].MatchString(key) {
 		return TrixieBlocked
 	}
-	if strings.HasPrefix(key, "native__") || strings.HasSuffix(key, "-amd64") || strings.HasSuffix(key, ".x86_64") {
+	if IsDistributionKernelKey(key) {
 		return "정식 패키지 버전과 실행 build ID가 포함된 전체 배포판 트랙이 필요합니다"
 	}
 	return ""
@@ -131,7 +158,7 @@ func (s HostStatus) TrackKey() string {
 		}
 		return s.Distribution.Track()
 	}
-	if strings.HasPrefix(s.Kernel, "native__") || strings.HasSuffix(s.Kernel, "-amd64") || strings.HasSuffix(s.Kernel, ".x86_64") {
+	if IsDistributionKernelKey(s.Kernel) {
 		return ""
 	}
 	// Older Ubuntu agents may lack a version signature, but a known GA ABI

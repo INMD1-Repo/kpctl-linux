@@ -58,8 +58,6 @@ const installBuilderUsage = `사용법: kpctl install-builder [옵션] <호스�
 
 var buildUserName = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
-var kernelArg = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[A-Za-z0-9_-]+$`)
-
 // nativeBuilderHint 는 빌드할 수 없는 배포판 커널을 받았을 때의 안내입니다.
 const nativeBuilderHint = "Debian 커널은 대상과 같은 배포판·릴리스의 전용 VM 에 kpctl install-builder 로 네이티브 빌더를 설치해 빌드합니다. " +
 	"지원: Debian 12 AMD64 (docs/operations/distribution-kernels.md)"
@@ -67,7 +65,7 @@ const nativeBuilderHint = "Debian 커널은 대상과 같은 배포판·릴리�
 // nativeKernelProblem 은 네이티브 빌더로도 빌드할 수 없는 배포판 커널이면 이유를 돌려줍니다.
 // Ubuntu 모양이거나 빌드할 수 있는 Debian 12 커널이면 "".
 func nativeKernelProblem(k string) string {
-	if !model.IsDistributionKernelName(k) {
+	if kernelArgFamily(k) != model.KernelFamilyDistribution {
 		return ""
 	}
 	d, r := model.DistributionForABI(k)
@@ -171,10 +169,7 @@ func kernelFlavor(k string) string {
 	if d, _ := model.DistributionForABI(k); d != "" {
 		return d
 	}
-	if model.IsDistributionKernelName(k) {
-		return ""
-	}
-	if kernelArg.MatchString(k) {
+	if model.IsUbuntuKernelKey(k) {
 		return remote.FlavorUbuntu
 	}
 	return ""
@@ -211,9 +206,20 @@ func flavorMismatch(kernels []string, flavor, osLabel string) string {
 		flavorSummary(kernels), osLabel)
 }
 
+// Positional arguments may be SSH hostnames such as build-amd64 or
+// 10.0.0-build-amd64. An architecture suffix alone cannot identify a CLI argument.
+var kernelReleasePrefix = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]|\+)`)
+
+func kernelArgFamily(arg string) string {
+	if !strings.HasPrefix(arg, "native__") && !kernelReleasePrefix.MatchString(arg) {
+		return model.KernelFamilyUnknown
+	}
+	return model.KernelFamily(arg)
+}
+
 // isKernelArg 는 위치 인자가 호스트가 아니라 커널 이름(uname -r)인지 봅니다. Debian 모양도 커널로 봅니다.
 func isKernelArg(a string) bool {
-	return kernelArg.MatchString(a) || model.IsDistributionKernelName(a)
+	return kernelArgFamily(a) != model.KernelFamilyUnknown
 }
 
 // setup-builder.sh 옵션 중 kpctl install-builder 가 직접 정하는 것
@@ -288,7 +294,7 @@ func hasArg(args []string, name string) bool {
 func kernelsForSeries(kernels []string, codename string) []string {
 	var out []string
 	for _, k := range kernels {
-		if model.IsDistributionKernelName(k) {
+		if model.IsDistributionKernelKey(k) {
 			continue
 		}
 		if lts := model.LTSForKernel(k); lts == nil || lts.Codename == codename {
@@ -466,7 +472,7 @@ func runBuilderInstall(c *client.Client, args []string) ([]hostResult, error) {
 	var installStarted time.Time
 	anyNative := false
 	for _, k := range kernels {
-		anyNative = anyNative || model.IsDistributionKernelName(k)
+		anyNative = anyNative || model.IsDistributionKernelKey(k)
 	}
 	if len(kernels) == 0 && !hostMode || anyNative {
 		// 커널을 생략했으면 등록 호스트에서 고르고, Debian 커널을 지정했으면 등록 호스트의 track(빌드 ID)과 대조합니다

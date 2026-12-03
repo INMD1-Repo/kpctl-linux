@@ -265,6 +265,9 @@ func (b *Builder) sendResult(id int, result model.BuildResult) error {
 // build 는 작업 하나를 실제로 빌드합니다.
 func (b *Builder) build(task model.BuildTask) model.BuildResult {
 	job := task.Job
+	if model.IsDistributionKernelKey(job.Kernel) {
+		return model.BuildResult{Error: "배포판 커널 작업에는 네이티브 빌더가 필요합니다"}
+	}
 	for _, p := range task.Patches {
 		if err := p.Validate(); err != nil {
 			return model.BuildResult{Error: err.Error()}

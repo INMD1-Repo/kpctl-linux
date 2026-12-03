@@ -221,6 +221,9 @@ type KernelPrepareStatus struct {
 
 // Host 는 컨트롤러에 등록된 물리 노드입니다.
 type Host struct {
+	Info             *AgentInfo      `json:"info,omitempty"`
+	Addr             string          `json:"addr,omitempty"`
+	RegisteredFrom   string          `json:"registered_from,omitempty"`
 	NativeJumpTrack  string          `json:"native_jump_track,omitempty"`
 	TrackKey         string          `json:"track_key,omitempty"` // Controller-derived key in administrative status.
 	ID               string          `json:"id"`
@@ -279,18 +282,49 @@ type UpdateNowRequest struct {
 	Version int    `json:"version,omitempty"` // 확인창에서 검토한 최신 승인 버전
 }
 
+// Free-text limits on the agent registration and report wire formats, in UTF-8 bytes.
+const (
+	AgentPrettyNameMaxBytes      = 128
+	AgentKernelSignatureMaxBytes = 256
+	AgentKernelVersionMaxBytes   = 256
+	AgentIdentityErrorMaxBytes   = 512
+)
+
+// AgentInfo describes the running host at enrollment and on each report.
+type AgentInfo struct {
+	MachineID       string              `json:"machine_id,omitempty"` // HMAC-SHA256 with machine-id as key and "kpctl-agent" as message.
+	OS              string              `json:"os,omitempty"`
+	OSVersion       string              `json:"os_version,omitempty"`
+	Codename        string              `json:"codename,omitempty"`
+	PrettyName      string              `json:"pretty_name,omitempty"`
+	Arch            string              `json:"arch,omitempty"`
+	Kernel          string              `json:"kernel,omitempty"`
+	KernelSignature string              `json:"kernel_signature,omitempty"`
+	KernelVersion   string              `json:"kernel_version,omitempty"`
+	Distribution    *DistributionKernel `json:"distribution,omitempty"`
+	IdentityError   string              `json:"identity_error,omitempty"`
+	AgentVersion    string              `json:"agent_version,omitempty"`
+	AgentCommit     string              `json:"agent_commit,omitempty"`
+	Firmware        string              `json:"firmware,omitempty"`
+	SecureBoot      string              `json:"secure_boot,omitempty"`
+	Virt            string              `json:"virt,omitempty"`
+}
+
 type RegisterRequest struct {
-	EnrollToken string `json:"enroll_token"`
-	Hostname    string `json:"hostname"`
-	Kernel      string `json:"kernel"`
+	Info        *AgentInfo `json:"info,omitempty"`
+	EnrollToken string     `json:"enroll_token"`
+	Hostname    string     `json:"hostname"`
+	Kernel      string     `json:"kernel"`
 }
 
 type RegisterResponse struct {
+	Warning   string `json:"warning,omitempty"`
 	HostID    string `json:"host_id"`
 	HostToken string `json:"host_token"`
 }
 
 type ReportRequest struct {
+	Info           *AgentInfo `json:"info,omitempty"`
 	AutoImportCert bool       `json:"auto_import_cert,omitempty"`
 	ManualMOK      bool       `json:"manual_mok,omitempty"` // Explicit per-host opt-out from fleet enrollment.
 	Status         HostStatus `json:"status"`

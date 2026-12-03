@@ -313,9 +313,16 @@ func (s *Server) saveArtifact(kernel, module, b64 string) (string, error) {
 // GET /api/builder/kernels — 등록된 호스트들이 지금 쓰는 커널 목록
 // 빌드 서버가 설정에 kernels 를 적지 않았으면 이 목록에서 자기 시리즈의 커널을 골라 자동 수집합니다.
 func (s *Server) handleHostKernels(w http.ResponseWriter, r *http.Request) {
+	family := r.URL.Query().Get("family")
+	switch family {
+	case "", model.KernelFamilyUbuntu, model.KernelFamilyDistribution, "all":
+	default:
+		writeErr(w, fail(http.StatusBadRequest, "family 는 ubuntu, distribution, all 중 하나여야 합니다"))
+		return
+	}
 	var body []byte
 	s.store.View(func(st *State) {
-		body = mustJSON(model.HostKernelsResponse{Kernels: st.hostKernels()})
+		body = mustJSON(model.HostKernelsResponse{Kernels: st.hostKernels(family)})
 	})
 	writeRaw(w, http.StatusOK, body)
 }

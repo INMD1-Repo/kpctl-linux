@@ -32,6 +32,25 @@ class NativeFixtures(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
+    def test_ubuntu_job_rejected_before_native_build(self):
+        from unittest.mock import Mock
+        job = {"id": 7, "kernel": "6.8.0-85-generic", "version": 1, "started_at": "2026-11-28T00:00:00Z"}
+        track = "native__debian__12__amd64__6.1.0-57-amd64__6.1.192-3__" + "a" * 40
+        def request(path, payload):
+            if path == "/api/builder/next":
+                self.assertEqual(payload["native_track"], track)
+                return {"job": job}
+            return {"result": "ok"}
+
+        client = Mock()
+        client.request.side_effect = request
+        with patch.object(nb, "compile_module") as compile_module, self.assertRaisesRegex(ValueError, "wrong distro"):
+            nb.work_once(client, {"distro": "debian", "release": "12"}, {"proof": {"track": track}},
+                         "debian", self.root / "build")
+        compile_module.assert_not_called()
+        results = [payload for (path, payload), _ in client.request.call_args_list if path.endswith("/result")]
+        self.assertEqual([r["success"] for r in results], [False])
+
     def test_idle_poll_and_bounded_native_job_heartbeat(self):
         from unittest.mock import Mock
         client = Mock()
@@ -507,7 +526,7 @@ kpatch() { return 0; }
                     stub(root/"tools"/name, f'echo "{name} $*" >> /work/calls')
                 stub(root/"tools/uname", f"echo {abi}")
                 stub(root/"tools/systemd-detect-virt", "echo none")
-                stub(root/"bundle/kpctl-agent", 'echo "agent $*" >> /work/calls')
+                stub(root/"bundle/kpctl-agent", 'echo "agent $*" >> /work/calls; exit 7')
                 shutil.copy(DEPLOY/"install-agent.sh", root/"bundle")
                 shutil.copy(DEPLOY/"uninstall-agent.sh", root/"bundle")
                 shutil.copy(DEPLOY/"systemd/kpctl-agent.service", root/"bundle")
@@ -521,7 +540,11 @@ kpatch() { return 0; }
                         "--ro-bind", str(root/"sys"), "/sys", "--ro-bind", str(root/"run"), "/run",
                         "--ro-bind", str(root/"modules"), "/usr/lib/modules", "--bind", str(root), "/work",
                         "--setenv", "PATH", "/work/tools:/usr/bin:/usr/sbin", "--"]
-                subprocess.run([*args, "bash", "/work/bundle/install-agent.sh", "https://localhost", "test-fixture"], check=True, stdout=subprocess.DEVNULL)
+                install = [*args, "bash", "/work/bundle/install-agent.sh", "https://localhost", "test-fixture"]
+                self.assertEqual(subprocess.run(install, capture_output=True).returncode, 7)
+                self.assertEqual((root/"calls").read_text().splitlines(), ["agent -identify"])
+                stub(root/"bundle/kpctl-agent", 'echo "agent $*" >> /work/calls')
+                subprocess.run(install, check=True, stdout=subprocess.DEVNULL)
                 self.assertTrue((root/"local/bin/kpctl-agent").is_file())
                 self.assertTrue((root/"etc/systemd/system/kpctl-agent.service").is_file())
                 hook = root/"etc/kpctl/reboot-hook.sh"

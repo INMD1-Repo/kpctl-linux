@@ -45,6 +45,17 @@ describe('React 관리자 화면', () => {
     expect(screen.queryByText('빌더 업데이트 대기')).toBeNull();
     expect(screen.queryByText('실시간 보고 미지원')).toBeNull();
   });
+  it('호스트 행에서 등록 주소와 OS·아키텍처·에이전트 버전을 확인한다', async () => {
+    const status = statusFixture();
+    Object.assign(status.hosts[0], { addr: '192.0.2.12', info: { os: 'debian', os_version: '12',
+      pretty_name: 'Debian GNU/Linux 12', arch: 'amd64', agent_version: 'v1.2.3' } });
+    mount({ status }); await ready(); await page('호스트');
+    const row = screen.getByText('canary').closest('tr');
+    for (const value of ['192.0.2.12', 'Debian GNU/Linux 12 · amd64', '에이전트 v1.2.3']) {
+      expect(within(row).getByText(value)).toBeTruthy();
+    }
+  });
+
   it('수집 실패 유형을 표시하고 사유가 있어야 커밋별 관리자 제외를 전송한다', async () => {
     const kernel = '6.8.0-136-generic', commit = 'a'.repeat(40);
     const problem = { problem: 'objtool: unexpected klp reloc for new symbol', problem_kind: 'unsupported',

@@ -4,7 +4,6 @@ package controller
 import (
 	"crypto/sha256"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,14 +24,10 @@ func (s *Server) recordBuilder(st *State, req model.NextJobRequest, remote strin
 		b = &model.BuilderInfo{Name: req.Builder}
 		st.Builders[req.Builder] = b
 	}
-	addr, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		addr = remote
-	}
 	latest, _ := s.builderBinarySHA()
 	b.Series, b.Kernels, b.CanRefresh = req.Series, req.Kernels, req.CanRefresh
 	b.CanPrerelease = req.CanPrerelease
-	b.Addr, b.LastSeen = strings.TrimPrefix(addr, "::ffff:"), time.Now()
+	b.Addr, b.LastSeen = remoteIP(remote), time.Now()
 	b.SHA256, b.UpToDate = req.BinarySHA256, latest == "" || latest == req.BinarySHA256
 	return b
 }

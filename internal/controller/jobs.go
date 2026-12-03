@@ -3,7 +3,6 @@ package controller
 
 import (
 	"net/http"
-	"strings"
 	"time"
 
 	"kpctl/internal/model"
@@ -155,7 +154,7 @@ func builderCanBuild(req model.NextJobRequest, kernel string) bool {
 	if model.KernelBuildBlock(kernel) != "" {
 		return false
 	}
-	if strings.HasPrefix(kernel, "native__") || req.NativeTrack != "" {
+	if model.IsDistributionKernelKey(kernel) || req.NativeTrack != "" {
 		_, ok := model.DistributionTrack(kernel)
 		return ok && req.NativeTrack == kernel
 	}

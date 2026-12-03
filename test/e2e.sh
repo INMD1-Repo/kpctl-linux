@@ -141,6 +141,7 @@ make_host() {
     echo '[none] integrity confidentiality' > "$R/sys/kernel/security/lockdown"
     echo N > "$R/sys/module/module/parameters/sig_enforce"
   fi
+  printf '%s' "$h" | sha256sum | cut -c1-32 > "$R/machine-id"
   echo ID=ubuntu > "$R/proc/distro-release"
   echo "$kernel" > "$R/proc/osrelease"; echo "$sig" > "$R/proc/version_signature"; echo 32768 > "$R/proc/tainted"
   printf '#!/bin/sh\ntouch %s/rebooted\n' "$R" > "$R/reboot-hook.sh"
@@ -151,7 +152,7 @@ make_host() {
   "state_dir": "$R/state", "kpatch_bin": "$FAKE/kpatch", "kpatch_install_dir": "$R/installed", "reboot_hook": "$R/reboot-hook.sh",
   "livepatch_sysfs": "$R/sys/livepatch", "module_sysfs": "$R/sys/module",
   "sysfs_root": "$R/sys", "mokutil_bin": "$FAKE/mokutil",
-  "distro_release_path": "$R/proc/distro-release", "tainted_path": "$R/proc/tainted", "osrelease_path": "$R/proc/osrelease",
+  "machine_id_path": "$R/machine-id", "distro_release_path": "$R/proc/distro-release", "tainted_path": "$R/proc/tainted", "osrelease_path": "$R/proc/osrelease",
   "signature_path": "$R/proc/version_signature", "boot_id_path": "$R/proc/boot_id", "proc_dir": "$R/proc",
   "boot_dir": "$R/boot", "grub_config": "$R/boot/grub.cfg", "grub_env": "$R/grubenv",
   "grub_reboot_bin": "$R/grub-reboot", "grub_editenv_bin": "$R/grub-editenv", "kernel_prepare_lock": "$R/prepare.lock", "package_locks": [],
@@ -177,6 +178,29 @@ pass "컨트롤러 시작"
 echo "■ 1. 호스트 등록"
 agent gpu-01; agent gpu-02
 check "호스트 2대 등록" test "$(kpctl hosts | grep -c gpu-)" = 2
+
+curl -sf -H "Authorization: Bearer $ADMIN" "$KPCTL_URL/api/status" > "$W/status.json"
+check "등록된 두 호스트의 기본정보·주소·기계 식별자 확인" python3 - "$W" "$KERNEL" <<'PY'
+import hashlib, hmac, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for host in json.loads((root / "status.json").read_text())["hosts"]:
+    info = host["info"]
+    key = (root / ("host-" + host["hostname"]) / "machine-id").read_bytes().strip()
+    assert info["machine_id"] == hmac.new(key, b"kpctl-agent", hashlib.sha256).hexdigest()
+    assert info["os"] == "ubuntu" and info["arch"] and info["agent_version"] and info["kernel"] == sys.argv[2]
+    assert host["addr"] == host["registered_from"] == "127.0.0.1"
+PY
+python3 - "$W" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+cfg = json.loads((root / "agent-gpu-01.json").read_text())
+cfg.update(state_dir=str(root / "conflict-state"), machine_id_path=str(root / "host-gpu-02/machine-id"))
+(root / "agent-conflict.json").write_text(json.dumps(cfg))
+PY
+if "$BIN/kpctl-agent" -config "$W/agent-conflict.json" -once >"$W/conflict.log" 2>&1; then
+  die "같은 호스트명으로 다른 기계 식별자가 등록됨"
+fi
+check "동일 호스트명·다른 machine-id 등록은 409" grep -Fq 'HTTP 409' "$W/conflict.log"
 
 echo "■ 2. 자동 수집 + 빌드"
 "$BIN/kpctl-builder" -config "$W/builder.json" -once 2>"$W/builder.log"

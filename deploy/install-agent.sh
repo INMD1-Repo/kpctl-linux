@@ -86,7 +86,7 @@ apt_update() {
   apt_update_ok && return 0
   [ -f "$MIRRORS_LIST" ] || { echo "  (apt-get update 실패, mirrors.list 없음: 기존 목록으로 계속)"; return 0; }
   local d=${KPCTL_APT_MIRROR_DIR:-/var/cache/kpctl-apt-mirror} code darch name arch url sec
-  code=$(. /etc/os-release; echo "$VERSION_CODENAME"); darch=$(dpkg --print-architecture)
+  code=$VERSION_CODENAME; darch=$(dpkg --print-architecture)
   while read -r name arch url sec; do
     case "$name" in ""|"#"*) continue ;; esac
     [ "$arch" = "$darch" ] || continue
@@ -139,7 +139,10 @@ Unattended-Upgrade::Automatic-Reboot-WithUsers "false";
 APT::Periodic::Unattended-Upgrade "0";
 EOF
 if [ -d /etc/needrestart/conf.d ]; then
-  printf '%s\n' '$nrconf{kernelhints} = 0;' '$nrconf{restart} = "l";' > /etc/needrestart/conf.d/99kpctl.conf
+  cat > /etc/needrestart/conf.d/99kpctl.conf <<'EOF'
+$nrconf{kernelhints} = 0;
+$nrconf{restart} = "l";
+EOF
 fi
 
 else
@@ -186,7 +189,10 @@ if [[ "$ID" != debian || "$VERSION_ID" != 13 ]]; then
 fi
 install -m 0644 "$HERE/kpctl-agent.service" /etc/systemd/system/kpctl-agent.service
 systemctl daemon-reload
-/usr/local/bin/kpctl-agent -config /etc/kpctl/agent.json -once   # 등록 + 첫 보고
+if ! /usr/local/bin/kpctl-agent -config /etc/kpctl/agent.json -once; then
+  echo "에이전트 등록 또는 첫 보고 실패로 설치를 중단합니다. 위 오류에서 컨트롤러 거부 사유 또는 연결 상태를 확인하세요." >&2
+  exit 1
+fi
 systemctl enable kpctl-agent
 systemctl restart kpctl-agent
 

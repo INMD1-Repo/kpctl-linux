@@ -254,12 +254,12 @@ func (b *Builder) ensureBuildSpace() bool {
 	}
 	var hosts []model.HostKernel
 	if b.cfg.autoKernels() {
-		var resp model.HostKernelsResponse
-		if err := b.c.Do("GET", "/api/builder/kernels", nil, &resp); err != nil {
+		var err error
+		hosts, err = b.hostKernels()
+		if err != nil {
 			log.Printf("공간 정리용 호스트 목록 확인 실패: %v", err)
 			return spaceErr == nil && space.free >= space.minimum // 목록을 모르면 삭제하지 않되, 예방 정리 때문에 빌드를 막지 않습니다.
 		}
-		hosts = resp.Kernels
 	}
 	window, _ := b.kernelWindow()
 	b.activeKernels = nil

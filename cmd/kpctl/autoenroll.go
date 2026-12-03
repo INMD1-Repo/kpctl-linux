@@ -181,7 +181,7 @@ func cmdAutoenroll(c *client.Client, args []string) error {
 			}); err != nil {
 				return err
 			}
-			_, err = waitRegistered(c, s.Facts.Hostname, time.Minute)
+			_, err = waitRegistered(c, s, time.Minute)
 			return err
 		}()
 		if err != nil {

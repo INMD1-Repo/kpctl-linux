@@ -31,59 +31,76 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, fail(http.StatusUnauthorized, "등록 토큰이 맞지 않습니다"))
 		return
 	}
+	who := "enroll:" + enroll.Name
+	ip := remoteIP(r.RemoteAddr)
+	reject := func(err error) {
+		if isClientError(err) {
+			s.audit(who, "등록 거부: %s %s", err, auditHostInfo(req.Hostname, req.Kernel, ip, req.Info))
+		}
+		writeErr(w, err)
+	}
 	req.Hostname = strings.TrimSpace(req.Hostname)
 	if req.Hostname == "" || !validKernel(req.Kernel) {
-		writeErr(w, fail(http.StatusBadRequest, "hostname 과 kernel 이 필요합니다"))
+		reject(fail(http.StatusBadRequest, "hostname 과 kernel 이 필요합니다"))
 		return
 	}
-	// 호스트명은 audit.log 한 줄과 스케줄러·SSH 인자에 그대로 들어가므로
-	// 개행·제어문자·공백, '-' 로 시작하는 이름(옵션 오인)을 받지 않습니다.
 	if !validHostname(req.Hostname) {
-		writeErr(w, fail(http.StatusBadRequest, "hostname 이 잘못됐습니다 (영문·숫자·'.'·'-'·'_', %d자 이하, '-'·'.' 로 시작 불가)", maxHostnameLen))
+		reject(fail(http.StatusBadRequest, "hostname 이 잘못됐습니다 (영문·숫자·'.'·'-'·'_', %d자 이하, '-'·'.' 로 시작 불가)", maxHostnameLen))
 		return
 	}
 	if !s.cfg.AllowSelfEnroll && isSelfHostname(req.Hostname) {
-		s.audit("enroll:"+enroll.Name, "등록 거부: 컨트롤러 자신 (%s) ← %s", req.Hostname, r.RemoteAddr)
-		writeErr(w, fail(http.StatusForbidden, "컨트롤러(%s)는 호스트로 등록할 수 없습니다. 패치 대상이 아니니 에이전트를 지우세요 (uninstall-agent.sh)", req.Hostname))
+		reject(fail(http.StatusForbidden, "컨트롤러(%s)는 호스트로 등록할 수 없습니다. 패치 대상이 아니니 에이전트를 지우세요 (uninstall-agent.sh)", req.Hostname))
+		return
+	}
+	if err := validateAgentInfo(req.Info, req.Kernel); err != nil {
+		reject(err)
 		return
 	}
 
 	token := randHex(32)
-	host := &model.Host{
-		ID:           "h-" + randHex(4),
-		Hostname:     req.Hostname,
-		Ring:         enroll.Ring,
-		RebootPolicy: enroll.RebootPolicy,
-		VMCount:      -1,
-		TokenHash:    hashToken(token),
-		RegisteredAt: time.Now(),
-		LastSeen:     time.Now(),
-		Status:       model.HostStatus{Kernel: req.Kernel},
+	now := time.Now()
+	host := model.Host{
+		ID: "h-" + randHex(4), Hostname: req.Hostname, Info: req.Info,
+		Addr: ip, RegisteredFrom: ip, Status: registrationStatus(req.Kernel, req.Info),
+		Ring: enroll.Ring, RebootPolicy: enroll.RebootPolicy, VMCount: -1,
+		TokenHash: hashToken(token), RegisteredAt: now, LastSeen: now,
 	}
-
+	incomingID := machineID(req.Info)
+	warnings := registrationWarnings(host.Status, req.Info)
 	var replaced []string
-	err := s.store.Update(func(st *State) error {
-		// 같은 이름으로 다시 등록하면 (에이전트 재설치 등) 기존 설정을 이어받고 옛 기록은 지움.
-		// 옛 호스트 ID 의 MOK 등록 요청(일회용 비밀번호 포함)도 함께 지웁니다.
+	var firstID, duplicate bool
+	err := s.store.UpdateAtomic(func(st *State) error {
 		for id, old := range st.Hosts {
-			if old.Hostname == req.Hostname {
-				host.Ring = old.Ring
-				host.RebootPolicy = old.RebootPolicy
-				host.Cordoned = old.Cordoned
-				st.deleteHost(id)
-				replaced = append(replaced, id)
+			if old.Hostname != host.Hostname {
+				if incomingID != "" && machineID(old.Info) == incomingID {
+					duplicate = true
+				}
+				continue
 			}
+			if err := checkRegistrationMachine(old, incomingID); err != nil {
+				return err
+			}
+			firstID = machineID(old.Info) == "" && incomingID != ""
+			host.Ring, host.RebootPolicy, host.Cordoned = old.Ring, old.RebootPolicy, old.Cordoned
+			st.deleteHost(id)
+			replaced = append(replaced, id)
 		}
-		st.Hosts[host.ID] = host
+		// The store owns its copy; the audit below uses the registration snapshot.
+		registered := host
+		st.Hosts[host.ID] = &registered
 		return nil
 	})
 	if err != nil {
-		writeErr(w, err)
+		reject(err)
 		return
 	}
-	s.audit("enroll:"+enroll.Name, "호스트 등록 %s(%s) kernel=%s ring=%d policy=%s 대체=%v ← %s",
-		host.Hostname, host.ID, req.Kernel, host.Ring, host.RebootPolicy, replaced, r.RemoteAddr)
-	writeJSON(w, http.StatusOK, model.RegisterResponse{HostID: host.ID, HostToken: token})
+	if duplicate {
+		warnings = append(warnings, "동일 기계 식별자 감지: 이름 변경 또는 이미지 복제 확인 필요")
+	}
+	warning := strings.Join(warnings, " / ")
+	s.audit(who, "호스트 등록 %s %s ring=%d policy=%s 대체=%v 식별자_최초_기록=%t 경고=%q",
+		host.ID, auditHostInfo(host.Hostname, host.Status.Kernel, ip, req.Info), host.Ring, host.RebootPolicy, replaced, firstID, warning)
+	writeJSON(w, http.StatusOK, model.RegisterResponse{HostID: host.ID, HostToken: token, Warning: warning})
 }
 
 // isSelfHostname 은 이 이름이 컨트롤러 자신인지 봅니다. 대소문자와 도메인은 무시합니다.
@@ -177,12 +194,41 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 		writeErr(w, err)
 		return
 	}
+	var hostname string
+	ip := remoteIP(r.RemoteAddr)
+	reject := func(err error) {
+		if isClientError(err) {
+			s.audit("agent", "보고 거부: %s id=%s %s", err, hostID, auditHostInfo(hostname, req.Status.Kernel, ip, req.Info))
+		}
+		writeErr(w, err)
+	}
+	if err := validateReportInfo(&req); err != nil {
+		reject(err)
+		return
+	}
+	incomingID := machineID(req.Info)
+	checkIdentity := func(h *model.Host) error {
+		if h == nil {
+			return fail(http.StatusNotFound, "호스트 등록이 지워졌습니다")
+		}
+		hostname = h.Hostname
+		if boundID := machineID(h.Info); incomingID != "" && boundID != "" && incomingID != boundID {
+			return fail(http.StatusConflict, "기계 식별자 불일치")
+		}
+		return nil
+	}
 	// A scoped automatic approval uses the same drain/approval lock as manual
 	// maintenance. Refresh scheduler evidence before the atomic state update.
 	if req.Status.ManagementBlock() == "" && s.autoJumpKernelHost(hostID) {
 		s.rebootMu.Lock()
 		defer s.rebootMu.Unlock()
 		if req.Status.BootTarget != nil {
+			var err error
+			s.store.View(func(st *State) { err = checkIdentity(st.Hosts[hostID]) })
+			if err != nil {
+				reject(err)
+				return
+			}
 			s.refreshRebootDrain(hostID)
 		}
 	}
@@ -191,13 +237,33 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 	resp.SigningCerts = certs
 	var jumped *model.RebootApproval
 	var rebootDone, kernelChanged, blockedLegacy bool
-	var name, oldKernel, scheduledMOK string
-	err := s.store.Update(func(st *State) error {
+	var oldKernel, scheduledMOK string
+	var firstID bool
+	update := s.store.Update
+	if incomingID != "" {
+		// Publish a first binding only after the state file commits. Later
+		// reports cannot clear the binding for this host ID.
+		s.store.View(func(st *State) {
+			if h := st.Hosts[hostID]; h != nil && machineID(h.Info) == "" {
+				update = s.store.UpdateAtomic
+			}
+		})
+	}
+	err := update(func(st *State) error {
 		h := st.Hosts[hostID]
-		if h == nil {
-			return fail(http.StatusNotFound, "호스트 등록이 지워졌습니다")
+		if err := checkIdentity(h); err != nil {
+			return err
 		}
-		name, oldKernel = h.Hostname, h.Status.TrackKey()
+		if req.Info != nil {
+			firstID = machineID(h.Info) == "" && incomingID != ""
+			// A temporarily unreadable machine-id must not erase a known binding.
+			if req.Info.MachineID == "" {
+				req.Info.MachineID = machineID(h.Info)
+			}
+			h.Info = req.Info
+		}
+		h.Addr = ip
+		oldKernel = h.Status.TrackKey()
 		kernelChanged = oldKernel != "" && oldKernel != req.Status.TrackKey()
 
 		h.Status = req.Status
@@ -218,7 +284,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 		resp.RebootResult = h.RebootResult
 		if h.Status.ManagementBlock() != "" {
 			resp.Desired = s.desired(st, h)
-			blockedLegacy = req.Status.IdentityError == "" && req.Status.Distribution == nil
+			blockedLegacy = req.Info == nil && req.Status.IdentityError == "" && req.Status.Distribution == nil
 			return nil
 		}
 		fleetEnroll := s.cfg.AutoEnrollMOK && !req.ManualMOK && h.Status.Firmware == "uefi" &&
@@ -252,7 +318,7 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 		jumped = s.maybeApproveKernelJump(st, h, time.Now())
 
 		resp.Desired = s.desired(st, h)
-		if req.Status.Distribution == nil && resp.Desired.Blocked && len(req.Status.EnrolledCerts) == 0 && req.Status.Version != 0 && resp.Desired.Version == 0 {
+		if req.Info == nil && req.Status.Distribution == nil && resp.Desired.Blocked && len(req.Status.EnrolledCerts) == 0 && req.Status.Version != 0 && resp.Desired.Version == 0 {
 			blockedLegacy = true
 		}
 		resp.PrepareKernel = s.shouldPrepareKernel(st, h)
@@ -284,8 +350,11 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 		return nil
 	})
 	if err != nil {
-		writeErr(w, err)
+		reject(err)
 		return
+	}
+	if firstID {
+		s.audit("agent", "호스트 보고 id=%s 식별자_최초_기록=true %s", hostID, auditHostInfo(hostname, req.Status.Kernel, ip, req.Info))
 	}
 	if scheduledMOK != "" {
 		s.audit("agent", "MOK 인증서 자동 예약 host=%s key=%s", hostID, scheduledMOK)
@@ -295,14 +364,14 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 		return
 	}
 	if kernelChanged {
-		s.audit("agent", "%s 커널 변경 %s → %s", name, oldKernel, req.Status.TrackKey())
+		s.audit("agent", "%s 커널 변경 %s → %s", hostname, oldKernel, req.Status.TrackKey())
 	}
 	if jumped != nil {
-		s.audit("auto-kernel-jump", "%s 공식 커널 자동 점프 승인 요청 #%d %s → %s target=%s expires=%s", name, jumped.ID, jumped.FromKernel, jumped.Target.Kernel, jumped.Target.ID, jumped.ExpiresAt.Format(time.RFC3339))
+		s.audit("auto-kernel-jump", "%s 공식 커널 자동 점프 승인 요청 #%d %s → %s target=%s expires=%s", hostname, jumped.ID, jumped.FromKernel, jumped.Target.Kernel, jumped.Target.ID, jumped.ExpiresAt.Format(time.RFC3339))
 	}
 	if rebootDone {
 		s.audit("agent", "%s 재부팅 요청 처리 보고 (현재 kernel=%s, 오류=%q). 확인 후 kpctl host uncordon 하세요",
-			name, req.Status.Kernel, req.Status.Error)
+			hostname, req.Status.Kernel, req.Status.Error)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

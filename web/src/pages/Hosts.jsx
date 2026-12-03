@@ -486,6 +486,9 @@ function HostActions({ host }) {
   );
 }
 function HostRow({ host }) {
+  const info = host.info;
+  const os = info?.pretty_name || [info?.os, info?.os_version].filter(Boolean).join(" ");
+  const platform = [os, info?.arch].filter(Boolean).join(" · ");
   const { status } = useApp();
   const action = useMutation({ close: false });
   return (
@@ -493,6 +496,9 @@ function HostRow({ host }) {
       <td>
         <div className="host-cell">
           <span className="mono host-name">{host.hostname}</span>
+          {host.addr && <span className="mono muted small-note">{host.addr}</span>}
+          {platform && <span className="small-note">{platform}</span>}
+          {info?.agent_version && <span className="muted small-note">에이전트 {info.agent_version}</span>}
           <div className="host-meta">
             <Badge value={hostState(status, host)} />
             <select

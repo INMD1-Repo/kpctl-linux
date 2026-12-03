@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"kpctl/internal/model"
+	"kpctl/internal/remote"
 )
 
 func writeAgentTestBundle(t *testing.T, dir string) {
@@ -27,6 +30,21 @@ func writeAgentTestBundle(t *testing.T, dir string) {
 	mirrors := "official amd64 https://archive.example/ubuntu\nofficial arm64 https://ports.example/ubuntu\n"
 	if err := os.WriteFile(filepath.Join(dir, "mirrors.list"), []byte(mirrors), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRegistrationDifferences(t *testing.T) {
+	facts := remote.Facts{Distro: "ubuntu", Release: "24.04", Arch: "x86_64", Kernel: "6.8.0-85-generic"}
+	info := model.AgentInfo{OS: facts.Distro, OSVersion: facts.Release, Arch: "amd64", Kernel: facts.Kernel}
+	if got := registrationDifferences(facts, &info); len(got) != 0 {
+		t.Fatal("matching host", got)
+	}
+	if got := registrationDifferences(facts, nil); len(got) != 0 {
+		t.Fatal("legacy host", got)
+	}
+	info.OS, info.OSVersion, info.Arch, info.Kernel = "debian", "12", "arm64", "6.1.0-57-arm64"
+	if got := registrationDifferences(facts, &info); len(got) != 4 {
+		t.Fatal("missing SSH discrepancies", got)
 	}
 }
 

@@ -7,6 +7,8 @@
 
 에이전트는 실행 ABI와 `/proc/version_signature`를 보고합니다. 빌더 설정의 `kernels`가 비어 있으면 컨트롤러의 호스트 커널 목록에서 자기 LTS 시리즈를 고릅니다. [SupportedLTS](../../internal/model/lts.go)에 정의된 기본 범위는 jammy의 5.15.0, noble의 6.8.0, resolute의 7.0.0이며 `-generic`을 대상으로 합니다.
 
+Ubuntu 빌더는 `GET /api/builder/kernels?family=ubuntu`로 목록을 가져오고, 응답에서도 Debian·RHEL 형식의 커널과 `native__` 트랙을 제외합니다. 쿼리를 생략한 빌더에도 같은 목록을 반환합니다. `family=distribution`은 배포판 트랙만, `family=all`은 두 계열 모두를 반환합니다. 수동 `kernels[]`의 배포판 항목은 설정을 읽을 때 경고 후 제외합니다. Ubuntu 파생 커널과 HWE의 기존 수집 보류 사유는 빌더 로그에서 확인할 수 있습니다.
+
 자동 수집에서 최신 Git 태그의 정렬 결과만으로 배포 여부를 판단하지 않습니다. `publishedKernelVersion`은 APT가 신뢰하는 Ubuntu main의 정식·updates·security 색인을 읽고 GA 이미지의 linux 소스 버전을 비교합니다. `officialTargetTag`는 그 버전과 정확히 같은 Ubuntu 태그가 있는지 확인합니다. 색인·태그 확인 실패는 개발 태그로 대체하지 않습니다.
 
 `max_kernels`의 기본값은 -1로 제한이 없습니다. 양수를 지정하면 최근 ABI 범위를 고르고 범위 밖 호스트를 별도 보고합니다. 설정 예시의 값은 로더 기본값과 다를 수 있습니다. 관리자가 `kernels[]`를 직접 지정하는 빌드 입력 경로도 있지만, 이것이 HWE나 파생 커널의 운영 배포 지원을 뜻하지는 않습니다.

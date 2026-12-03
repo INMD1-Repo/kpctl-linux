@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,7 @@ type PrereleaseConfig struct {
 
 // Config 는 빌드 서버 설정 파일 구조입니다. 예시: configs/builder.example.json
 type Config struct {
+	manualKernels bool   // Keep manual mode when all configured entries belong to native builders.
 	ControllerURL string `json:"controller_url"`
 	Token         string `json:"token"`
 	CAFile        string `json:"ca_file"`
@@ -151,7 +153,7 @@ type SandboxPreparation struct {
 func intp(n int) *int { return &n }
 
 // autoKernels 는 대상 커널을 컨트롤러에서 받아오는 자동 모드인지 봅니다.
-func (c *Config) autoKernels() bool { return len(c.Kernels) == 0 }
+func (c *Config) autoKernels() bool { return !c.manualKernels && len(c.Kernels) == 0 }
 
 func (c *Config) autoControllerInputs() bool {
 	return c.ControllerKernelInputs && c.AutoDebugSymbols != nil && *c.AutoDebugSymbols
@@ -332,6 +334,20 @@ func ParseConfig(data []byte) (*Config, error) {
 		if !filepath.IsAbs(cfg.Sandbox.Helper) || (cfg.Sandbox.WorkerBinary != "" && !filepath.IsAbs(cfg.Sandbox.WorkerBinary)) {
 			return nil, fmt.Errorf("sandbox helper·worker_binary는 절대 경로여야 합니다")
 		}
+	}
+	cfg.manualKernels = len(cfg.Kernels) > 0
+	configured := cfg.Kernels[:0]
+	var excluded []string
+	for _, k := range cfg.Kernels {
+		if model.IsDistributionKernelKey(k.Kernel) {
+			excluded = append(excluded, k.Kernel)
+			continue
+		}
+		configured = append(configured, k)
+	}
+	cfg.Kernels = configured
+	if len(excluded) > 0 {
+		log.Printf("경고: 네이티브 빌더에서 관리하는 커널을 kernels 설정에서 제외합니다: %q", excluded)
 	}
 	for i, k := range cfg.Kernels {
 		if k.Kernel == "" || k.GitDir == "" || k.BaseTag == "" || k.TagGlob == "" {

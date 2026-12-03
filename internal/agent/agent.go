@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"kpctl/internal/client"
@@ -25,6 +26,8 @@ import (
 const retryAfterFailure = 10 * time.Minute
 
 type Agent struct {
+	virtOnce         sync.Once
+	virt             string
 	imageCheck       KernelImageCheck
 	targetImageCheck KernelImageCheck
 	identityError    string
@@ -216,14 +219,19 @@ func (a *Agent) ensureRegistered() error {
 	if a.cfg.EnrollToken == "" {
 		return fmt.Errorf("enroll_token 이 설정되지 않았습니다")
 	}
+	info := a.agentInfo()
 	var resp model.RegisterResponse
 	err := a.c.Do("POST", "/api/agent/register", model.RegisterRequest{
 		EnrollToken: a.cfg.EnrollToken,
 		Hostname:    a.cfg.Hostname,
-		Kernel:      a.kernelRelease(),
+		Kernel:      info.Kernel,
+		Info:        info,
 	}, &resp)
 	if err != nil {
 		return err
+	}
+	if resp.Warning != "" {
+		log.Printf("등록 경고: %s", resp.Warning)
 	}
 	a.st.HostID, a.st.HostToken = resp.HostID, resp.HostToken
 	a.c.SetToken(resp.HostToken)
@@ -239,6 +247,7 @@ func (a *Agent) report() (model.ReportResponse, error) {
 		target, problem = a.bootTarget()
 	}
 	security := a.securityStatus()
+	info := a.infoWithSecurity(security)
 	enrolled, pending, listEmpty, certWarning := a.enrollmentStatus(security)
 	var moduleSHA string
 	if a.st.Version != 0 && a.st.ModuleName != "" {
@@ -253,15 +262,16 @@ func (a *Agent) report() (model.ReportResponse, error) {
 	}
 	reportError := a.lastErr
 	if a.identityError != "" {
-		reportError = a.identityError
+		reportError = info.IdentityError
 	}
 	err := a.c.Do("POST", "/api/agent/report", model.ReportRequest{
+		Info: info,
 		Status: model.HostStatus{
 			Distribution:      a.distribution,
 			CanPrepareNative:  a.distribution != nil && a.distribution.BuildBlock() == "" && a.identityError == "",
-			IdentityError:     a.identityError,
+			IdentityError:     info.IdentityError,
 			ModuleSHA256:      moduleSHA,
-			Kernel:            a.kernelRelease(),
+			Kernel:            info.Kernel,
 			Firmware:          security.firmware,
 			SecureBoot:        security.secureBoot,
 			Lockdown:          security.lockdown,
@@ -272,7 +282,7 @@ func (a *Agent) report() (model.ReportResponse, error) {
 			MOKPending:        pending,
 			MOKListEmpty:      listEmpty,
 			MOKImport:         a.st.MOKImport,
-			KernelSignature:   a.kernelSignature(),
+			KernelSignature:   info.KernelSignature,
 			Version:           a.st.Version,
 			Loaded:            a.loadedPatches(),
 			Tainted:           a.tainted(),
