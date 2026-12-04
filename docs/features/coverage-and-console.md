@@ -3,7 +3,7 @@
 [기능 목차](README.md)
 
 <a id="f13"></a>
-## F13. 독립 OSV 목록과 적용 범위
+## F13. Ubuntu OSV와 Debian Security Tracker 대조
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,8 @@ flowchart LR
 `included`는 해당 자료와 선택된 누적본에서 확인한 포함 상태입니다. 목록 전체의 공격 차단·실행 안전성이나 라이브패치 불가 커밋이 모두 해결됐다는 증명이 아닙니다. 빌더의 [CNA 수정 ID 매핑](prerelease-and-cna.md#f24)은 후보 발견 경로이며 이 독립 OSV 대조를 대체하지 않습니다.
 
 입력 파일은 컨트롤러 data_dir의 `coverage/vendor.json`입니다. 갱신 서비스·타이머, 원본 자료 시각, 목록 상태와 unknown 행을 함께 확인해야 합니다.
+
+Debian 네이티브 호스트를 선택하면 같은 API와 화면이 bookworm 또는 trixie의 공식 `linux` 소스 패키지를 조회합니다. 기준 패키지에 이미 수정됨, 새 공식 릴리스에서 수정됨, 처음부터 영향 없음, Debian 미수정, 판단 보류를 구분합니다. Debian은 심각도를 제공하지 않아 urgency와 no-dsa 사유를 따로 표시합니다. 각 행은 Debian 트래커 판정으로 오탐 가능성이 있으며, 네이티브 패치의 수정 릴리스 버전은 후보를 검토할 때의 참고 자료입니다. [Debian Security Tracker](https://security-tracker.debian.org/tracker/source-package/linux) · [상태와 캐시 운영](../operations/cve-coverage.md#debian-tracker)
 
 구현: [kpctl-cve-inventory.py](../../deploy/kpctl-cve-inventory.py)의 `compact`; [coverage_inventory.go](../../internal/controller/coverage_inventory.go)의 `coverageBase`, `assessBase`, [coverage.go](../../internal/controller/coverage.go)의 `handleCoverage`; [lts.go](../../internal/model/lts.go)의 `SignatureVersion`. 검증: [inventory_test.py](../../test/inventory_test.py), [coverage_test.go](../../internal/controller/coverage_test.go).
 

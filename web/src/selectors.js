@@ -31,6 +31,13 @@ export const COVERAGE_STATE = {
   vendor_fix_unknown: ['공식 수정버전 미확인', 'warn'], not_collected: ['미수집', 'bad'], disabled: ['제외 · 검토 필요', 'warn'],
   unpatchable: ['빌드 불가 판정 있음', 'bad'], base_fixed: ['기준 커널에 수정본 포함', ''], outside_range: ['공식 영향 범위 밖', ''], unknown: ['공식 정보 부족', 'warn'],
 };
+export const DEBIAN_COVERAGE_STATE = {
+  update_available: ['새 공식 릴리스에서 수정', 'warn'],
+  open: ['Debian 미수정', 'warn'],
+  undetermined: ['판단 보류', ''],
+  base_fixed: ['기준 패키지에 수정 포함', 'ok'],
+  not_affected: ['영향 없음', ''],
+};
 export function ago(time, now) {
   if (!isSet(time)) return '-';
   const seconds = Math.max(0, (new Date(now) - new Date(time)) / 1000);

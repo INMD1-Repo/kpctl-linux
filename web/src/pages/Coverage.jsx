@@ -13,9 +13,9 @@ export default function Coverage() {
     <section>
       <h2>호스트별 CVE 현황</h2>
       <p className="mb-4 text-sm text-muted-foreground">
-        Canonical 공식 Ubuntu CVE 목록과 기준 커널·수집 패치·현재 실행 모듈을
-        대조합니다. 모듈에 포함됐다는 표시는 해당 CVE의 모든 수정과 공격 차단이
-        검증됐다는 뜻이 아닙니다.
+        {filters.isDebian
+          ? "Debian 트래커 판정입니다. 실행 중인 커널의 공식 패키지 버전을 해당 릴리스의 linux 소스 패키지 기록과 대조합니다."
+          : "Canonical 공식 Ubuntu CVE 목록과 기준 커널·수집 패치·현재 실행 모듈을 대조합니다. 모듈에 포함됐다는 표시는 해당 CVE의 모든 수정과 공격 차단이 검증됐다는 뜻이 아닙니다."}
       </p>
       <CoverageFilters filters={filters} />
       <Resource resource={filters.resource}>

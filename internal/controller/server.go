@@ -34,6 +34,7 @@ type Server struct {
 	coverageMu         sync.Mutex
 	binCache           builderBinCache
 	coverage           *coverageCache
+	debianCoverage     debianCoverageCache
 	kernelInputsMu     sync.Mutex // 큰 입력 패키지의 중복 다운로드와 캐시 쓰기를 직렬화
 	kernelInputsClient *http.Client
 	testVM             *testvm.Manager

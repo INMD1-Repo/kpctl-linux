@@ -86,6 +86,13 @@ func TestCoverageRequiresRealModuleAndDoesNotHideMissingCVEs(t *testing.T) {
 	})
 	callAPI(t, s, "GET", "/api/coverage?host=canary", "", http.StatusServiceUnavailable)
 	coverageFixture(t, s)
+	ubuntu := callAPI(t, s, "GET", "/api/coverage?host=canary&q=CVE-2026-1001", "", http.StatusOK)
+	var page struct{ Rows []json.RawMessage }
+	if err := json.Unmarshal([]byte(ubuntu), &page); err != nil || len(page.Rows) != 1 ||
+		string(page.Rows[0]) != `{"cve":"CVE-2026-1001","priority":"high","base_status":"affected","status":"not_collected","vendor_fix_versions":["6.8.0-86.86"]}` ||
+		strings.Contains(ubuntu, `"source_provider"`) {
+		t.Fatal(ubuntu)
+	}
 	for _, tc := range []struct {
 		name              string
 		transition, stale bool

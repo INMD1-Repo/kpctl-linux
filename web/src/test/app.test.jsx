@@ -482,6 +482,30 @@ describe('React 관리자 화면', () => {
     expect(screen.getByText(/모든 수정과 공격 차단이 검증됐다는 뜻이 아닙니다/)).toBeTruthy();
   });
 
+  it('Debian CVE는 트래커 판정, urgency와 no-dsa 원문을 보여 준다', async () => {
+    const status = statusFixture();
+    status.hosts[0].status.distribution = { distro: 'debian', release: '12' };
+    const cve = 'CVE-2026-1004';
+    const url = 'https://security-tracker.debian.org/tracker/' + cve;
+    mount({ status, coverage: coverageFixture({
+      source_provider: 'debian', series: 'bookworm', kernel: '6.1.0-57-amd64', base_version: '6.1.192-3',
+      counts: { open: 1 }, total: 1, rows: [{ cve, status: 'open', priority: 'unknown',
+        tracker_url: url, tracker_status: 'open', urgency: 'low', nodsa: 'Minor issue', nodsa_reason: 'postponed' }],
+    }) });
+    await ready(); await page('CVE 현황');
+    expect((await screen.findByRole('link', { name: cve })).getAttribute('href')).toBe(url);
+    expect(screen.getByText('Debian 미분류')).toBeTruthy();
+    expect(screen.getByText('Debian 미수정 1')).toBeTruthy();
+    expect(screen.getByText('low')).toBeTruthy();
+    expect(screen.getByText(/no-dsa.*postponed.*Minor issue/)).toBeTruthy();
+    expect(screen.queryByText('Canonical 공식 OSV')).toBeNull();
+    expect(screen.queryByText(/라이브패치 후보 포함 가능/)).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'CVE 상태' }));
+    expect(await screen.findByRole('option', { name: '새 공식 릴리스에서 수정' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '실행 모듈에 포함' })).toBeNull();
+  });
+
   it('CVE 표는 15건 단위로 다음·이전 페이지를 요청한다', async () => {
     const app = mount({ route: call => {
       if (!call.path.startsWith('/api/coverage?')) return;

@@ -27,6 +27,12 @@ type coverageRow struct {
 	PatchIDs          []string `json:"patch_ids,omitempty"`
 	IncludedPatchIDs  []string `json:"included_patch_ids,omitempty"`
 	Details           []string `json:"details,omitempty"`
+	TrackerURL        string   `json:"tracker_url,omitempty"`
+	TrackerStatus     string   `json:"tracker_status,omitempty"`
+	Urgency           string   `json:"urgency,omitempty"`
+	NoDSA             string   `json:"nodsa,omitempty"`
+	NoDSAReason       string   `json:"nodsa_reason,omitempty"`
+	CandidateVersion  string   `json:"candidate_release_version,omitempty"`
 }
 
 func (s *Server) validationStatus() *model.ValidationStatus {
@@ -55,6 +61,10 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request, who stri
 		return
 	}
 	if host.Status.Distribution != nil {
+		if host.Status.Distribution.Distro == "debian" {
+			s.handleDebianCoverage(w, r, snapshot)
+			return
+		}
 		writeErr(w, fail(http.StatusBadRequest, "이 배포판의 전체 CVE 인벤토리는 제공하지 않습니다. 공식 릴리스에서 수집한 수정은 kpctl patches -kernel %s 에서 확인하세요", host.Status.TrackKey()))
 		return
 	}
@@ -75,10 +85,14 @@ func (s *Server) handleCoverage(w http.ResponseWriter, r *http.Request, who stri
 	s.coverageMu.Unlock()
 	rows, counts := snapshot.rows(feed, findings, lts.Codename)
 	filtered, offset, end := coveragePage(rows, r)
-	age := time.Since(feed.FetchedAt)
 	writeJSON(w, http.StatusOK, map[string]any{"host_id": host.ID, "kernel": host.Status.Kernel, "base_version": base, "series": lts.Codename,
-		"source_url": feed.Source, "source_sha256": feed.SHA256, "license": feed.License, "fetched_at": feed.FetchedAt, "source_stale": age > 72*time.Hour || age < -5*time.Minute,
+		"source_url": feed.Source, "source_sha256": feed.SHA256, "license": feed.License, "fetched_at": feed.FetchedAt, "source_stale": coverageStale(feed.FetchedAt),
 		"inventory_count": len(feed.Records), "counts": counts, "total": len(filtered), "offset": offset, "rows": filtered[offset:end], "validation": s.validationStatus()})
+}
+
+func coverageStale(fetched time.Time) bool {
+	age := time.Since(fetched)
+	return age > 72*time.Hour || age < -5*time.Minute
 }
 
 // 심각도와 CVE 번호로 정렬한 뒤 검색 조건과 페이지 범위를 적용합니다.
@@ -90,34 +104,34 @@ func coveragePage(rows []coverageRow, r *http.Request) ([]coverageRow, int, int)
 		}
 		return rows[i].CVE > rows[j].CVE
 	})
-	filter := r.URL.Query().Get("state")
-	if filter == "" {
-		filter = "actionable"
-	}
-	query := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("q")))
+	filter := newCoverageFilter(r)
 	filtered := []coverageRow{}
 	for _, row := range rows {
-		if filter == "actionable" && (row.Status == "base_fixed" || row.Status == "outside_range" || row.Status == "unknown") {
-			continue
+		actionable := row.Status != "base_fixed" && row.Status != "outside_range" && row.Status != "unknown"
+		if filter.matches(row.CVE, row.Status, actionable) {
+			filtered = append(filtered, row)
 		}
-		if filter != "all" && filter != "actionable" && filter != row.Status {
-			continue
-		}
-		if query != "" && !strings.Contains(row.CVE, query) {
-			continue
-		}
-		filtered = append(filtered, row)
 	}
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	if offset < 0 {
-		offset = 0
-	}
-	if offset > len(filtered) {
-		offset = len(filtered)
-	}
-	end := offset + coveragePageSize
-	if end > len(filtered) {
-		end = len(filtered)
-	}
+	offset := min(filter.offset, len(filtered))
+	end := min(offset+coveragePageSize, len(filtered))
 	return filtered, offset, end
+}
+
+type coverageFilter struct {
+	state, query string
+	offset       int
+}
+
+func newCoverageFilter(r *http.Request) coverageFilter {
+	values := r.URL.Query()
+	state := values.Get("state")
+	if state == "" {
+		state = "actionable"
+	}
+	offset, _ := strconv.Atoi(values.Get("offset"))
+	return coverageFilter{state: state, query: strings.ToUpper(strings.TrimSpace(values.Get("q"))), offset: max(0, offset)}
+}
+
+func (f coverageFilter) matches(cve, status string, actionable bool) bool {
+	return (f.state == "all" || f.state == status || f.state == "actionable" && actionable) && strings.Contains(cve, f.query)
 }

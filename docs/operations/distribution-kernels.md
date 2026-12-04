@@ -26,6 +26,8 @@ DSC 열은 Debian 서명 아카이브의 Sources 색인이 인증한 .dsc 파일
 
 ## 릴리스 선택
 
+웹의 **CVE 현황**은 실행 커널 트랙의 패키지 버전으로 Debian 12(bookworm)·13(trixie)의 공식 `linux` 소스 패키지 기록을 대조한다. Debian 트래커 판정으로 영향 없음, 기준 패키지에 수정 포함, 새 공식 릴리스에서 수정, 미수정, 판단 보류를 구분한다. 트래커에는 오탐이 있을 수 있고 Debian은 심각도 등급을 제공하지 않는다. 각 CVE의 urgency·no-dsa 사유와 공식 수정 버전을 확인한다. 파일 단위로 수집한 활성 후보의 릴리스가 충분히 최신이어도 해당 CVE의 실제 적용 여부는 별도 검토가 필요하다. [공식 트래커](https://security-tracker.debian.org/tracker/source-package/linux) · [상태별 해석](cve-coverage.md#debian-tracker)
+
 Debian은 bookworm의 기본 6.1, trixie의 기본 6.12만 받는다. 정식 suite 또는 대응하는 security suite의 InRelease 서명 지문, Codename, SHA256 색인, 정확한 linux-image의 Built-Using과 버전, linux 소스, orig·debian.tar·DSC를 확인한다. dpkg-source -x가 quilt를 적용하고, 패치와 changelog를 Git blob과 대조한다. 이 환경에서는 DSC 개인 서명자의 공개키가 없어 dpkg-source가 경고했으며, DSC와 모든 입력 파일은 서명된 Sources의 SHA256으로 인증했다. Bookworm 이미지의 `Source: linux-signed-amd64 (6.1.192+3)`와 `Built-Using: linux (= 6.1.192-3)`은 서로 다른 필드다. 일반 bookworm 브랜치 tip `e2b17dbb`에는 미출시 변경이 있었다. Bookworm의 linux-6.12, backports, testing, RT, cloud 이미지 및 다른 arch는 대상 밖이다. ABI에 `+deb13.1`이 붙으면 다른 ABI로 검사한다. [Debian packaging Git](https://salsa.debian.org/kernel-team/linux) · [Debian 아카이브 키](https://ftp-master.debian.org/keys.html)
 
 실제 bookworm stable `6.1.176-1`(`6.1.0-50-amd64`, commit `1e55d42705efc34abffa49deeb9c434397315899`)과 bookworm-security `6.1.192-3`의 서명된 릴리스를 풀어 `fs/ext4/mballoc.c`의 변경 11,410바이트(SHA256 `d7619f2cfd5bfc1dc7801cd96182e3d522d8769d414fd0e1f53e9de73989e7f0`)를 추출했다. bookworm-security의 서명 Packages에서 `6.1.192-1`, `6.1.192-2`, `6.1.192-3`의 AMD64 ABI는 각각 -55, -56, -57이다. -57에 6.1.192-1을 조합한 계획은 차단된다. 서명 메타데이터 유효기간과 해당 이미지의 패키지 기록을 함께 보관해야 한다.
