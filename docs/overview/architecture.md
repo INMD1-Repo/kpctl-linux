@@ -31,4 +31,4 @@
 
 관리자 토큰, 공용 빌더 토큰, 그룹 등록 토큰과 호스트별 토큰의 역할을 나눕니다. API·상태 필드는 추가하는 방식으로 확장하며 설정의 모르는 키는 거부합니다. 서명 키 목록과 Settings에는 공개 메타데이터만 보내고 MOK 원문 비밀번호는 별도 관리자 조회로만 제공합니다.
 
-근거: [라우팅·인증](../../internal/controller/server.go)의 `routes`, [작업 생성](../../internal/controller/jobs.go)의 `createJobChannel`, [수집](../../internal/builder/discover.go)의 `discoverRange`, [도구·검사](../../internal/builder/klp.go)의 `runBuild`, [목표 계산](../../internal/controller/rollout.go)의 `desired`, [적용](../../internal/agent/agent.go)의 `activateVersion`, [상태 저장](../../internal/controller/state.go).
+근거: [라우팅·인증](../../internal/controller/server.go)의 `routes`, [작업 생성](../../internal/controller/jobs.go)의 `createJobChannel`, [수집](../../internal/builder/discover.go)의 `discoverRange`, [도구·검사](../../internal/builder/klp.go)의 `runBuild`, [목표 계산](../../internal/controller/rollout.go)의 `desired`, [적용](../../internal/agent/patch.go)의 `activateVersion`, [상태 저장](../../internal/controller/state.go).

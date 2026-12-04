@@ -27,4 +27,4 @@
 
 출시 전 누적본의 승인·승급·롤백은 명시 조작을 요구하며 활성 overlay가 있으면 해당 커널의 자동 배포를 보류합니다. 출시 전 후보를 정식 배포 수정과 동일하게 검증했다고 보고하면 안 됩니다.
 
-근거: [적용·부팅 설치](../../internal/agent/agent.go), [커널 준비](../../deploy/kpctl-prepare-kernel.py), [재부팅 검사](../../internal/agent/reboot.go), [자격](../../internal/controller/rollout.go), [출시 전 제약](../../internal/controller/prerelease.go), [단일 상태](../../internal/controller/state.go).
+근거: [적용·부팅 설치](../../internal/agent/patch.go), [커널 준비](../../deploy/kpctl-prepare-kernel.py), [재부팅 검사](../../internal/agent/reboot.go), [자격](../../internal/controller/rollout.go), [출시 전 제약](../../internal/controller/prerelease.go), [단일 상태](../../internal/controller/state.go).

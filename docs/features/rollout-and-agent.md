@@ -24,7 +24,7 @@
 
 다른 공급자의 모듈은 직접 내리지 않습니다. 또한 다운로드·전환·실패 재시도 시간은 보고 주기와 별개이므로 모든 적용을 60초 안에 끝낸다고 보장하지 않습니다.
 
-구현: [agent.go](../../internal/agent/agent.go)의 `Cycle`, `apply`, `loadVersion`, `activateVersion`, `installVersion`; [kpatch.go](../../internal/agent/kpatch.go)의 `checkCanLoad`, `waitTransition`; [handlers_agent.go](../../internal/controller/handlers_agent.go)의 `handleReport`; [rollout.go](../../internal/controller/rollout.go)의 `desired`, `rolloutEligibility`. 검증: [agent_test.go](../../internal/agent/agent_test.go), [signing_identity_test.go](../../internal/controller/signing_identity_test.go).
+구현: [agent.go](../../internal/agent/agent.go)의 `Cycle`, [patch.go](../../internal/agent/patch.go)의 `apply`, `loadVersion`, `activateVersion`, `installVersion`; [kpatch.go](../../internal/agent/kpatch.go)의 `checkCanLoad`, `waitTransition`; [handlers_agent.go](../../internal/controller/handlers_agent.go)의 `handleReport`; [rollout.go](../../internal/controller/rollout.go)의 `desired`, `rolloutEligibility`. 검증: [agent_test.go](../../internal/agent/agent_test.go), [signing_identity_test.go](../../internal/controller/signing_identity_test.go).
 
 <a id="f08"></a>
 ## F08. 롤백, 입력 제외와 즉시 업데이트

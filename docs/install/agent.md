@@ -73,4 +73,4 @@ sudo ./install-agent.sh https://ctl.mgmt.example.test:8443 @/secure/enroll-canar
 
 제거 시 `kpctl uninstall`은 기본으로 적용한 라이브패치를 유지합니다. `-remove-patches`를 명시하면 보호를 해제할 수 있습니다. 로컬 제거 스크립트도 기본으로 모듈을 유지하고 커널 hold와 재부팅 훅은 남깁니다.
 
-근거: [설치](../../deploy/install-agent.sh), [제거](../../deploy/uninstall-agent.sh), [설정](../../internal/agent/config.go)의 `LoadConfig`, [보고·적용](../../internal/agent/agent.go)의 `cycle`·`apply`, [실행 전 승인 검사](../../internal/agent/reboot.go), [원격 설치](../../internal/remote/steps.go)의 `Preflight`·`Install`.
+근거: [설치](../../deploy/install-agent.sh), [제거](../../deploy/uninstall-agent.sh), [설정](../../internal/agent/config.go)의 `LoadConfig`, [보고 주기](../../internal/agent/agent.go)의 `cycle`, [패치 적용](../../internal/agent/patch.go)의 `apply`, [실행 전 승인 검사](../../internal/agent/reboot.go), [원격 점검](../../internal/remote/preflight.go)의 `Preflight`, [원격 설치](../../internal/remote/agent_install.go)의 `Install`.
