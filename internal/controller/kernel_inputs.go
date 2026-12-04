@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 handleKernelInput, cacheKernelInput 구현·자료형.
+// 이 파일: 빌더가 요청한 커널 입력 패키지를 허용 목록으로 확인하고 캐시에 저장합니다.
 package controller
 
 import (

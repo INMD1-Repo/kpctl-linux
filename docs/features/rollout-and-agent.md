@@ -11,7 +11,7 @@
 
 `kpctl promote`는 바로 이전 링의 목표를 다음 링으로 옮깁니다. 기본 검사는 관찰 시간, 보고 신선도, 오류, 목표 버전, 전환 종료와 실제 활성 모듈입니다. MOK·서명 사유로 제외된 호스트는 이 건강 검사에서 빼며 결과에 제외 수와 사유를 반환합니다. `-force`는 관리자가 관찰·건강 검사를 건너뛰는 별도 조작입니다. 출시 전 목표에는 추가 명시 동의가 필요합니다.
 
-구현: [handlers_admin.go](../../internal/controller/handlers_admin.go)의 `approveJobWithPrerelease`, `promoteKernelWithPrerelease`; [rollout.go](../../internal/controller/rollout.go)의 `promoteProblems`; [state.go](../../internal/controller/state.go)의 `UpdateAtomic`. 검증: [rollout_test.go](../../internal/controller/rollout_test.go), [testvm_test.go](../../internal/controller/testvm_test.go), [state_atomic_test.go](../../internal/controller/state_atomic_test.go).
+구현: [handlers_admin_approval.go](../../internal/controller/handlers_admin_approval.go)의 `approveJobWithPrerelease`, [handlers_admin_rollout.go](../../internal/controller/handlers_admin_rollout.go)의 `promoteKernel`; [rollout.go](../../internal/controller/rollout.go)의 `promoteProblems`; [state_atomic.go](../../internal/controller/state_atomic.go)의 `UpdateAtomic`. 검증: [rollout_test.go](../../internal/controller/rollout_test.go), [testvm_test.go](../../internal/controller/testvm_test.go), [state_atomic_test.go](../../internal/controller/state_atomic_test.go).
 
 <a id="f07"></a>
 ## F07. 보고, 적용과 부팅용 설치
@@ -24,7 +24,7 @@
 
 다른 공급자의 모듈은 직접 내리지 않습니다. 또한 다운로드·전환·실패 재시도 시간은 보고 주기와 별개이므로 모든 적용을 60초 안에 끝낸다고 보장하지 않습니다.
 
-구현: [agent.go](../../internal/agent/agent.go)의 `Cycle`, `apply`, `loadVersion`, `activateVersion`, `installVersion`; [kpatch.go](../../internal/agent/kpatch.go)의 `checkCanLoad`, `waitTransition`; [handlers_agent.go](../../internal/controller/handlers_agent.go)의 `handleReport`; [rollout.go](../../internal/controller/rollout.go)의 `desired`, `rolloutEligibility`. 검증: [agent_test.go](../../internal/agent/agent_test.go), [signing_identity_test.go](../../internal/controller/signing_identity_test.go).
+구현: [agent.go](../../internal/agent/agent.go)의 `Cycle`, `apply`, `loadVersion`, `activateVersion`, `installVersion`; [kpatch.go](../../internal/agent/kpatch.go)의 `checkCanLoad`, `waitTransition`; [handlers_agent_report.go](../../internal/controller/handlers_agent_report.go)의 `handleReport`; [rollout.go](../../internal/controller/rollout.go)의 `desired`, [rollout_eligibility.go](../../internal/controller/rollout_eligibility.go)의 `rolloutEligibility`. 검증: [agent_test.go](../../internal/agent/agent_test.go), [signing_identity_test.go](../../internal/controller/signing_identity_test.go).
 
 <a id="f08"></a>
 ## F08. 롤백, 입력 제외와 즉시 업데이트
@@ -35,7 +35,7 @@
 
 호스트 즉시 업데이트 API는 최신 승인된 정식 누적본을 특정 호스트에 지정합니다. 링보다 앞설 수 있으므로 관리자 판단이 필요합니다. 출시 전 버전이나 출시 전 목표를 사용 중인 호스트에는 이 지름길을 적용하지 않습니다. 취소하면 링 목표를 따릅니다.
 
-구현: [handlers_admin.go](../../internal/controller/handlers_admin.go)의 `handleRollback`, `handlePatchState`, `handleHostUpdateNow`. 검증: [auto_test.go](../../internal/controller/auto_test.go), [prerelease_integration_test.go](../../internal/controller/prerelease_integration_test.go).
+구현: [handlers_admin_rollout.go](../../internal/controller/handlers_admin_rollout.go)의 `handleRollback`, [handlers_admin_patches.go](../../internal/controller/handlers_admin_patches.go)의 `handlePatchState`, [handlers_admin_hosts.go](../../internal/controller/handlers_admin_hosts.go)의 `handleHostUpdateNow`. 검증: [auto_test.go](../../internal/controller/auto_test.go), [prerelease_integration_test.go](../../internal/controller/prerelease_integration_test.go).
 
 <a id="f09"></a>
 ## F09. 자동 배포와 검토 보류
@@ -46,4 +46,4 @@
 
 설정은 `auto_rollout`과 운영 `settings.json`의 자동 배포·관찰 값입니다. 기본 자동 관찰 시간은 1440분이며 링별 최소 관찰과 함께 적용합니다. 자동 확인 루프의 기본 주기는 60초입니다.
 
-구현: [auto.go](../../internal/controller/auto.go)의 `planAuto`, `autoIneligible`, `planPromote`, `autoTick`, `holdResolved`; [settings.go](../../internal/controller/settings.go). 검증: [auto_test.go](../../internal/controller/auto_test.go), [settings_test.go](../../internal/controller/settings_test.go).
+구현: [auto.go](../../internal/controller/auto.go)의 `planAuto`, `autoIneligible`, `planPromote`, [auto_loop.go](../../internal/controller/auto_loop.go)의 `autoTick`, [auto_hold.go](../../internal/controller/auto_hold.go)의 `holdResolved`; [settings.go](../../internal/controller/settings.go). 검증: [auto_test.go](../../internal/controller/auto_test.go), [settings_test.go](../../internal/controller/settings_test.go).

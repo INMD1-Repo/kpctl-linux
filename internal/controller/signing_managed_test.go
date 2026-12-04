@@ -1,3 +1,4 @@
+// 이 파일: 관리형 서명 키 복구와 호스트의 자동 MOK 등록 조건을 시험합니다.
 package controller
 
 import (

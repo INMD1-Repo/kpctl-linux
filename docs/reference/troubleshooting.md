@@ -45,4 +45,4 @@ VM의 "이미지 설정 오류"와 미서명 모듈이 허용되는 오류는 �
 
 재부팅은 cordon, 신선한 VM 0 확인, 검증한 목표, boot ID, 파일·잠금과 승인 만료 조건을 검사합니다. MOK 예약이나 디스크 커널 준비만으로 승인되지 않습니다. 지정 호스트 자동 점프는 정확한 ID 허용 목록과 추가 조건을 모두 요구합니다.
 
-근거: [설정 검증](../../internal/controller/signing.go)의 `validateSigning`, [목표·서명 자격](../../internal/controller/rollout.go)의 `desired`·`rolloutEligibility`, [시험](../../internal/testvm/manager.go), [실패 분류](../../internal/buildlog/failure.go), [자동 보류](../../internal/controller/auto.go), [재부팅](../../internal/controller/reboot.go).
+근거: [설정 검증](../../internal/controller/signing.go)의 `validateSigning`, [rollout.go](../../internal/controller/rollout.go)의 `desired`, [rollout_eligibility.go](../../internal/controller/rollout_eligibility.go)의 `rolloutEligibility`, [시험](../../internal/testvm/manager.go), [실패 분류](../../internal/buildlog/failure.go), [자동 보류](../../internal/controller/auto_hold.go), [재부팅](../../internal/controller/reboot.go).

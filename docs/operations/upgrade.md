@@ -138,4 +138,4 @@ sudo -u kpbuild -H /usr/local/bin/kpctl-builder -config /etc/kpctl/builder.json 
 
 원본 pin이 없는 과거 released 작업의 키 교체는 추정으로 허용하지 않으며 [키 교체](secure-boot.md#key-rotation)의 새 누적본 경로를 사용합니다.
 
-근거: [상태 저장](../../internal/controller/state.go), [자동 업데이트 CLI](../../cmd/kpctl/update.go), [업데이트 엔진](../../internal/updater/updater.go), [빌더 갱신](../../internal/builder/selfupdate.go), [제공 바이너리](../../internal/controller/builder_update.go), [에이전트 재설치](../../deploy/install-agent.sh), [VM 복구](../../internal/controller/testvm.go).
+근거: [상태 저장](../../internal/controller/state_store.go), [자동 업데이트 CLI](../../cmd/kpctl/update.go), [업데이트 엔진](../../internal/updater/updater.go), [빌더 갱신](../../internal/builder/selfupdate.go), [제공 바이너리](../../internal/controller/builder_update.go), [에이전트 재설치](../../deploy/install-agent.sh), [VM 복구](../../internal/controller/testvm.go).

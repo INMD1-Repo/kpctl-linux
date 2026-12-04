@@ -35,4 +35,4 @@ clear/resume는 원인 확인 후 실행합니다. 보류 해제가 VM 시험, �
 
 출시 전 누적본은 별도 링 overlay에 놓입니다. 정식 링 버전은 보존되며 overlay가 있으면 해당 링은 음수 버전을 목표로 삼습니다. 출시 전 배포 중인 트랙은 자동 승인·승급을 멈춥니다. 관리자는 `--prerelease`로 승인·승급하고, 정식 버전으로 복귀할 때 일반 승인·승급·롤백이 해당 overlay를 해제하는지 상태에서 확인합니다. 이전 정식 패치가 빠진 오래된 출시 전 작업은 승인되지 않으므로 최신 정식 누적 범위로 다시 빌드합니다.
 
-근거: [자동 계획과 실행](../../internal/controller/auto.go), [호스트별 자격·승급 검사](../../internal/controller/rollout.go), [출시 전 상태](../../internal/controller/prerelease.go), [운영 설정](../../internal/controller/settings.go).
+근거: [자동 계획](../../internal/controller/auto.go)·[실행](../../internal/controller/auto_loop.go), [호스트별 자격](../../internal/controller/rollout_eligibility.go)·[승급 검사](../../internal/controller/rollout.go), [출시 전 상태](../../internal/controller/prerelease.go), [운영 설정](../../internal/controller/settings.go).

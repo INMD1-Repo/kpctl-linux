@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 soak, LoadConfig, ParseConfig 구현·자료형.
+// 이 파일: 컨트롤러 설정 파일의 기본값을 채우고 운영에 필요한 항목을 검증합니다.
 package controller
 
 import (

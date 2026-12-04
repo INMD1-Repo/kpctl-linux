@@ -42,6 +42,7 @@ type SettingsUpdate struct {
 	JobTimeoutMinutes *int        `json:"job_timeout_minutes"`
 }
 
+// SettingsResponse는 현재 적용값, 파일 기본값과 운영자에게 공개할 서명 상태를 모읍니다.
 type SettingsResponse struct {
 	Signing model.SigningStatus `json:"signing"` // 공개 키 현황만 포함; 파일 경로·서명 명령은 제외
 	Current Settings            `json:"current"`
