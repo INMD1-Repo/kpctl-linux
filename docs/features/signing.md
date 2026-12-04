@@ -45,6 +45,19 @@
 
 ### 사본 선택과 기존 보호 유지
 
+```mermaid
+flowchart TD
+    SIG["에이전트 보안 신호 (Secure Boot · lockdown · sig_enforce)"] --> POL{"SignaturePolicy: 서명 필요? (누락·unknown 포함)"}
+    POL -->|불필요| DEF["승인 작업의 기본 사본 제공"]
+    POL -->|필요| CFG{"컨트롤러 서명 명령 활성? (mode != never)"}
+    CFG -->|아니오| BLK1["blocked_signing_disabled (기존 보호 유지, 링 승급 미차단)"]
+    CFG -->|예| MOK{"에이전트 mokutil 키별 등록 상태"}
+    MOK -->|"등록 키 + 검증된 사본 존재"| SEL["등록 키 사본 선택 (새 적용은 active 우선, 동일 버전은 기존 module_sha256 유지)"]
+    MOK -->|"모든 키 not_enrolled"| BLK2["blocked_mok_missing (mok_pending 시 계획된 재부팅 콘솔 승인 대기)"]
+    MOK -->|"새 에이전트 unknown"| UNK["active 서명 사본 제공 + 경고"]
+    MOK -->|"필요 서명 사본 없음"| BLK3["blocked_artifact (새 누적 빌드·승인 필요)"]
+```
+
 서명 승인에는 컨트롤러에서 실행 가능한 `openssl cms`와 해당 키의 공개 DER가 필요합니다. 컨트롤러는 Linux 모듈 trailer·PKCS#7 길이와 서명 앞 원본의 SHA256을 검사한 뒤, 설정한 DER만 서명자 후보로 사용해 단일 서명자의 분리 CMS 서명을 검증합니다. Linux의 모듈 서명 형식에 맞춰 signed attributes가 있는 CMS도 거부합니다. 외부 래퍼가 정적 DER 인자를 노출하지 않으면 `signing.keys[].cert`에 명시합니다. 대상 부팅 키링과 커널 로드는 실기에서 별도로 확인합니다. [Linux 모듈 PKCS#7 검사](https://github.com/torvalds/linux/blob/v6.8/crypto/asymmetric_keys/pkcs7_verify.c) · [OpenSSL CMS 검증 옵션](https://docs.openssl.org/3.0/man1/openssl-cms/)
 
 승인은 서명 전 원본을 `unsigned_sha256`으로 고정하고 매번 그 원본에서 사본을 만듭니다. active 사본과, 서명 필요 호스트가 등록했다고 보고한 다른 키의 사본을 준비합니다. 호스트에는 선택한 사본의 SHA256과 URL을 전달합니다.
@@ -66,6 +79,16 @@
 제외 호스트는 건강한 다른 호스트의 링 승급을 막지 않습니다. CLI·Hosts·promote 응답에 이유를 표시하고 다음 보고에서 다시 판정합니다. 등록을 마친 호스트는 자격을 회복하면 현재 목표를 받을 수 있습니다.
 
 ### 키 교체와 이전 누적본
+
+```mermaid
+flowchart LR
+    K1["1. 새 키 추가 (키 ID는 DER pin 고정)"] --> K2["2. canary부터 kpctl signing rollout-cert 예약"]
+    K2 --> K3["3. 에이전트에 해시 전달 → mokutil --import (자동 재부팅 안 함)"]
+    K3 --> K4["4. 계획된 재부팅에서 5자 비밀번호로 콘솔 승인 + 시험 VM 신뢰 구성"]
+    K4 --> K5["5. 기존 키 유지 상태로 새 누적본 빌드·VM 교체/롤백 검증 (이전 unsigned 원본 비공개 재서명)"]
+    K5 --> K6["6. 원자 승인으로 이전 작업 variant 함께 게시"]
+    K6 --> K7["7. active 전환 → 전체 적용 확인 후 옛 키 제거"]
+```
 
 키 ID는 DER 내용의 지속적인 식별자입니다. 컨트롤러는 삭제한 ID의 pin도 보존하므로 같은 ID를 다른 인증서에 재사용하지 않습니다. 새 키를 추가하고 `kpctl signing rollout-cert -host node-01 prod-next`로 canary부터 예약한 뒤, 호스트와 시험 VM에서 새 키 신뢰를 준비합니다. 기존 키를 유지한 상태에서 새 누적본을 빌드·승인하고 이후 active를 바꾸는 순서로 진행합니다.
 

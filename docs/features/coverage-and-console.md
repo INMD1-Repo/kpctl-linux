@@ -5,6 +5,16 @@
 <a id="f13"></a>
 ## F13. 독립 OSV 목록과 적용 범위
 
+```mermaid
+flowchart LR
+    OSV["Canonical 전체 OSV 아카이브"] --> INV["kpctl-cve-inventory.py: 형식·건수·릴리스 검증 및 축약 (비정상 축소 차단)"]
+    INV --> VJ["data_dir/coverage/vendor.json"]
+    VJ --> CMP["컨트롤러 Debian 버전 비교"]
+    CMP --> BASE["기본 판정: affected · base_fixed · outside_range · unknown"]
+    BASE --> JOIN["수집·활성 입력 · 승인 작업 · 호스트 실제 버전/모듈 대조"]
+    JOIN --> OUT["최종 표시: 미수집 · 처리 대기 · 포함(included) · 일부 포함 · 관리자 제외"]
+```
+
 `kpctl-cve-inventory.py`는 Canonical의 전체 OSV 아카이브를 받아 Ubuntu 24.04·26.04 GA용 목록으로 축약합니다. 입력의 형식·건수·릴리스 자료를 검증하고 기존 목록의 비정상 축소를 차단합니다. 이 목록은 빌더가 수집한 커밋 목록에서 역으로 만드는 자료가 아닙니다.
 
 컨트롤러는 Ubuntu 패키지 버전을 Debian 버전 비교로 대조해 affected, base_fixed, outside_range 또는 unknown을 구분합니다. 공식 수정 버전이 확인되지 않거나 범위 자료가 불완전하면 임의로 영향 없음으로 바꾸지 않습니다. 수집·활성 입력·승인 작업과, 호스트의 실제 버전·활성 모듈 상태를 함께 대조해 미수집, 처리 대기, 포함, 일부 포함, 관리자 제외 등을 표시합니다.
@@ -17,6 +27,15 @@
 
 <a id="f14"></a>
 ## F14. 웹·CLI에서 볼 수 있는 결과
+
+```mermaid
+flowchart LR
+    WEB["React 웹 콘솔 (컨트롤러 내장 번들)"] --> AUTH["관리자 Bearer 토큰 인증"]
+    CLI["관리자 CLI (kpctl status · hosts · jobs · signing 등)"] --> AUTH
+    AUTH --> API["컨트롤러 관리자 API (승인·승급·재부팅·동의 서버 재검사)"]
+    API --> READ["조회: 현황 · 빌드·VM 단계 · 호스트·서명·MOK · CVE 대조 · 설정"]
+    API --> ACT["조작: 승인 · 승급 · 롤백 · MOK 예약·비밀번호 조회 → audit.log 기록"]
+```
 
 React 웹은 Go 컨트롤러에 포함한 번들로 제공됩니다. API 인증 후 현황, 빌드 작업·빌더, 호스트, 패치, CVE 대조, 설정과 감사 기록을 봅니다. 빌드 작업 검토에서는 diff·로그·승인 상태, 키·모드별 VM 단계와 출시 전 표시를 확인할 수 있습니다. Hosts는 실행 커널·보안 신호·서명 자격·등록 상태·경고와 제외 사유를 보여줍니다. Settings는 키 ID·활성 여부·만료·등록 호스트 수·경고를 표시합니다. 호스트의 **MOK 등록 관리**에서 대상 공개 인증서 지문을 확인하고 등록 예약을 승인할 수 있습니다. [웹 콘솔과 펌웨어 승인 절차](../operations/secure-boot.md#mok-enrollment)
 

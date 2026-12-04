@@ -5,6 +5,22 @@
 <a id="f15"></a>
 ## F15. SSH 설치·제거·bootstrap
 
+```mermaid
+sequenceDiagram
+    participant OP as 운영자 (kpctl install / bootstrap)
+    participant H as 대상 호스트
+    participant CT as 컨트롤러
+
+    OP->>H: SSH 접속 및 Session.Preflight (Ubuntu·커널·연결·충돌 점검)
+    OP->>H: 설치 묶음 전송 · 설정 작성 · 에이전트 서비스 배치
+    H->>CT: 그룹 등록 토큰(enroll token)으로 최초 등록 요청
+    CT-->>H: 초기 링·재부팅 정책 부여 + 전용 호스트 토큰 발급
+    loop 정기 보고
+        H->>CT: 전용 호스트 토큰으로 상태·보안 신호 보고
+    end
+    Note over H,CT: UEFI 서명 필요 + 미등록·대기 없음 + 정책 허용 시 MOK 예약 (자동 재부팅 안 함)
+```
+
 `kpctl install`은 SSH 접속과 사전 점검을 거쳐 설치 묶음을 보내고 에이전트 설정·서비스를 준비합니다. `-check`는 설치 전 점검 경로입니다. `Session.Preflight`는 Ubuntu·커널·관리 접속·컨트롤러 연결과 충돌 조건을 보고하고, `Session.Install`이 실제 배치를 수행합니다. 기존 공급자의 라이브패치를 자동으로 제거해 전환하는 절차는 아닙니다.
 
 등록 그룹은 컨트롤러의 enroll token으로 초기 링과 재부팅 정책을 정합니다. 등록 뒤에는 전용 호스트 토큰으로 보고합니다. 컨트롤러 자신을 호스트로 등록하는 동작은 기본 거부하며, 시험용 명시 설정으로만 허용합니다.
@@ -17,6 +33,16 @@
 
 <a id="f16"></a>
 ## F16. 관리자 키, DHCP와 자동 등록
+
+```mermaid
+flowchart TD
+    DHCP["dnsmasq 임대·예약 파일 (kpctl dhcp leases · reserve)"] --> TM["kpctl-autoenroll.timer (약 1분 주기)"]
+    TM --> FLT["미등록·유효 임대 중 설치 대상 필터링"]
+    KEYS["키 저장소 (/etc/kpctl/ssh/keys · kpctl ssh-key)"] --> PRB["pickLogin: 후보 키·계정 순차 SSH 점검"]
+    FLT --> PRB
+    PRB -->|"접속 성공"| INST["에이전트 자동 설치·등록 수행"]
+    PRB -->|"키 없음 · 인증 실패"| WAIT["대기 상태 유지 (설치 완료로 처리 안 함)"]
+```
 
 관리자 키 저장소는 기본 `/etc/kpctl/ssh/keys`이며 `KPCTL_SSH_KEY_DIR`로 바꿀 수 있습니다. `kpctl ssh-key`는 공개키 복사와 저장소 추가·조회·제거를 제공합니다. 자동 설치는 후보 키·계정을 순서대로 점검하고 접속 가능한 조합을 고릅니다. 인증에 실패한 호스트를 이미 설치된 것으로 처리하지 않습니다.
 

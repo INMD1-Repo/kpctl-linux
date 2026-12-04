@@ -5,6 +5,24 @@
 <a id="f22"></a>
 ## F22. 실제 산출물의 부팅·거부·교체·롤백 검증
 
+```mermaid
+flowchart TD
+    S["승인 대상 실제 서명 사본 (키별)"] --> M["모드 선택 (auto: fleet 기준 sb_on · sb_off · bios)"]
+    M --> VM["고정 VM 직렬화 또는 일회용 VM 생성 + 기준 boot_id·dmesg 캡처"]
+    VM --> S1["1. boot: 커널·펌웨어·SB·lockdown·sig_enforce 확인"]
+    S1 --> S2{"2. negative_signature (sb_on 전용)"}
+    S2 -->|"미서명 원본 로드 거부 확인"| S3["3. load_previous (이전 사본 활성·전환 확인, 없으면 skipped)"]
+    S2 -->|"원본 로드 허용됨"| FAIL["즉시 unload 후 서명 강제 실패"]
+    S3 --> S4["4. load_new: 새 모듈 enabled=1, transition=0"]
+    S4 --> S5["5. replace: 이전 모듈 제거·비활성 확인"]
+    S5 --> S6["6. smoke: smoke_cmd 종료 코드 0 확인"]
+    S6 --> S7["7. rollback: 이전 모듈 복원·새 모듈 제거 확인"]
+    S7 --> S8["8. cleanup: 시험 모듈·작업 디렉터리 정리 (EXIT trap + 후속 SSH 정리)"]
+    S8 --> S9["9. kernel_log: dmesg prefix 연속성 + 새 Oops/BUG/WARNING 없음 확인"]
+    S9 -->|통과| OK["작업에 키·모드별 SHA256 및 단계 증거 기록"]
+    S9 -->|실패·초과| ERR["승인 차단 (미정리 고정 VM은 수동 복구 표시)"]
+```
+
 `test_vm.enabled`의 기본값은 false입니다. 켜면 컨트롤러가 승인할 실제 서명 사본을 키별로 시험하고 SHA256·모드·단계를 작업에 남깁니다. 시험 VM 전용 키로 별도 바이트를 만들지 않습니다. 배포할 서명 바이트 그대로 시험해야 운영에서 제공할 파일과 시험 증거가 일치하기 때문입니다.
 
 고정 VM은 `fixed`, 일회용 VM은 `images`에 커널·모드별로 지정합니다. 일회용 생성·삭제·콘솔·목록은 외부 명령 계약으로 연결하며 QEMU 스크립트는 그 구현 예입니다. 모드는 sb_on, sb_off, bios이고 auto는 해당 커널의 보고를 바탕으로 선택합니다. 펌웨어/SB 정보가 없거나 fleet가 비어 있으면 모든 모드를 요구합니다. 고정 VM별 직렬화와 전체 동시 실행 제한은 정리 단계까지 유지됩니다.
