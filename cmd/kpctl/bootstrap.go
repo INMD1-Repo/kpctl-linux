@@ -7,7 +7,6 @@ package main
 
 import (
 	"encoding/base64"
-	"flag"
 	"fmt"
 	"net"
 	"net/url"
@@ -36,8 +35,7 @@ var (
 )
 
 func cmdBootstrap(c *client.Client, args []string) error {
-	fs := flag.NewFlagSet("bootstrap", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, bootstrapUsage); fs.PrintDefaults() }
+	fs := newCommandFlagSet("bootstrap", bootstrapUsage)
 	group := fs.String("group", "server", "등록 그룹 → KPCTL_TOKEN_DIR/enroll-<그룹>.token (새 VM 이 저절로 카나리가 되지 않도록 기본은 server)")
 	tokenFile := fs.String("enroll-token-file", "", "등록 토큰 파일 (-group 대신 직접 지정)")
 	cloudInit := fs.Bool("cloud-init", false, "cloud-init 설정(#cloud-config) 으로 출력")

@@ -122,4 +122,4 @@ kpctl ssh-key show -cloud-init > kpctl-client.yaml
 
 자주 쓰는 추가 옵션: `-no-builders`(원격 빌더 동시 업데이트 건너뛰기), `-builder-hosts <이름|IP,...>`(특정 빌더만 지정), `-role auto|controller|builder|native-builder`, `-branch <이름>`, `-repo <경로>`, `-web`(관리자 웹 재빌드), `-force`(강제 재설치), `-no-restart`(재시작 생략), `-no-hook`(훅 자동 설치 생략).
 
-근거: [명령 등록](../../cmd/kpctl/main.go), [배포·호스트 명령](../../cmd/kpctl/commands.go), [서명 명령](../../cmd/kpctl/signing.go), [설치 명령](../../cmd/kpctl/install.go), [빌더 설치 명령](../../cmd/kpctl/install_builder.go), [질문형 설치](../../cmd/kpctl/wizard.go), [자동 업데이트 명령](../../cmd/kpctl/update.go).
+근거: [명령 등록](../../cmd/kpctl/main.go), [배포 명령](../../cmd/kpctl/commands.go), [호스트 명령](../../cmd/kpctl/commands_host.go), [서명 명령](../../cmd/kpctl/signing.go), [설치 명령](../../cmd/kpctl/install.go), [빌더 설치 명령](../../cmd/kpctl/install_builder.go), [질문형 설치](../../cmd/kpctl/wizard.go), [자동 업데이트 명령](../../cmd/kpctl/update.go).

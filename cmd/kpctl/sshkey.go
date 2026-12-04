@@ -51,8 +51,7 @@ func cmdSSHKey(c *client.Client, args []string) error {
 	}
 	action := args[0]
 
-	fs := flag.NewFlagSet("ssh-key "+action, flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, sshKeyUsage); fs.PrintDefaults() }
+	fs := newCommandFlagSet("ssh-key "+action, sshKeyUsage)
 	key := fs.String("key", os.Getenv("KPCTL_SSH_KEY"), "등록할 컨트롤러 개인키 (공개키는 같은 이름 + .pub)")
 	from := fs.String("from", os.Getenv("KPCTL_SSH_FROM"), "이 키를 쓸 수 있는 접속 출발지 IP (기본: KPCTL_SSH_FROM)")
 	var sf *sshFlags

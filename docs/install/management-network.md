@@ -34,4 +34,4 @@ sudo kpctl dhcp restart
 
 기본 동적 임대 시간은 24시간이며 고정 예약은 무기한으로 생성합니다. DHCP·DNS 서버 자체는 단일 컨트롤러이므로 이 설정만으로 관리망 서비스의 이중화가 제공되지는 않습니다.
 
-근거: [dnsmasq 생성](../../deploy/setup-controller.sh), [임대·예약 파일](../../internal/dhcp/dhcp.go), [관리 CLI](../../cmd/kpctl/dhcp.go)의 `dhcpRestart`, [자동 등록](../../cmd/kpctl/autoenroll.go)의 `autoenrollTargets`·`classifyProbe`.
+근거: [dnsmasq 생성](../../deploy/setup-controller.sh), [임대·예약 파일](../../internal/dhcp/dhcp.go), [관리 CLI](../../cmd/kpctl/dhcp_service.go)의 `dhcpRestart`, [자동 등록 대상](../../cmd/kpctl/autoenroll_targets.go)의 `autoenrollTargets`, [SSH 접속 점검](../../cmd/kpctl/ssh_probe.go)의 `classifyProbe`.

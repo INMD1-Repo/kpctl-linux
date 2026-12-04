@@ -1,4 +1,4 @@
-// 이 파일: 관리자가 준 SSH 키 저장소 (kpctl ssh-key add | list | remove)
+// 이 파일: 관리자 SSH 키를 저장소에 추가하거나 조회하고 삭제합니다.
 //
 // 호스트에 이미 관리자 키(예: 서버를 만들 때 넣어 둔 키)가 들어 있다면, 그 개인키를 컨트롤러에 저장해 두면
 // 컨트롤러 키를 따로 등록하지 않아도 kpctl install 과 자동 등록(autoenroll)이 그 키로 접속해 설치합니다.
@@ -13,17 +13,11 @@ package main
 
 import (
 	"bytes"
-	"flag"
 	"fmt"
 	"os"
-	"os/exec"
-	"os/user"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
-
-	"kpctl/internal/remote"
 )
 
 const keyStoreUsage = `사용법:
@@ -68,9 +62,9 @@ func storedKeys() []string {
 	return out
 }
 
+// 등록·조회·삭제 요청을 저장소의 키 관리 작업으로 연결합니다.
 func cmdKeyStore(action string, args []string) error {
-	fs := flag.NewFlagSet("ssh-key "+action, flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, keyStoreUsage); fs.PrintDefaults() }
+	fs := newCommandFlagSet("ssh-key "+action, keyStoreUsage)
 	name := fs.String("name", "", "저장할 이름 (파일 하나일 때만. 기본: 파일 이름)")
 	loginUser := fs.String("user", "", "이 키로 접속할 호스트 계정 (예: root, ubuntu. 비우면 KPCTL_SSH_USER)")
 	role := fs.String("role", "", "키 용도: client (클라이언트 설치용) | builder (빌드 서버 전용). 비우면 바꾸지 않음 (새 키는 client)")
@@ -134,76 +128,6 @@ func cmdKeyStore(action string, args []string) error {
 		return fmt.Errorf("%d개 중 %d개를 저장하지 못했습니다", len(files), failed)
 	}
 	return nil
-}
-
-var (
-	keyNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	userRe    = regexp.MustCompile(`^[a-z_][a-z0-9_.-]*$`)
-)
-
-// keyUser 는 저장한 키의 접속 계정입니다. 정하지 않았으면 "".
-func keyUser(keyPath string) string {
-	data, err := os.ReadFile(keyPath + ".user")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(data))
-}
-
-// setKeyUser 는 접속 계정을 기록합니다. user 가 "" 이면 바꾸지 않습니다.
-func setKeyUser(keyPath, user string) error {
-	if user == "" {
-		return nil
-	}
-	return writeFileAtomic(keyPath+".user", []byte(user+"\n"), 0o644)
-}
-
-// 저장한 키의 용도 (<키>.role). 파일이 없으면 client.
-const (
-	keyRoleClient  = "client"
-	keyRoleBuilder = "builder"
-)
-
-// keyRole 은 저장한 키의 용도입니다 (client | builder).
-func keyRole(keyPath string) string {
-	data, err := os.ReadFile(keyPath + ".role")
-	if err == nil && strings.TrimSpace(string(data)) == keyRoleBuilder {
-		return keyRoleBuilder
-	}
-	return keyRoleClient
-}
-
-// setKeyRole 은 용도를 기록합니다. role 이 "" 이면 바꾸지 않습니다.
-func setKeyRole(keyPath, role string) error {
-	switch role {
-	case "":
-		return nil
-	case keyRoleBuilder:
-		return writeFileAtomic(keyPath+".role", []byte(role+"\n"), 0o644)
-	default:
-		if err := os.Remove(keyPath + ".role"); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return nil
-	}
-}
-
-// clientKeys 는 저장한 키 중 클라이언트 설치에 쓸 키입니다 (빌드 서버 전용 키 제외).
-func clientKeys() []string {
-	var out []string
-	for _, k := range storedKeys() {
-		if keyRole(k) != keyRoleBuilder {
-			out = append(out, k)
-		}
-	}
-	return out
-}
-
-func roleDesc(keyPath string) string {
-	if keyRole(keyPath) == keyRoleBuilder {
-		return "빌드 서버"
-	}
-	return "클라이언트"
 }
 
 // keyStoreAdd 는 개인키 하나를 검사해서 저장소에 복사합니다. user 는 접속 계정 ("" 이면 KPCTL_SSH_USER), role 은 용도 ("" 이면 그대로).
@@ -315,174 +239,4 @@ func keyStoreRemove(names []string) error {
 		fmt.Printf("삭제: %s\n", n)
 	}
 	return nil
-}
-
-// homeKeys 는 ~/.ssh 의 개인키 파일을 찾습니다. sudo 로 실행했으면 sudo 를 부른 사용자의 홈을 봅니다.
-func homeKeys() ([]string, string, error) {
-	home, err := os.UserHomeDir()
-	if su := os.Getenv("SUDO_USER"); su != "" && su != "root" {
-		if u, e := user.Lookup(su); e == nil {
-			home, err = u.HomeDir, nil
-		}
-	}
-	if err != nil {
-		return nil, "", err
-	}
-	dir := filepath.Join(home, ".ssh")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, dir, err
-	}
-	var out []string
-	for _, e := range entries {
-		n := e.Name()
-		if !e.Type().IsRegular() || strings.HasSuffix(n, ".pub") || strings.HasPrefix(n, "known_hosts") ||
-			n == "authorized_keys" || n == "config" {
-			continue
-		}
-		p := filepath.Join(dir, n)
-		if data, err := os.ReadFile(p); err == nil && looksLikePrivateKey(data) {
-			out = append(out, p)
-		}
-	}
-	return out, dir, nil
-}
-
-// looksLikePrivateKey 는 PEM 머리글로 개인키인지 봅니다 (OpenSSH, RSA, EC 등).
-func looksLikePrivateKey(data []byte) bool {
-	head := string(data)
-	if len(head) > 100 {
-		head = head[:100]
-	}
-	return strings.Contains(head, "-----BEGIN ") && strings.Contains(head, "PRIVATE KEY-----")
-}
-
-// publicKeyOf 는 개인키에서 공개키를 뽑습니다. 암호가 걸린 키는 빈 암호로 열리지 않아 실패합니다.
-func publicKeyOf(path string) (string, error) {
-	out, err := exec.Command("ssh-keygen", "-y", "-P", "", "-f", path).CombinedOutput()
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if strings.Contains(strings.ToLower(msg), "passphrase") || strings.Contains(msg, "incorrect") {
-			return "", fmt.Errorf("암호(passphrase)가 걸린 키라 무인 설치에 쓸 수 없습니다")
-		}
-		return "", fmt.Errorf("키를 읽지 못했습니다: %s", msg)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-func fingerprint(pubFile string) string {
-	out, err := exec.Command("ssh-keygen", "-l", "-f", pubFile).Output()
-	if err != nil {
-		return "-"
-	}
-	f := strings.Fields(string(out))
-	if len(f) < 2 {
-		return "-"
-	}
-	return f[1]
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp") // 점으로 시작: storedKeys 가 무시
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-// showUser 는 접속 계정을 보여 줄 문자열입니다 ("" → KPCTL_SSH_USER 값).
-func showUser(u string) string {
-	if u != "" {
-		return u
-	}
-	if d := os.Getenv("KPCTL_SSH_USER"); d != "" {
-		return d + " (기본)"
-	}
-	return "(ssh 기본)"
-}
-
-// ── 접속 조합 고르기 ──
-
-// loginCandidates 는 시도할 (계정, 키) 조합입니다.
-// 첫째는 base 그대로(컨트롤러 키 + KPCTL_SSH_USER), 다음은 컨트롤러 키 + ssh-key copy 가 기억한 계정,
-// 그 다음은 저장한 키를 계정별로 묶은 것입니다.
-// 같은 계정의 키는 한 번의 접속에서 ssh 가 차례로 시도하므로 하나로 묶습니다.
-func loginCandidates(base *remote.SSH, keys []string) []remote.SSH {
-	out := []remote.SSH{*base}
-	// ssh-key copy <계정> 으로 컨트롤러 키를 다른 계정에도 넣었으면 그 계정도 시도
-	for _, u := range rememberedUsers(base.KeyFile) {
-		if u != base.User {
-			c := *base
-			c.User = u
-			out = append(out, c)
-		}
-	}
-	byUser := map[string][]string{}
-	var order []string
-	for _, k := range keys {
-		u := keyUser(k)
-		if u == "" {
-			u = base.User
-		}
-		if _, ok := byUser[u]; !ok {
-			order = append(order, u)
-		}
-		byUser[u] = append(byUser[u], k)
-	}
-	for _, u := range order {
-		c := *base
-		c.User = u
-		c.KeyFile = byUser[u][0]
-		c.ExtraKeys = byUser[u][1:]
-		out = append(out, c)
-	}
-	return out
-}
-
-// pickLogin 은 host 에 로그인되는 (계정, 키) 조합을 찾습니다.
-// 로그인되면 그 설정을 돌려주고, 안 되면 가장 의미 있는 실패(호스트 키 오류 > 키 없음 > 접속 안 됨)를 돌려줍니다.
-func pickLogin(base *remote.SSH, host string) (*remote.SSH, keyState, string) {
-	return pickLoginWith(base, host, storedKeys())
-}
-
-// pickClientLogin 은 클라이언트 키(컨트롤러 키 + 빌드 서버 전용이 아닌 저장 키)로만 로그인해 봅니다.
-// 에이전트 자동 설치 조건: "등록한 클라이언트 키로 들어가지는 호스트".
-func pickClientLogin(base *remote.SSH, host string) (*remote.SSH, keyState, string) {
-	return pickLoginWith(base, host, clientKeys())
-}
-
-func pickLoginWith(base *remote.SSH, host string, keys []string) (*remote.SSH, keyState, string) {
-	worst, detail := keyUnreachable, ""
-	rank := map[keyState]int{keyUnreachable: 0, keyMissing: 1, keyError: 2}
-	for i, c := range loginCandidates(base, keys) {
-		c := c
-		state, d := probeKey(&c, host)
-		if state == keyOK {
-			return &c, keyOK, ""
-		}
-		if state == keyUnreachable && i == 0 {
-			return nil, state, d // 접속 자체가 안 되면 다른 키를 시도해도 같음
-		}
-		if detail == "" || rank[state] > rank[worst] {
-			worst, detail = state, d
-		}
-	}
-	return nil, worst, detail
-}
-
-// loginDesc 는 로그에 남길 "계정 / 키" 설명입니다.
-func loginDesc(s *remote.SSH) string {
-	u := s.User
-	if u == "" {
-		u = "(ssh 기본)"
-	}
-	keys := s.Keys()
-	names := make([]string, len(keys))
-	for i, k := range keys {
-		names[i] = filepath.Base(k)
-	}
-	return u + " / " + strings.Join(names, ",")
 }
