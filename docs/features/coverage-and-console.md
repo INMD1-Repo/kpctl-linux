@@ -13,7 +13,7 @@
 
 입력 파일은 컨트롤러 data_dir의 `coverage/vendor.json`입니다. 갱신 서비스·타이머, 원본 자료 시각, 목록 상태와 unknown 행을 함께 확인해야 합니다.
 
-구현: [kpctl-cve-inventory.py](../../deploy/kpctl-cve-inventory.py)의 `compact`; [coverage.go](../../internal/controller/coverage.go)의 `coverageBase`, `assessBase`, `handleCoverage`; [lts.go](../../internal/model/lts.go)의 `SignatureVersion`. 검증: [inventory_test.py](../../test/inventory_test.py), [coverage_test.go](../../internal/controller/coverage_test.go).
+구현: [kpctl-cve-inventory.py](../../deploy/kpctl-cve-inventory.py)의 `compact`; [coverage_inventory.go](../../internal/controller/coverage_inventory.go)의 `coverageBase`, `assessBase`, [coverage.go](../../internal/controller/coverage.go)의 `handleCoverage`; [lts.go](../../internal/model/lts.go)의 `SignatureVersion`. 검증: [inventory_test.py](../../test/inventory_test.py), [coverage_test.go](../../internal/controller/coverage_test.go).
 
 <a id="f14"></a>
 ## F14. 웹·CLI에서 볼 수 있는 결과

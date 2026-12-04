@@ -1,4 +1,4 @@
-// 이 파일: remote 패키지의 OpenBundle, Path, binaryArch 구현·자료형.
+// 이 파일: 에이전트 설치 묶음의 필수 파일과 바이너리 아키텍처를 확인합니다.
 package remote
 
 import (
@@ -69,4 +69,17 @@ func binaryArch(path string) (string, error) {
 	default:
 		return f.Machine.String(), nil
 	}
+}
+
+// treePaths는 원격 전송에 사용할 묶음 디렉터리의 바로 아래 항목을 이름순으로 나열합니다.
+func (b *Bundle) treePaths() ([]string, error) {
+	entries, err := os.ReadDir(b.Dir)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries {
+		paths = append(paths, b.Path(entry.Name()))
+	}
+	return paths, nil
 }

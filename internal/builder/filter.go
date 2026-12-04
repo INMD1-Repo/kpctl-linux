@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 extractCVEs 구현·자료형.
+// 이 파일: 라이브패치 수집 대상 경로를 정하고 커밋 메시지에서 CVE 식별자를 추출합니다.
 package builder
 
 import (

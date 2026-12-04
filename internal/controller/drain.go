@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 drainLoop, checkDrain 구현·자료형.
+// 이 파일: 신규 배치가 차단된 호스트의 VM 수를 주기적으로 조회합니다.
 package controller
 
 import (

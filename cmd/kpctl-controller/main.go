@@ -1,4 +1,4 @@
-// kpctl-controller: 라이브패치 컨트롤러
+// 이 파일: 라이브패치 컨트롤러를 초기화하고 실행합니다.
 //
 //	kpctl-controller -config /etc/kpctl/controller.json
 package main

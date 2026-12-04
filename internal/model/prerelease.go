@@ -18,6 +18,7 @@ func (t *Track) TargetVersion(ring int) int {
 	return t.RingVersions[ring]
 }
 
+// TargetSetAt은 해당 링의 실제 배포 목표가 설정된 시각을 반환합니다.
 func (t *Track) TargetSetAt(ring int) time.Time {
 	if t.PrereleaseRingVersions[ring] != 0 {
 		return t.PrereleaseRingSetAt[ring]
@@ -25,6 +26,7 @@ func (t *Track) TargetSetAt(ring int) time.Time {
 	return t.RingSetAt[ring]
 }
 
+// HasPrerelease는 출시 전 버전이 배정된 링이 있는지 확인합니다.
 func (t *Track) HasPrerelease() bool {
 	for _, version := range t.PrereleaseRingVersions {
 		if version != 0 {
@@ -34,6 +36,7 @@ func (t *Track) HasPrerelease() bool {
 	return false
 }
 
+// VersionLabel은 음수로 구분하는 출시 전 버전을 운영자에게 표시할 이름으로 바꿉니다.
 func VersionLabel(version int) string {
 	if version < 0 {
 		return fmt.Sprintf("출시 전 pre%d", -version)

@@ -1,3 +1,4 @@
+// 이 파일: Ubuntu 빌더가 네이티브 커널을 수집 대상에서 제외하는지 검사합니다.
 package builder
 
 import (

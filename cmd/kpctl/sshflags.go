@@ -20,8 +20,14 @@ import (
 
 type stringList []string
 
-func (s *stringList) String() string     { return strings.Join(*s, ",") }
-func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
+// String은 플래그 도움말에서 여러 SSH 옵션을 한 값으로 표시합니다.
+func (s *stringList) String() string { return strings.Join(*s, ",") }
+
+// Set은 반복 지정한 옵션을 SSH가 적용할 순서대로 보관합니다.
+func (s *stringList) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
 
 type sshFlags struct {
 	ssh        remote.SSH

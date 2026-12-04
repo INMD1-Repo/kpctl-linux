@@ -1,4 +1,4 @@
-// Package identities for official AMD64 distribution kernels.
+// 이 파일: 배포판 커널의 트랙과 빌드 가능 여부 및 검토 증거를 정의합니다.
 package model
 
 import (
@@ -8,6 +8,7 @@ import (
 	"strings"
 )
 
+// DistributionKernel은 배포판 커널을 공식 패키지 버전과 실행 중인 빌드 ID로 식별합니다.
 type DistributionKernel struct {
 	Distro  string `json:"distro"`
 	Release string `json:"release"`
@@ -23,6 +24,7 @@ var profiles = map[string][2]*regexp.Regexp{
 }
 var buildID = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
+// SupportsDistributionABI는 배포판·릴리스·아키텍처에 맞는 ABI 프로파일이 있는지 확인합니다.
 func SupportsDistributionABI(distro, release, arch, abi string) bool {
 	p, ok := profiles[distro+release]
 	return ok && distro == "debian" && (arch == "x86_64" || arch == "amd64") && p[0].MatchString(abi)
@@ -67,8 +69,7 @@ var nativeArchSuffix = regexp.MustCompile(`(-(amd64|arm64|i386|686|686-pae|armmp
 
 var ubuntuKernelName = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
-// KernelFamily classifies both uname releases and controller track keys.
-// Debian architecture suffixes can also match the Ubuntu flavour pattern.
+// KernelFamily는 uname 또는 트랙 키를 분류하며 Ubuntu 패턴과 겹치는 Debian 접미사를 먼저 확인합니다.
 func KernelFamily(key string) string {
 	switch {
 	case strings.HasPrefix(key, "native__"), IsDistributionKernelName(key), nativeArchSuffix.MatchString(key):
@@ -80,9 +81,13 @@ func KernelFamily(key string) string {
 	}
 }
 
-func IsUbuntuKernelKey(k string) bool       { return KernelFamily(k) == KernelFamilyUbuntu }
+// IsUbuntuKernelKey는 해당 커널 키를 Ubuntu 계열로 분류하는지 확인합니다.
+func IsUbuntuKernelKey(k string) bool { return KernelFamily(k) == KernelFamilyUbuntu }
+
+// IsDistributionKernelKey는 네이티브 빌더가 담당하는 배포판 계열의 키를 구분합니다.
 func IsDistributionKernelKey(k string) bool { return KernelFamily(k) == KernelFamilyDistribution }
 
+// Track은 패키지와 ABI 식별 정보를 검증해서 배포 트랙 키를 만듭니다.
 func (k DistributionKernel) Track() string {
 	p, ok := profiles[k.Distro+k.Release]
 	if !ok || k.Distro != "debian" || k.Arch != "amd64" || !buildID.MatchString(k.BuildID) || !p[0].MatchString(k.ABI) {
@@ -98,6 +103,7 @@ func (k DistributionKernel) Track() string {
 	return track
 }
 
+// DistributionTrack은 트랙 키에서 커널 정보를 복원하고 다시 만든 키와 대조합니다.
 func DistributionTrack(track string) (DistributionKernel, bool) {
 	f := strings.Split(track, "__")
 	if len(f) != 7 || f[0] != "native" {
@@ -109,6 +115,7 @@ func DistributionTrack(track string) (DistributionKernel, bool) {
 
 const TrixieBlocked = "Debian 13 stock 6.12는 식별·공식 소스 조사 전용입니다. IBT 활성, CONFIG_KLP_BUILD 없음: trixie-security의 정식 linux-image-amd64 업데이트를 설치하고 계획된 재부팅 후 실행 커널을 확인하세요."
 
+// BuildBlock은 해당 배포판 릴리스의 빌드 제한 사유를 반환합니다.
 func (k *DistributionKernel) BuildBlock() string {
 	if k != nil && k.Distro == "debian" && k.Release == "13" {
 		return TrixieBlocked
@@ -116,6 +123,7 @@ func (k *DistributionKernel) BuildBlock() string {
 	return ""
 }
 
+// ManagementBlock은 호스트의 식별 실패와 배포판 제한을 관리 화면에 표시할 사유로 모읍니다.
 func (s HostStatus) ManagementBlock() string {
 	reason := s.Distribution.BuildBlock()
 	if s.Distribution == nil {
@@ -133,7 +141,7 @@ func (s HostStatus) ManagementBlock() string {
 	return ""
 }
 
-// KernelBuildBlock also rejects ambiguous uname-only native job keys.
+// KernelBuildBlock은 릴리스 제한과 식별 정보가 부족한 네이티브 작업 키의 보류 사유를 반환합니다.
 func KernelBuildBlock(key string) string {
 	if k, ok := DistributionTrack(key); ok {
 		return k.BuildBlock()
@@ -147,7 +155,7 @@ func KernelBuildBlock(key string) string {
 	return ""
 }
 
-// TrackKey retains historical Ubuntu keys. Old clients cannot address a native track.
+// TrackKey는 기존 Ubuntu 키를 유지하고 네이티브 트랙에는 패키지와 실행 커널의 식별 정보를 요구합니다.
 func (s HostStatus) TrackKey() string {
 	if s.IdentityError != "" {
 		return ""
@@ -169,9 +177,7 @@ func (s HostStatus) TrackKey() string {
 	return s.Kernel
 }
 
-// DistributionProof is a receipt from the authenticated release-specific builder.
-// PackageSHA256 identifies the signed image package; SourceSHA256 identifies its
-// archive-verified DSC. Package signatures are checked before extraction.
+// DistributionProof는 인증된 릴리스 빌더가 확인한 서명 이미지 패키지와 소스 DSC의 해시를 기록합니다.
 type DistributionProof struct {
 	Track         string `json:"track"`
 	Revision      string `json:"revision"`
@@ -186,6 +192,7 @@ var releaseSigners = map[string][]string{
 	"debian13": {"5E04A1E3223A19A20706E20F9904613D4CCE68C6", "04B54C3CDCA79751B16BC6B5225629DF75B188BD", "41587F7DB8C774BCCF131416762F67A0B2C39DE4"},
 }
 
+// Valid는 트랙과 해시 형식 및 해당 릴리스가 허용한 서명자를 확인합니다.
 func (p *DistributionProof) Valid(track string) bool {
 	k, ok := DistributionTrack(track)
 	if p == nil || !ok || p.Track != track || !buildID.MatchString(p.Revision) || !sha256Hex.MatchString(p.SourceSHA256) || !sha256Hex.MatchString(p.PackageSHA256) {
@@ -199,13 +206,13 @@ func (p *DistributionProof) Valid(track string) bool {
 	return false
 }
 
+// NativeModuleName은 트랙 해시와 버전으로 네이티브 모듈 이름을 만듭니다.
 func NativeModuleName(track string, version int) string {
 	h := sha256.Sum256([]byte(track))
 	return fmt.Sprintf("kpctl_%x_v%d", h[:12], version)
 }
 
-// FixedRelease identifies the signed source of a reviewed file delta.
-// The target module runs on the earlier kernel identified by the job's track.
+// FixedRelease는 기준 커널에 적용할 변경을 추출한 수정 릴리스의 서명 소스를 식별합니다.
 type FixedRelease struct {
 	ABI           string `json:"abi"`
 	Version       string `json:"version"`
@@ -215,6 +222,7 @@ type FixedRelease struct {
 	Signer        string `json:"signer"`
 }
 
+// ValidFor는 검토한 수정 릴리스가 해당 기준 커널과 커밋에 대응하는지 확인합니다.
 func (f *FixedRelease) ValidFor(base DistributionKernel, commit string) bool {
 	if f == nil || f.Revision != commit || f.Version == base.Version {
 		return false
@@ -256,6 +264,7 @@ func NativeBuilderNeedsKpatch(distro, release string) bool {
 	return distro+release == "debian12"
 }
 
+// DistributionCandidateProof는 검토 대상 패치의 기준·수정 릴리스와 파일 및 해시를 고정합니다.
 type DistributionCandidateProof struct {
 	Title       string            `json:"title,omitempty"`
 	CVEs        []string          `json:"cves"`
@@ -267,6 +276,7 @@ type DistributionCandidateProof struct {
 	Parent      string            `json:"parent_candidate"`
 }
 
+// ReviewedCandidate는 검토한 후보와 그 이전 후보의 증거를 함께 전달합니다.
 type ReviewedCandidate struct {
 	Pin      DistributionCandidateProof  `json:"pin"`
 	Previous *DistributionCandidateProof `json:"previous,omitempty"`

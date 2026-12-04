@@ -276,7 +276,7 @@ KPCTL_TEST_NATIVE_RELEASE="$(realpath release-test.json)" \
 - `internal/klpcheck/` `check.go`
 - `internal/klpcheck/klptest/` `elf.go`
 - `internal/model/` `distribution.go`, `distribution_test.go`
-- `internal/remote/` `hostcheck.go`, `hostcheck_test.go`, `steps.go`
+- `internal/remote/` `hostcheck.go`, `hostcheck_test.go`, `preflight.go`
 - `internal/testvm/` `manager.go`, `manager_test.go`
 - `test/` `native_archive_test.py`, `native_builder_test.py`
 - `web/src/pages/` `Hosts.jsx`, `Overview.jsx`, `Patches.jsx`

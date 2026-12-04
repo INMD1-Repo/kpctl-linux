@@ -15,7 +15,7 @@
 
 백업은 state.json뿐 아니라 설정, 원본 diff, 서명 전 원본, 키별 산출물과 운영 키를 일관된 시점으로 보관해야 합니다. state.json에는 컨트롤러에서만 보관하는 MOK 비밀번호 원문도 있으므로 파일 권한 0600과 관리 디렉터리 권한을 유지합니다.
 
-구현: [controller/config.go](../../internal/controller/config.go), [builder/config.go](../../internal/builder/config.go), [agent/config.go](../../internal/agent/config.go), [settings.go](../../internal/controller/settings.go), [state.go](../../internal/controller/state.go)의 `Update`, `UpdateAtomic`, `persistAtomicState`; [CLI 환경 로더](../../cmd/kpctl/main.go)의 `loadEnvFile`. 검증: [settings_test.go](../../internal/controller/settings_test.go), [state_atomic_test.go](../../internal/controller/state_atomic_test.go).
+구현: [controller/config.go](../../internal/controller/config.go), [builder/config.go](../../internal/builder/config.go), [agent/config.go](../../internal/agent/config.go), [settings.go](../../internal/controller/settings.go), [state_store.go](../../internal/controller/state_store.go)의 `Update`, [state_atomic.go](../../internal/controller/state_atomic.go)의 `UpdateAtomic`, `persistAtomicState`; [CLI 환경 로더](../../cmd/kpctl/main.go)의 `loadEnvFile`. 검증: [settings_test.go](../../internal/controller/settings_test.go), [state_atomic_test.go](../../internal/controller/state_atomic_test.go).
 
 <a id="f18"></a>
 ## F18. API 역할과 감사
@@ -31,8 +31,8 @@
 
 호스트 토큰은 컨트롤러 상태에 해시로 저장합니다. TLS 클라이언트는 설정한 CA로 서버를 검증합니다. 운영 토큰의 자동 만료·개별 빌더별 권한 분리·다중 인증을 이 API가 제공하는 것은 아닙니다. 호스트 토큰의 산출물 조회는 해당 호스트의 목표 파일만 허용하는 파일별 권한 모델도 아닙니다.
 
-주요 경로는 `/api/agent/report`, `/api/builder/next`, `/api/jobs/{id}/approve`, `/api/kernels/{kernel}/promote`, `/api/signing`, `/api/settings`입니다. 각 메서드·역할·본문은 [routes](../../internal/controller/server.go)와 [model](../../internal/model/model.go)을 기준으로 확인합니다. MOK 비밀번호는 별도 관리자 조회이며 no-store 응답과 감사 기록을 남깁니다.
+주요 경로는 `/api/agent/report`, `/api/builder/next`, `/api/jobs/{id}/approve`, `/api/kernels/{kernel}/promote`, `/api/signing`, `/api/settings`입니다. 각 메서드·역할·본문은 [routes](../../internal/controller/server.go)와 [model](../../internal/model/)을 기준으로 확인합니다. MOK 비밀번호는 별도 관리자 조회이며 no-store 응답과 감사 기록을 남깁니다.
 
 `audit.log`는 조작자와 승인·승급·롤백·키 예약·비밀번호 조회 등을 기록합니다. 만료 30일 경계와 제거된 키 경고는 시작 시와 자동 확인 루프에서 새 경고를 감사하고 동일 경고의 반복 기록을 줄입니다. 호스트 오류, 빌드·VM 로그와 수집 검토 문제는 각각의 상태·로그에도 남습니다. 보존·회전·외부 감사 전송은 별도 운영 책임입니다.
 
-구현: [server.go](../../internal/controller/server.go)의 `routes`, `admin`, `builder`, `agent`, `audit`; [client.go](../../internal/client/client.go); [signing_admin.go](../../internal/controller/signing_admin.go)의 `handleMOKPassword`, `auditSigningWarnings`; [handlers_agent.go](../../internal/controller/handlers_agent.go)의 `handleArtifact`. 검증: [auto_test.go](../../internal/controller/auto_test.go), [signing_admin_test.go](../../internal/controller/signing_admin_test.go), [signing_rotation_test.go](../../internal/controller/signing_rotation_test.go).
+구현: [server.go](../../internal/controller/server.go)의 `routes`, `admin`, `builder`, `agent`, `audit`; [client.go](../../internal/client/client.go); [signing_mok.go](../../internal/controller/signing_mok.go)의 `handleMOKPassword`, [signing_admin.go](../../internal/controller/signing_admin.go)의 `auditSigningWarnings`; [handlers_agent_download.go](../../internal/controller/handlers_agent_download.go)의 `handleArtifact`. 검증: [auto_test.go](../../internal/controller/auto_test.go), [signing_admin_test.go](../../internal/controller/signing_admin_test.go), [signing_rotation_test.go](../../internal/controller/signing_rotation_test.go).

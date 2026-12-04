@@ -1,4 +1,4 @@
-// kpctl-agent: 호스트 에이전트
+// 이 파일: 호스트 에이전트의 설정을 읽고 실행합니다.
 //
 //	kpctl-agent -config /etc/kpctl/agent.json         계속 실행 (systemd 서비스)
 //	kpctl-agent -config /etc/kpctl/agent.json -once   한 주기만 실행하고 종료 (설치 확인용)

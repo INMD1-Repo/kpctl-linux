@@ -1,3 +1,4 @@
+// 이 파일: MOK 비밀번호 해시를 SHA-crypt 시험 벡터와 OpenSSL 결과에 대조합니다.
 package controller
 
 import (

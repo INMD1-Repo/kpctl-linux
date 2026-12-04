@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 finishReboot, rebootProblem, refreshRebootDrain 구현·자료형.
+// 이 파일: 호스트 재부팅 승인과 일회성 실행 요청, 재부팅 결과를 관리합니다.
 package controller
 
 import (

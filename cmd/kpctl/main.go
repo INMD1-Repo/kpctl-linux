@@ -1,4 +1,4 @@
-// kpctl: 관리자 CLI
+// 이 파일: 관리자 CLI 명령을 등록하고 컨트롤러 접속 설정을 읽어 실행합니다.
 //
 // 환경 변수:
 //
@@ -86,6 +86,7 @@ func main() {
 	}
 }
 
+// 환경과 설정 파일에서 관리자 접속 정보를 읽고 인증 클라이언트를 만듭니다.
 func adminClient() *client.Client {
 	envErr := loadEnvFile()
 	url, token := os.Getenv("KPCTL_URL"), os.Getenv("KPCTL_TOKEN")
@@ -133,6 +134,16 @@ func loadEnvFile() error {
 		}
 	}
 	return nil
+}
+
+// 하위 명령의 도움말에 사용 예와 플래그 기본값을 함께 표시합니다.
+func newCommandFlagSet(name, usage string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, usage)
+		fs.PrintDefaults()
+	}
+	return fs
 }
 
 func usage() {

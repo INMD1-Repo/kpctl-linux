@@ -1,3 +1,5 @@
+// 이 파일: 빌더 설정과 커널별 경로 및 수집 모드를 정의합니다.
+
 // Package builder 는 빌드 서버입니다.
 //
 // 하는 일 두 가지:
@@ -17,16 +19,9 @@
 package builder
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"io"
-	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"kpctl/internal/model"
 )
@@ -58,7 +53,7 @@ type PrereleaseConfig struct {
 
 // Config 는 빌드 서버 설정 파일 구조입니다. 예시: configs/builder.example.json
 type Config struct {
-	manualKernels bool   // Keep manual mode when all configured entries belong to native builders.
+	manualKernels bool   // 네이티브 커널을 전부 제외해도 직접 지정 모드를 유지합니다.
 	ControllerURL string `json:"controller_url"`
 	Token         string `json:"token"`
 	CAFile        string `json:"ca_file"`
@@ -124,7 +119,7 @@ type Config struct {
 	CVEFeed *CVEFeedConfig `json:"cve_feed,omitempty"` // 기본 꺼짐; 커널 CNA의 upstream 수정 커밋 대조
 }
 
-// Sandbox enables disposable rootless builds, without a host fallback.
+// SandboxConfig는 일회용 비특권 빌드에 사용할 프로파일과 도우미를 지정합니다.
 type SandboxConfig struct {
 	Profile       string              `json:"profile"`
 	ProfilesDir   string              `json:"profiles_dir,omitempty"`
@@ -136,6 +131,7 @@ type SandboxConfig struct {
 	RetentionDays int                 `json:"retention_days,omitempty"`
 }
 
+// SandboxPreparation은 컴파일러 프로파일을 만들 때 사용할 이미지와 자원 및 스냅샷을 지정합니다.
 type SandboxPreparation struct {
 	BaseImage              string   `json:"base_image,omitempty"`
 	MemoryMiB              int      `json:"memory_mib"`
@@ -157,236 +153,6 @@ func (c *Config) autoKernels() bool { return !c.manualKernels && len(c.Kernels) 
 
 func (c *Config) autoControllerInputs() bool {
 	return c.ControllerKernelInputs && c.AutoDebugSymbols != nil && *c.AutoDebugSymbols
-}
-
-func LoadConfig(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := ParseConfig(data)
-	if err != nil {
-		return nil, fmt.Errorf("설정 파일 %s: %w", path, err)
-	}
-	return cfg, os.MkdirAll(cfg.WorkDir, 0o750)
-}
-
-// ParseConfig는 실제 로더의 JSON·기본값·검증을 공유하며 디렉터리는 만들지 않습니다.
-func ParseConfig(data []byte) (*Config, error) {
-	cfg := &Config{}
-	// 폐기한 키 하나만 무시합니다. 나머지 오타·알 수 없는 키 검사는 유지합니다.
-	var legacy map[string]json.RawMessage
-	if json.Unmarshal(data, &legacy) == nil {
-		if _, ok := legacy["min_kernels"]; ok {
-			delete(legacy, "min_kernels")
-			var err error
-			data, err = json.Marshal(legacy)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(cfg); err != nil {
-		return nil, fmt.Errorf("설정 JSON 해석 실패: %w", err)
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return nil, fmt.Errorf("설정 JSON 뒤에는 추가 값이나 문자를 쓸 수 없습니다")
-	}
-
-	if cfg.Name == "" {
-		cfg.Name, _ = os.Hostname()
-	}
-	if cfg.WorkDir == "" {
-		cfg.WorkDir = "/var/lib/kpctl-builder"
-	}
-	if cfg.KpatchBuild == "" {
-		cfg.KpatchBuild = "kpatch-build"
-	}
-	if cfg.BuildTool == "" {
-		cfg.BuildTool = BuildToolAuto
-	}
-	if cfg.BuildTool != BuildToolAuto && cfg.BuildTool != BuildToolKpatch && cfg.BuildTool != BuildToolKLP {
-		return nil, fmt.Errorf("build_tool %q 이 잘못됐습니다 (auto, kpatch, klp)", cfg.BuildTool)
-	}
-	if cfg.BootDir == "" {
-		cfg.BootDir = "/boot"
-	}
-	if cfg.DiscoverMinutes == nil {
-		cfg.DiscoverMinutes = intp(60)
-	}
-	if cfg.UpdateCheckMinutes == nil {
-		cfg.UpdateCheckMinutes = intp(5)
-	}
-	if cfg.SelfUpdate == nil {
-		t := true
-		cfg.SelfUpdate = &t
-	}
-	if cfg.AutoDebugSymbols == nil {
-		t := true
-		cfg.AutoDebugSymbols = &t
-	}
-	if cfg.DebugHelper == "" {
-		cfg.DebugHelper = "/usr/local/sbin/kpctl-kernel-debug"
-	}
-	if *cfg.DiscoverMinutes < 0 || *cfg.UpdateCheckMinutes < 0 {
-		return nil, fmt.Errorf("discover_minutes, update_check_minutes 는 0 이상이어야 합니다 (0 = 끔)")
-	}
-	if cfg.PollSeconds == 0 {
-		cfg.PollSeconds = 30
-	}
-	if cfg.MaxTrialsPerRun == 0 {
-		cfg.MaxTrialsPerRun = 10
-	}
-	if cfg.BuildTimeoutMinutes == 0 {
-		cfg.BuildTimeoutMinutes = 180
-	}
-	if cfg.MaxKernels == 0 {
-		cfg.MaxKernels = -1
-	}
-	if cfg.MaxKernels < -1 || cfg.MaxKernels > 100 {
-		return nil, fmt.Errorf("max_kernels 는 1~100 또는 -1(제한 없음)이어야 합니다")
-	}
-	if cfg.KernelCleanupFreeGiB < -1 || cfg.KernelCleanupFreeGiB > 65536 {
-		return nil, fmt.Errorf("kernel_cleanup_free_gib 는 1~65536 또는 -1(끔)이어야 합니다")
-	}
-	if cfg.GitRoot == "" {
-		cfg.GitRoot = "/srv"
-	}
-	if cfg.DebugDir == "" {
-		cfg.DebugDir = "/usr/lib/debug/boot"
-	}
-
-	if cfg.ControllerURL == "" || cfg.Token == "" {
-		return nil, fmt.Errorf("controller_url 과 token 은 꼭 넣어야 합니다")
-	}
-	if cfg.CVEFeed != nil {
-		if cfg.CVEFeed.URL == "" {
-			cfg.CVEFeed.URL = defaultCVEFeedURL
-		}
-		if cfg.CVEFeed.Enabled {
-			if err := validateCVEFeedSource(cfg.CVEFeed.URL); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if cfg.Sandbox != nil {
-		if cfg.Sandbox.RetentionDays == 0 {
-			cfg.Sandbox.RetentionDays = 14
-		}
-		if cfg.Sandbox.RetentionDays < 1 || cfg.Sandbox.RetentionDays > 3650 {
-			return nil, fmt.Errorf("sandbox.retention_days는 1~3650일이어야 합니다")
-		}
-		if cfg.Sandbox.AutoPrepare == nil {
-			enabled := cfg.Sandbox.ProfilesDir != ""
-			cfg.Sandbox.AutoPrepare = &enabled
-		}
-		if cfg.Sandbox.Prepare == nil {
-			cfg.Sandbox.Prepare = &SandboxPreparation{}
-		}
-		p := cfg.Sandbox.Prepare
-		if p.MemoryMiB == 0 {
-			p.MemoryMiB = 12288
-		}
-		if p.PIDs == 0 {
-			p.PIDs = 4096
-		}
-		if p.MinFreeGiB == 0 {
-			p.MinFreeGiB = 60
-		}
-		if p.CacheGiB == nil {
-			p.CacheGiB = intp(20)
-		}
-		if p.CacheTotalGiB == 0 {
-			p.CacheTotalGiB = 40
-		}
-		if p.Snapshot == "" {
-			p.Snapshot = "auto"
-		}
-		if p.Snapshot != "auto" && p.Snapshot != "none" {
-			if _, err := time.Parse("20060102T150405Z", p.Snapshot); err != nil {
-				return nil, fmt.Errorf("sandbox.prepare.snapshot ID가 잘못됐습니다: %w", err)
-			}
-		}
-		if n := p.SnapshotTimeoutMinutes; n != nil && (*n < 1 || *n > 1440) {
-			return nil, fmt.Errorf("sandbox.prepare.snapshot_timeout_minutes는 1~1440분이어야 합니다")
-		}
-		if n := p.ImageTimeoutMinutes; n != nil && (*n < 10 || *n > 1440) {
-			return nil, fmt.Errorf("sandbox.prepare.image_timeout_minutes는 10~1440분이어야 합니다")
-		}
-		if p.MemoryMiB < 1024 || p.MemoryMiB > 1048576 || p.PIDs < 128 || p.PIDs > 32768 || p.MinFreeGiB < 8 || p.MinFreeGiB > 65536 ||
-			*p.CacheGiB < 0 || *p.CacheGiB > 1024 || p.CacheTotalGiB < *p.CacheGiB || p.CacheTotalGiB > 4096 || (p.Sources != "" && !filepath.IsAbs(p.Sources)) {
-			return nil, fmt.Errorf("sandbox.prepare 자원 한도·sources 경로가 잘못됐습니다")
-		}
-		if cfg.BuildTimeoutMinutes < 1 || cfg.BuildTimeoutMinutes > 1440 || cfg.Jobs < 0 {
-			return nil, fmt.Errorf("격리 빌드 시간은 1~1440분, jobs는 0 이상이어야 합니다")
-		}
-		if (cfg.Sandbox.Profile == "") == (cfg.Sandbox.ProfilesDir == "") ||
-			(cfg.Sandbox.Profile != "" && !filepath.IsAbs(cfg.Sandbox.Profile)) ||
-			(cfg.Sandbox.ProfilesDir != "" && !filepath.IsAbs(cfg.Sandbox.ProfilesDir)) {
-			return nil, fmt.Errorf("sandbox.profile 또는 profiles_dir 중 하나의 절대 경로를 지정하세요")
-		}
-		if cfg.Sandbox.Helper == "" {
-			cfg.Sandbox.Helper = "/usr/local/libexec/kpctl-build-environment"
-		}
-		if !filepath.IsAbs(cfg.Sandbox.Helper) || (cfg.Sandbox.WorkerBinary != "" && !filepath.IsAbs(cfg.Sandbox.WorkerBinary)) {
-			return nil, fmt.Errorf("sandbox helper·worker_binary는 절대 경로여야 합니다")
-		}
-	}
-	cfg.manualKernels = len(cfg.Kernels) > 0
-	configured := cfg.Kernels[:0]
-	var excluded []string
-	for _, k := range cfg.Kernels {
-		if model.IsDistributionKernelKey(k.Kernel) {
-			excluded = append(excluded, k.Kernel)
-			continue
-		}
-		configured = append(configured, k)
-	}
-	cfg.Kernels = configured
-	if len(excluded) > 0 {
-		log.Printf("경고: 네이티브 빌더에서 관리하는 커널을 kernels 설정에서 제외합니다: %q", excluded)
-	}
-	for i, k := range cfg.Kernels {
-		if k.Kernel == "" || k.GitDir == "" || k.BaseTag == "" || k.TagGlob == "" {
-			return nil, fmt.Errorf("kernels[%d]: kernel, git_dir, base_tag, tag_glob 는 꼭 넣어야 합니다", i)
-		}
-		if k.Vmlinux == "" {
-			cfg.Kernels[i].Vmlinux = cfg.vmlinuxFor(k.Kernel)
-		}
-		if len(k.Paths) == 0 {
-			cfg.Kernels[i].Paths = cfg.Paths
-		}
-		if pre := k.Prerelease; pre != nil {
-			if pre.Branch == "" {
-				pre.Branch = "master-next"
-			}
-			if pre.PollMinutes == 0 {
-				pre.PollMinutes = 30
-			}
-			// git check-ref-format --help의 완전한 refname 검사 계약을 사용합니다.
-			// --branch shorthand는 해석하지 않고 refs/heads/ 아래 이름만 허용합니다.
-			if len(pre.Branch) > 255 || exec.Command("git", "check-ref-format", "refs/heads/"+pre.Branch).Run() != nil {
-				return nil, fmt.Errorf("kernels[%d].prerelease.branch가 올바른 Git 브랜치 이름이 아닙니다", i)
-			}
-			if pre.PollMinutes < 1 || pre.PollMinutes > 525600 {
-				return nil, fmt.Errorf("kernels[%d].prerelease.poll_minutes는 1~525600이어야 합니다", i)
-			}
-		}
-	}
-
-	if cfg.autoKernels() {
-		if cfg.Series == "" {
-			cfg.Series = osCodename("/etc/os-release")
-		}
-		if model.LTSByCodename(cfg.Series) == nil {
-			return nil, fmt.Errorf("자동 모드는 지원 LTS(%s)에서만 됩니다. 이 서버 시리즈: %q — series 를 정하거나 kernels 를 직접 적으세요",
-				ltsNames(), cfg.Series)
-		}
-	}
-	return cfg, nil
 }
 
 // osCodename 은 os-release 파일의 VERSION_CODENAME 값입니다. 못 읽으면 "".

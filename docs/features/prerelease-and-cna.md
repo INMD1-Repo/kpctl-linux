@@ -41,7 +41,7 @@
 
 같은 Ubuntu commit SHA가 나중에 정식 배포로 수집되면 별도 정식 Patch를 생성하고 원래 출시 전 기록은 보존합니다. 출시 전 known 조회는 두 경로를 합집합으로 다루며 정식 기록에 들어간 SHA를 출시 전 활성 입력에 다시 추가하지 않습니다. 정식 경로의 관리자 제외를 출시 전 수집으로 우회하지 않습니다.
 
-구현: [builder/prerelease.go](../../internal/builder/prerelease.go)의 `DiscoverPrereleases`, `discoverPrerelease`; [discover.go](../../internal/builder/discover.go)의 `discoverRange`; [controller/prerelease.go](../../internal/controller/prerelease.go)의 `activePrereleasePatches`, `prereleaseApprovalProblem`, `setRingTarget`; [jobs.go](../../internal/controller/jobs.go)의 `createJobChannel`; [model/prerelease.go](../../internal/model/prerelease.go)의 `TargetVersion`, `VersionLabel`.
+구현: [builder/prerelease.go](../../internal/builder/prerelease.go)의 `DiscoverPrereleases`, `discoverPrerelease`; [discover_range.go](../../internal/builder/discover_range.go)의 `discoverRange`; [controller/prerelease.go](../../internal/controller/prerelease.go)의 `activePrereleasePatches`, `prereleaseApprovalProblem`, `setRingTarget`; [jobs.go](../../internal/controller/jobs.go)의 `createJobChannel`; [model/prerelease.go](../../internal/model/prerelease.go)의 `TargetVersion`, `VersionLabel`.
 
 검증: [builder/prerelease_test.go](../../internal/builder/prerelease_test.go), [prerelease_integration_test.go](../../internal/controller/prerelease_integration_test.go).
 
@@ -58,4 +58,4 @@ CVE 표기가 없는 Ubuntu 커밋도 전체 40자리 SHA를 명시한 cherry pi
 
 후보 발견의 보조 자료이며 CVE 영향 범위나 실제 차단 검증은 아닙니다. [독립 OSV 대조](coverage-and-console.md#f13)와 데이터·목적을 분리합니다. 이미 처리한 커밋은 known 정책을 따르므로 feed를 켰다고 기존 모든 Patch의 CVE metadata를 전면 재작성하지 않습니다.
 
-구현: [cve_feed.go](../../internal/builder/cve_feed.go)의 `loadCVEFeed`, `readCVEFeedIndex`, `parseCVEFeedArchive`, `mappedCVEs`; [config.go](../../internal/builder/config.go)의 `CVEFeed` 설정 연결; [discover.go](../../internal/builder/discover.go)의 `discoverRange`. 검증: [cve_feed_test.go](../../internal/builder/cve_feed_test.go), [cve_feed_integration_test.go](../../internal/builder/cve_feed_integration_test.go).
+구현: [cve_feed.go](../../internal/builder/cve_feed.go)의 `loadCVEFeed`, `readCVEFeedIndex`, [cve_feed_archive.go](../../internal/builder/cve_feed_archive.go)의 `parseCVEFeedArchive`, `mappedCVEs`; [config.go](../../internal/builder/config.go)의 `CVEFeed` 설정 연결; [discover_range.go](../../internal/builder/discover_range.go)의 `discoverRange`. 검증: [cve_feed_test.go](../../internal/builder/cve_feed_test.go), [cve_feed_integration_test.go](../../internal/builder/cve_feed_integration_test.go).

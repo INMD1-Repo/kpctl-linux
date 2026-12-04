@@ -1,5 +1,5 @@
-// 이 파일: remote 패키지의 빌드 서버 원격 설치 — 배포판별 빌더 묶음(OpenBuilderBundle), InstallBuilder 구현·자료형.
-//
+// 이 파일: 배포판별 설치 묶음을 확인하고 Ubuntu 빌더 설치 스크립트를 실행합니다.
+
 // kpctl install-builder 가 씁니다. 호스트 배포판에 맞는 전용 묶음(dist/builder/ubuntu 등)만 임시 디렉터리에 복사하고
 // builder.json 을 표준 입력으로 넘긴 뒤 setup-builder.sh 를 실행합니다.
 package remote
@@ -178,13 +178,9 @@ func (s *Session) InstallBuilder(b *Bundle, o BuilderInstallOptions) (err error)
 	}()
 
 	s.step("빌더 묶음 복사")
-	entries, err := os.ReadDir(b.Dir)
+	paths, err := b.treePaths()
 	if err != nil {
 		return err
-	}
-	var paths []string
-	for _, e := range entries {
-		paths = append(paths, b.Path(e.Name()))
 	}
 	if o.CAFile != "" {
 		if _, err := os.Stat(o.CAFile); err != nil {
@@ -219,11 +215,8 @@ func (s *Session) InstallBuilder(b *Bundle, o BuilderInstallOptions) (err error)
 		}
 	}
 
-	if e := s.Facts.HostsEntry(o.ControllerURL); e != "" {
-		s.step("컨트롤러 이름 등록 (/etc/hosts: " + e + ")")
-		if _, err := s.run(s.sudo()+"bash -s -- "+shq(e), hostsEntryScript); err != nil {
-			return err
-		}
+	if err := s.pinControllerHost(o.ControllerURL); err != nil {
+		return err
 	}
 
 	if o.StopRunning && s.Facts.BuilderActive == "yes" {
@@ -233,6 +226,11 @@ func (s *Session) InstallBuilder(b *Bundle, o BuilderInstallOptions) (err error)
 		}
 	}
 
+	return s.runUbuntuBuilderSetup(dir, config, ca, o)
+}
+
+// runUbuntuBuilderSetup은 설치 인자를 조립하고 오래 걸리는 설치 단계의 출력을 전달합니다.
+func (s *Session) runUbuntuBuilderSetup(dir, config, ca string, o BuilderInstallOptions) error {
 	s.step("setup-builder.sh 실행 (커널 git·컴파일러 이미지 준비로 수십 분 걸릴 수 있음)")
 	cmd := s.sudo() + "bash " + shq(dir+"/setup-builder.sh")
 	if config != "" {
@@ -248,7 +246,7 @@ func (s *Session) InstallBuilder(b *Bundle, o BuilderInstallOptions) (err error)
 		cmd += " " + shq(k)
 	}
 	fmt.Fprintf(&s.Log, "$ %s\n", cmd)
-	out, err = s.SSH.RunStream(s.Target, cmd, "", func(line string) {
+	out, err := s.SSH.RunStream(s.Target, cmd, "", func(line string) {
 		if strings.HasPrefix(line, "■") || strings.HasPrefix(line, "!!") || strings.HasPrefix(line, "경고") {
 			if s.OnStep != nil {
 				s.OnStep(s.Target, "  "+line)

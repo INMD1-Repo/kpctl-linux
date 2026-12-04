@@ -1,4 +1,4 @@
-// kpctl-builder: 빌드 서버
+// 이 파일: 빌드 서버의 설정과 실행 모드를 선택합니다.
 //
 //	kpctl-builder -config /etc/kpctl/builder.json          계속 실행 (systemd 서비스)
 //	kpctl-builder -config ... -once                         자동 수집 1회 + 대기 작업 모두 빌드 후 종료

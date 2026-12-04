@@ -52,6 +52,6 @@ fixed와 disposable 모두 시험 전 boot ID와 전체 dmesg를 기준으로 �
 
 negative_sig_test는 생략하면 true이며 sb_on에서만 수행합니다. false는 명시적 생략입니다. smoke_cmd는 생략 가능하고 빈 실행 파일·NUL 인자는 설정 오류입니다. 모르는 설정 키는 거부합니다. 완전한 구성 형태는 [고정/외부 VM 예시](../../configs/testvm.example.json), [QEMU 예시](../../configs/testvm-qemu.example.json)를 보세요.
 
-구현: [manager.go](../../internal/testvm/manager.go)의 `RunWithArtifacts`, `runGuest`, `testModule`, `allowedKernelLog`, `checkKernelLog`; [config.go](../../internal/testvm/config.go)의 `Config.Validate`, `SelectModes`; [controller/testvm.go](../../internal/controller/testvm.go)의 `testModule`; [model/testvm.go](../../internal/model/testvm.go)의 `VMTestResult`, `VMTestStep`.
+구현: [run.go](../../internal/testvm/run.go)의 `RunWithArtifacts`, [guest.go](../../internal/testvm/guest.go)의 `runGuest`, `testModule`, [kernel_log.go](../../internal/testvm/kernel_log.go)의 `allowedKernelLog`, `checkKernelLog`; [config_validate.go](../../internal/testvm/config_validate.go)의 `Config.Validate`, [config.go](../../internal/testvm/config.go)의 `SelectModes`; [controller/testvm.go](../../internal/controller/testvm.go)의 `testModule`; [model/testvm.go](../../internal/model/testvm.go)의 `VMTestResult`, `VMTestStep`.
 
 검증: [security_test.go](../../internal/testvm/security_test.go), [fixed_test.go](../../internal/testvm/fixed_test.go), [manager_test.go](../../internal/testvm/manager_test.go), [controller VM 시험](../../internal/controller/testvm_test.go), [QEMU 계약 시험](../../test/qemu_scripts_test.py). 가짜 도구·파일 기반 시험은 실제 커널·Secure Boot 하드웨어 실행 검증이 아닙니다.

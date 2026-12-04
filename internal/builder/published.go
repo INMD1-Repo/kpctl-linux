@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 deb822Records, officialPackageIndex, publishedKernelVersion 구현·자료형.
+// 이 파일: APT 공식 색인의 커널 버전과 일치하는 Ubuntu 태그를 확인합니다.
 package builder
 
 import (
@@ -87,39 +87,8 @@ func publishedKernelVersion(ctx context.Context, series, kernel string) (string,
 	image := regexp.MustCompile(`^linux-image-unsigned-` + regexp.QuoteMeta(kernel) + `-[0-9]+-generic$`)
 	versions := map[string]bool{}
 	for _, file := range files {
-		cmd := exec.CommandContext(ctx, helper, "cat-file", file)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
+		if err := collectPackageVersions(ctx, helper, file, kernel, arch, image, versions); err != nil {
 			return "", err
-		}
-		if err := cmd.Start(); err != nil {
-			return "", err
-		}
-		parseErr := deb822Records(stdout, func(r map[string]string) error {
-			if !image.MatchString(r["Package"]) || r["Architecture"] != arch {
-				return nil
-			}
-			source := strings.Fields(r["Source"])
-			if len(source) == 0 || source[0] != "linux" {
-				return nil
-			}
-			version := r["Version"]
-			if len(source) == 2 {
-				version = strings.Trim(source[1], "()")
-			}
-			if strings.HasPrefix(version, kernel+"-") {
-				versions[version] = true
-			}
-			return nil
-		})
-		if parseErr != nil {
-			_ = cmd.Process.Kill()
-		}
-		runErr := cmd.Wait()
-		if parseErr != nil || runErr != nil {
-			return "", fmt.Errorf("APT 색인 읽기 실패 (%s): 파싱=%v 실행=%v %s", file, parseErr, runErr, strings.TrimSpace(stderr.String()))
 		}
 	}
 	var latest string
@@ -139,6 +108,45 @@ func publishedKernelVersion(ctx context.Context, series, kernel string) (string,
 		return "", fmt.Errorf("%s 정식 APT 색인에서 %s generic 커널을 확인하지 못했습니다 (APT 색인·저장소 설정 확인)", series, kernel)
 	}
 	return latest, nil
+}
+
+// 색인을 스트리밍하며 대상 GA 이미지의 소스 패키지 버전을 모읍니다.
+func collectPackageVersions(ctx context.Context, helper, file, kernel, arch string, image *regexp.Regexp, versions map[string]bool) error {
+	cmd := exec.CommandContext(ctx, helper, "cat-file", file)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	parseErr := deb822Records(stdout, func(r map[string]string) error {
+		if !image.MatchString(r["Package"]) || r["Architecture"] != arch {
+			return nil
+		}
+		source := strings.Fields(r["Source"])
+		if len(source) == 0 || source[0] != "linux" {
+			return nil
+		}
+		version := r["Version"]
+		if len(source) == 2 {
+			version = strings.Trim(source[1], "()")
+		}
+		if strings.HasPrefix(version, kernel+"-") {
+			versions[version] = true
+		}
+		return nil
+	})
+	if parseErr != nil {
+		_ = cmd.Process.Kill()
+	}
+	runErr := cmd.Wait()
+	if parseErr != nil || runErr != nil {
+		return fmt.Errorf("APT 색인 읽기 실패 (%s): 파싱=%v 실행=%v %s", file, parseErr, runErr, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 // latestTargetTag 는 자동 모드에서 정식 배포 버전과 정확히 일치하는 태그만 허용합니다.

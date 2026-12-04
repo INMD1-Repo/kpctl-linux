@@ -1,3 +1,5 @@
+// 이 파일: 에이전트의 JSON 설정을 읽고 경로와 보고 주기의 기본값을 채웁니다.
+
 // Package agent 는 호스트(물리 노드)에서 도는 에이전트입니다.
 //
 // 하는 일:
@@ -15,7 +17,8 @@
 //	kpatch.go  kpatch 명령과 /sys/kernel/livepatch 읽기
 //	security.go 펌웨어·보안 신호와 서명 필요 판정
 //	signing.go 공개 인증서 확인과 재부팅 없는 MOK 예약
-//	agent.go   메인 루프와 패치 적용 로직
+//	agent.go   메인 루프와 보고 주기
+//	patch.go   패치 적용과 설치본 정리
 package agent
 
 import (
@@ -26,6 +29,7 @@ import (
 	"os"
 )
 
+// Config는 컨트롤러 접속 정보와 호스트에서 사용할 도구·상태 파일 경로를 담습니다.
 type Config struct {
 	ControllerURL string `json:"controller_url"`
 	EnrollToken   string `json:"enroll_token"`
@@ -64,6 +68,7 @@ type Config struct {
 	PackageLocks      []string `json:"package_locks"`
 }
 
+// LoadConfig는 지정한 파일에서 에이전트 설정을 읽고 기본값과 유효성을 확인합니다.
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

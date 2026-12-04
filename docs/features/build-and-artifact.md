@@ -26,7 +26,7 @@ native 경로의 `cumulativeKLPPatches`는 선택한 패치들을 비공개 Git 
 
 컨트롤러는 신뢰한 빌더가 제출한 바이트를 저장합니다. 업로드에서 빌더의 전체 ABI 검사를 독립적으로 반복하지 않으므로 빌더 토큰은 신뢰 경계입니다. 에이전트는 받은 SHA256과 공통 ELF 검사를 확인한 뒤 load를 시도합니다. 부팅 시 kpatch.service의 일괄 로드는 에이전트의 다운로드 검사를 다시 실행하지 않습니다.
 
-구현: [module.go](../../internal/builder/module.go)의 `verifyModule`, `verifyVermagicFlags`, `compareModuleVersions`; [klpcheck](../../internal/klpcheck/check.go); [agent.go](../../internal/agent/agent.go)의 `loadVersion`. 검증: [module_test.go](../../internal/builder/module_test.go), [빌드 안전 시험](../../internal/controller/build_safety_test.go).
+구현: [module.go](../../internal/builder/module.go)의 `verifyModule`, `verifyVermagicFlags`, [module_versions.go](../../internal/builder/module_versions.go)의 `compareModuleVersions`; [klpcheck](../../internal/klpcheck/check.go); [patch.go](../../internal/agent/patch.go)의 `loadVersion`. 검증: [module_test.go](../../internal/builder/module_test.go), [빌드 안전 시험](../../internal/controller/build_safety_test.go).
 
 <a id="f05"></a>
 ## F05. 누적 작업, 배정과 결과 저장
@@ -39,4 +39,4 @@ native 경로의 `cumulativeKLPPatches`는 선택한 패치들을 비공개 Git 
 
 성공한 업로드는 모듈과 `unsigned_sha256`을 저장합니다. 승인 때 보존한 서명 전 원본이 이 pin과 맞아야 합니다. 키별 서명 바이트의 해시와 VM 증거는 승인 결과에 추가합니다. 결과 전송 실패는 빌더에서 제한적으로 재시도하며, 실패한 누적 빌드가 보안 패치의 자동 제외로 이어지지 않습니다.
 
-구현: [jobs.go](../../internal/controller/jobs.go)의 `createJobChannel`, `nextQueuedJob`; [handlers_builder.go](../../internal/controller/handlers_builder.go)의 `handleBuilderNext`, `handleBuilderResult`; [worker.go](../../internal/builder/worker.go)의 `BuildNext`, `sendResult`, `build`. 검증: [jobs_test.go](../../internal/controller/jobs_test.go), [task_test.go](../../internal/controller/task_test.go), [result_retry_test.go](../../internal/builder/result_retry_test.go).
+구현: [jobs.go](../../internal/controller/jobs.go)의 `createJobChannel`, `nextQueuedJob`; [handlers_builder_tasks.go](../../internal/controller/handlers_builder_tasks.go)의 `handleBuilderNext`, [handlers_builder_results.go](../../internal/controller/handlers_builder_results.go)의 `handleBuilderResult`; [worker.go](../../internal/builder/worker.go)의 `BuildNext`, `sendResult`, `build`. 검증: [jobs_test.go](../../internal/controller/jobs_test.go), [task_test.go](../../internal/controller/task_test.go), [result_retry_test.go](../../internal/builder/result_retry_test.go).

@@ -13,7 +13,7 @@
 
 직접 사용하는 `deploy/install-agent.sh --enroll-mok`는 새 설정에 `mok_auto_import=true`를 넣는 선택입니다. 기본은 컨트롤러의 전체 자동 예약 정책을 따릅니다. 서명이 필요한 UEFI 호스트가 미등록과 빈 대기 목록을 보고하면 활성 인증서의 등록을 예약합니다. 등록 예약이나 설치 스크립트가 이 때문에 자동 재부팅하지 않습니다. 실제 등록과 콘솔 확인은 [서명 운영](../operations/secure-boot.md)에 따릅니다.
 
-구현: [install.go](../../cmd/kpctl/install.go), [bootstrap.go](../../cmd/kpctl/bootstrap.go), [steps.go](../../internal/remote/steps.go)의 `Preflight`, `Install`, `Uninstall`; [install-agent.sh](../../deploy/install-agent.sh). 검증: [e2e.sh](../../test/e2e.sh), [signing_test.go](../../internal/agent/signing_test.go). 배포 순서는 [설치 목차](../install/README.md)에 있습니다.
+구현: [install.go](../../cmd/kpctl/install.go), [bootstrap.go](../../cmd/kpctl/bootstrap.go), [preflight.go](../../internal/remote/preflight.go)의 `Preflight`, [agent_install.go](../../internal/remote/agent_install.go)의 `Install`, `Uninstall`; [install-agent.sh](../../deploy/install-agent.sh). 검증: [e2e.sh](../../test/e2e.sh), [signing_test.go](../../internal/agent/signing_test.go). 배포 순서는 [설치 목차](../install/README.md)에 있습니다.
 
 <a id="f16"></a>
 ## F16. 관리자 키, DHCP와 자동 등록
@@ -26,4 +26,4 @@ DHCP는 dnsmasq의 임대와 예약 파일을 읽고 쓰는 별도 기능입니�
 
 관리망 DHCP 구성은 한 컨트롤러의 서비스입니다. 이 코드가 DHCP 고가용성이나 모든 네트워크 장비의 DNS·경로 구성을 관리하지는 않습니다. 관리망 설정 변경은 실제 호스트에서 기존 서비스망 연결과 함께 확인해야 합니다.
 
-구현: [keystore.go](../../cmd/kpctl/keystore.go)의 `keyStoreAdd`, `loginCandidates`, `pickLogin`; [autoenroll.go](../../cmd/kpctl/autoenroll.go)의 `autoenrollTargets`, `classifyProbe`; [dhcp.go](../../internal/dhcp/dhcp.go)의 `CheckConflict`, `WriteReservations`; [CLI DHCP](../../cmd/kpctl/dhcp.go); [자동 등록 타이머](../../deploy/systemd/kpctl-autoenroll.timer). 검증: [autoenroll_test.go](../../cmd/kpctl/autoenroll_test.go), [dhcp_test.go](../../internal/dhcp/dhcp_test.go).
+구현: [keystore.go](../../cmd/kpctl/keystore.go)의 `keyStoreAdd`, [keystore_login.go](../../cmd/kpctl/keystore_login.go)의 `loginCandidates`와 `pickLogin`; [autoenroll_targets.go](../../cmd/kpctl/autoenroll_targets.go)의 `autoenrollTargets`, [ssh_probe.go](../../cmd/kpctl/ssh_probe.go)의 `classifyProbe`; [dhcp.go](../../internal/dhcp/dhcp.go)의 `CheckConflict`, `WriteReservations`; [CLI DHCP](../../cmd/kpctl/dhcp.go); [자동 등록 타이머](../../deploy/systemd/kpctl-autoenroll.timer). 검증: [autoenroll_test.go](../../cmd/kpctl/autoenroll_test.go), [dhcp_test.go](../../internal/dhcp/dhcp_test.go).

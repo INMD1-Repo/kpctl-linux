@@ -1,4 +1,4 @@
-// 이 파일: 공개 DER 무결성 확인, 호스트별 MOK 조회·등록 예약. 재부팅은 실행하지 않습니다.
+// 이 파일: 공개 인증서 무결성과 MOK 등록 상태를 확인하고 새 등록 요청을 예약합니다.
 package agent
 
 import (
@@ -66,6 +66,7 @@ func mokListPending(out []byte) (pending, known bool) {
 	return false, false
 }
 
+// certFile은 컨트롤러가 제공한 공개 인증서의 해시를 확인한 후 mokutil에 넘길 DER 파일을 준비합니다.
 func (a *Agent) certFile(cert model.SigningCert) (string, error) {
 	if cert.ID == "" || len(cert.DER) == 0 || len(cert.DER) > 1024*1024 || cert.SHA256 != fmt.Sprintf("%x", sha256.Sum256(cert.DER)) {
 		return "", fmt.Errorf("인증서 ID·DER·SHA256을 확인하지 못했습니다")
@@ -98,6 +99,7 @@ func (a *Agent) certFile(cert model.SigningCert) (string, error) {
 	return path, os.Rename(file.Name(), path)
 }
 
+// enrollmentStatus는 각 공개 인증서의 등록 결과를 모아 서명 정책에 필요한 상태를 보고합니다.
 func (a *Agent) enrollmentStatus(security hostSecurity) (map[string]string, bool, bool, string) {
 	var statuses map[string]string
 	if len(a.st.SigningCerts) > 0 {
@@ -165,6 +167,7 @@ func (a *Agent) reconcileSigning(resp model.ReportResponse) bool {
 	return changed
 }
 
+// importMOK는 펌웨어와 기존 등록 예약을 확인해 요청한 인증서를 예약할 수 있는지 결정합니다.
 func (a *Agent) importMOK(request model.MOKImportRequest) model.MOKImportResult {
 	result := model.MOKImportResult{ID: request.ID, KeyID: request.KeyID, Status: "unsupported"}
 	manual := "수동 mokutil --import <인증서.der> 후 다음 계획된 재부팅 때 콘솔에서 MOK 승인 필요; 자동 재부팅하지 않음"
@@ -214,6 +217,11 @@ func (a *Agent) importMOK(request model.MOKImportRequest) model.MOKImportResult 
 		result.Status, result.Detail = "failed", "기존 MOK 예약을 보존합니다. 대기 목록 확인 및 기존 콘솔 승인 후 다시 예약하세요"
 		return result
 	}
+	return a.reserveMOK(request, path, manual, result)
+}
+
+// reserveMOK는 비밀번호 해시를 임시 파일로 전달한 뒤 해당 인증서의 등록 예약을 확인합니다.
+func (a *Agent) reserveMOK(request model.MOKImportRequest, path, manual string, result model.MOKImportResult) model.MOKImportResult {
 	if !strings.HasPrefix(request.PasswordHash, "$6$") || strings.ContainsAny(request.PasswordHash, "\r\n\x00") || len(request.PasswordHash) > 256 {
 		result.Status, result.Detail = "failed", "MOK 비밀번호 해시 형식 오류. "+manual
 		return result
@@ -236,7 +244,7 @@ func (a *Agent) importMOK(request model.MOKImportRequest) model.MOKImportResult 
 		return result
 	}
 	// 종료 0이어도 차단된 키를 건너뛸 수 있으므로 실제 pending 상태를 재확인합니다.
-	state, pending = a.mokTestResult(path)
+	state, pending := a.mokTestResult(path)
 	if state == "enrolled" {
 		result.Status, result.Detail = "enrolled", "이미 등록된 인증서"
 	} else if pending {
@@ -247,8 +255,7 @@ func (a *Agent) importMOK(request model.MOKImportRequest) model.MOKImportResult 
 	return result
 }
 
-// Classify only after the exact DER is reported in MokNew. Do not disclose
-// raw tool output, which may contain local paths or credential material.
+// mokImportOutcome는 MokNew에서 같은 DER를 확인한 뒤 경로나 비밀번호 자료가 담길 수 있는 원본 출력 없이 결과를 분류합니다.
 func mokImportOutcome(path, output string) (string, string, bool) {
 	ambiguous := false
 	warned := false

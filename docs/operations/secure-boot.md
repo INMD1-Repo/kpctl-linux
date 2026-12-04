@@ -185,4 +185,4 @@ VM에는 운영에 제공할 **동일한 서명 바이트**를 전달합니다. 
 
 새 필드를 모르는 이전 에이전트에는 기존 URL·SHA 경로와 unknown 경고를 유지합니다. MOK 자동 예약·등록 보고·설치 SHA 선택 기능은 새 에이전트에서 사용합니다. 이전 빌더는 출시 전 capability가 없으므로 음수 작업을 받지 않습니다. 출시 전 상태가 있는 컨트롤러를 이전 버전으로 되돌리는 복구 호환은 보장하지 않습니다. [업그레이드·복구](upgrade.md#downgrade)에서 overlay 정리와 일관된 백업을 먼저 수행합니다.
 
-근거: [공통 정책](../../internal/model/signing.go), [수집](../../internal/agent/security.go), [MOK 처리](../../internal/agent/signing.go), [배포 선택](../../internal/controller/rollout.go), [서명·이전 variant 검증](../../internal/controller/signing.go), [최종 승인](../../internal/controller/handlers_admin.go), [키 상태·예약](../../internal/controller/signing_admin.go), [VM 실행](../../internal/testvm/manager.go).
+근거: [공통 정책](../../internal/model/signing.go), [수집](../../internal/agent/security.go), [MOK 처리](../../internal/agent/signing.go), [배포 선택](../../internal/controller/rollout.go), [서명·이전 variant 검증](../../internal/controller/signing_trials.go), [최종 승인](../../internal/controller/handlers_admin_approval.go), [키 상태](../../internal/controller/signing_admin.go)·[예약](../../internal/controller/signing_mok.go), [VM 실행](../../internal/testvm/run.go).

@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 buildEnvironment, configString, exactBuildTool 구현·자료형.
+// 이 파일: 커널 설정과 일치하는 컴파일러 및 빌드 환경 변수를 구성합니다.
 package builder
 
 import (
