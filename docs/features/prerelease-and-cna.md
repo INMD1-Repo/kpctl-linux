@@ -5,6 +5,18 @@
 <a id="f23"></a>
 ## F23. 출시 전 후보와 별도 수동 배포
 
+```mermaid
+flowchart TD
+    H["기준 커널 → 정식 APT 상한 (officialTargetTag) → 개발 브랜치 tip 순방향 이력 확인"] --> CAND["정식 상한 이후 경로·CVE 후보만 선택"]
+    CAND --> CH["별도 출시 전 채널 누적 (정식 활성 입력 + 미정식 출시 전 입력)"]
+    CH --> VER["전용 음수 ID 부여 (-1, -2 / pre1, pre2 · 정식 next_version 미소비)"]
+    VER --> BLD["can_prerelease 선언 빌더에 작업 배정"]
+    BLD --> GATE{"--prerelease 명시 동의 + test_vm.enabled=true + 최신 정식 입력 누락 없음?"}
+    GATE -->|아니오| STOP["승인 거부 또는 재빌드 요구"]
+    GATE -->|예| OVL["링별 출시 전 overlay 배포 (정식 자동화 보류 · 즉시 업데이트 제외)"]
+    OVL -.->|"동일 SHA 정식 배포 수집 시"| PROM["별도 정식 Patch 생성 · 출시 전 기록 보존 및 중복 제외"]
+```
+
 출시 전 수집은 `kernels[].prerelease.enabled`를 명시적으로 켠 직접 지정 커널에만 동작합니다. 기본은 꺼짐이며 branch 기본값은 master-next, 주기는 30분입니다. 정식 수집 주기와 독립적으로 실행하지만 빌드 작업·소스 잠금·의존성·실패 검토 규칙을 공유합니다.
 
 `discoverPrerelease`는 신뢰한 APT 배포 버전과 정확한 태그를 먼저 구하고, 기준 커널 → 정식 상한 → 개발 브랜치 tip의 순방향 이력을 확인합니다. 그 정식 상한 이후의 경로·CVE 후보만 선택합니다. 개발 태그를 정식 최신으로 취급하거나 정식 collected_tag를 개발 tip으로 갱신하지 않습니다. 커널별 검토 결과는 빌더 work_dir의 prerelease 기록에 남깁니다.
@@ -41,12 +53,22 @@
 
 같은 Ubuntu commit SHA가 나중에 정식 배포로 수집되면 별도 정식 Patch를 생성하고 원래 출시 전 기록은 보존합니다. 출시 전 known 조회는 두 경로를 합집합으로 다루며 정식 기록에 들어간 SHA를 출시 전 활성 입력에 다시 추가하지 않습니다. 정식 경로의 관리자 제외를 출시 전 수집으로 우회하지 않습니다.
 
-구현: [builder/prerelease.go](../../internal/builder/prerelease.go)의 `DiscoverPrereleases`, `discoverPrerelease`; [discover.go](../../internal/builder/discover.go)의 `discoverRange`; [controller/prerelease.go](../../internal/controller/prerelease.go)의 `activePrereleasePatches`, `prereleaseApprovalProblem`, `setRingTarget`; [jobs.go](../../internal/controller/jobs.go)의 `createJobChannel`; [model/prerelease.go](../../internal/model/prerelease.go)의 `TargetVersion`, `VersionLabel`.
+구현: [builder/prerelease.go](../../internal/builder/prerelease.go)의 `DiscoverPrereleases`, `discoverPrerelease`; [discover_range.go](../../internal/builder/discover_range.go)의 `discoverRange`; [controller/prerelease.go](../../internal/controller/prerelease.go)의 `activePrereleasePatches`, `prereleaseApprovalProblem`, `setRingTarget`; [jobs.go](../../internal/controller/jobs.go)의 `createJobChannel`; [model/prerelease.go](../../internal/model/prerelease.go)의 `TargetVersion`, `VersionLabel`.
 
 검증: [builder/prerelease_test.go](../../internal/builder/prerelease_test.go), [prerelease_integration_test.go](../../internal/controller/prerelease_integration_test.go).
 
 <a id="f24"></a>
 ## F24. 커널 CNA의 수정 커밋 매핑
+
+```mermaid
+flowchart LR
+    GIT["vulns.git bare 캐시 원격 HEAD 갱신·고정"] --> VAL{"형식·경로·연도·크기·symlink 검증"}
+    VAL -->|실패| ERR["검토 오류로 중단 (이전 캐시 재사용 안 함)"]
+    VAL -->|통과| PARSE["published/ 아래 .sha1 fixing ID + .dyad 4열 fixed ID 추출 (0:0·introduced 제외)"]
+    PARSE --> MATCH["Ubuntu 커밋 40자리 upstream trailer와 대조 (cherry picked / backported / Upstream commit)"]
+    MATCH --> MERGE["커밋 기존 CVE + 매핑 CVE 중복 제거 병합"]
+    MERGE --> F02["F02 경로 필터·정식 상한·선행 수정·시험 빌드로 전달 (F13 OSV 대조와 분리)"]
+```
 
 `cve_feed.enabled`는 기본 false입니다. 켜면 URL별 bare Git 캐시에서 원격 HEAD를 갱신하고 정확한 commit ID를 고정해 공개 데이터만 읽습니다. 같은 URL·commit이면 메모리의 해석 결과를 재사용하지만, 갱신이 실패한 경우 이전 cache로 성공 처리하지 않습니다. HTTPS 또는 로컬 저장소의 절대 경로/file URL을 허용합니다.
 
@@ -58,4 +80,4 @@ CVE 표기가 없는 Ubuntu 커밋도 전체 40자리 SHA를 명시한 cherry pi
 
 후보 발견의 보조 자료이며 CVE 영향 범위나 실제 차단 검증은 아닙니다. [독립 OSV 대조](coverage-and-console.md#f13)와 데이터·목적을 분리합니다. 이미 처리한 커밋은 known 정책을 따르므로 feed를 켰다고 기존 모든 Patch의 CVE metadata를 전면 재작성하지 않습니다.
 
-구현: [cve_feed.go](../../internal/builder/cve_feed.go)의 `loadCVEFeed`, `readCVEFeedIndex`, `parseCVEFeedArchive`, `mappedCVEs`; [config.go](../../internal/builder/config.go)의 `CVEFeed` 설정 연결; [discover.go](../../internal/builder/discover.go)의 `discoverRange`. 검증: [cve_feed_test.go](../../internal/builder/cve_feed_test.go), [cve_feed_integration_test.go](../../internal/builder/cve_feed_integration_test.go).
+구현: [cve_feed.go](../../internal/builder/cve_feed.go)의 `loadCVEFeed`, `readCVEFeedIndex`, [cve_feed_archive.go](../../internal/builder/cve_feed_archive.go)의 `parseCVEFeedArchive`, `mappedCVEs`; [config.go](../../internal/builder/config.go)의 `CVEFeed` 설정 연결; [discover_range.go](../../internal/builder/discover_range.go)의 `discoverRange`. 검증: [cve_feed_test.go](../../internal/builder/cve_feed_test.go), [cve_feed_integration_test.go](../../internal/builder/cve_feed_integration_test.go).

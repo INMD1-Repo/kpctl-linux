@@ -1,3 +1,5 @@
+// 이 파일: SSH 명령 실행과 SCP 파일 전송에 공통 접속 설정을 적용합니다.
+
 // Package remote 는 SSH 로 에이전트를 설치·제거하고 일회용 VM 시험에 접속합니다.
 //
 // 시스템의 ssh, scp 명령을 그대로 실행합니다. 그래서 ~/.ssh/config, ssh-agent, ProxyJump(점프 호스트),
@@ -9,7 +11,9 @@
 // 파일 안내:
 //
 //	ssh.go      ← 지금 파일. ssh/scp 실행
-//	steps.go    점검(preflight) → 설치 / 제거 단계
+//	session.go  원격 호스트 정보와 명령 실행 기록
+//	preflight.go 설치 사전 점검
+//	agent_install.go 에이전트 설치·제거
 //	bundle.go   설치에 필요한 파일 묶음 확인
 //	builder.go  빌드 서버 원격 설치 (kpctl install-builder)
 package remote
@@ -25,6 +29,9 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrSSHSession은 SSH 연결 또는 세션 실패(ssh 종료 상태 255)를 나타냅니다.
+var ErrSSHSession = errors.New("SSH 연결 또는 세션 실패")
 
 // SSH 는 접속 설정입니다. 비워 둔 값은 ~/.ssh/config 와 ssh 기본값을 따릅니다.
 type SSH struct {
@@ -108,7 +115,7 @@ func (s *SSH) Run(host, command, stdin string) (string, error) {
 	return s.RunContext(context.Background(), host, command, stdin)
 }
 
-// RunContext also bounds SSH with the caller's lifetime (for disposable VM tests).
+// RunContext는 호출자가 VM 시험을 끝내면 진행 중인 SSH 명령도 종료할 수 있도록 실행 범위를 제한합니다.
 func (s *SSH) RunContext(ctx context.Context, host, command, stdin string) (string, error) {
 	args := append(s.commonArgs("-p"), s.dest(host), command)
 	return s.execStream(ctx, "ssh", s.SSHBin, args, stdin, nil)
@@ -119,7 +126,7 @@ func (s *SSH) Copy(host string, files []string, remoteDir string) error {
 	return s.CopyContext(context.Background(), host, files, remoteDir)
 }
 
-// CopyContext copies files using the same port and deadline as RunContext.
+// CopyContext는 호출자가 지정한 기한과 세션의 SSH 포트를 적용해 파일을 전송합니다.
 func (s *SSH) CopyContext(ctx context.Context, host string, files []string, remoteDir string) error {
 	args := append(s.commonArgs("-P"), "-q")
 	args = append(args, files...)
@@ -149,6 +156,7 @@ type lineWriter struct {
 	buf []byte
 }
 
+// Write는 아직 완성되지 않은 줄을 보관하고 완성한 줄만 진행 표시로 전달합니다.
 func (w *lineWriter) Write(p []byte) (int, error) {
 	w.buf = append(w.buf, p...)
 	for {
@@ -168,6 +176,7 @@ func (w *lineWriter) flush() {
 	}
 }
 
+// execStream는 SSH와 SCP의 실행 기한을 적용하고 진단용 출력과 진행 줄을 수집합니다.
 func (s *SSH) execStream(parent context.Context, tool, bin string, args []string, stdin string, onLine func(string)) (string, error) {
 	timeout := s.Timeout
 	if timeout == 0 {
@@ -211,7 +220,7 @@ func (s *SSH) execStream(parent context.Context, tool, bin string, args []string
 	case tool == "scp":
 		return out.String(), fmt.Errorf("SCP 파일 전송 실패: %w", err)
 	case exitErr.ExitCode() == 255:
-		return out.String(), fmt.Errorf("SSH 연결 또는 세션 실패: %w", err)
+		return out.String(), fmt.Errorf("%w: %w", ErrSSHSession, err)
 	default:
 		return out.String(), fmt.Errorf("원격 명령 실패: %w", err)
 	}

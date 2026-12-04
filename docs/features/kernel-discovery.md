@@ -5,7 +5,24 @@
 <a id="f01"></a>
 ## F01. 실행 커널, GA 범위와 정식 상한
 
+```mermaid
+flowchart TD
+    A["에이전트 보고 (실행 ABI + /proc/version_signature)"] --> B["컨트롤러 호스트 커널 목록"]
+    B --> C["빌더 GET /api/builder/kernels?family=ubuntu"]
+    C --> D{"Debian·RHEL / native__ / HWE 여부"}
+    D -->|제외 대상| X1["수집·배포 제외 (로그 기록)"]
+    D -->|"지원 LTS GA -generic"| E["APT main 정식·updates·security 색인 조회"]
+    E --> F{"publishedKernelVersion과 일치하는 공식 Git 태그 존재?"}
+    F -->|실패·불일치| X2["수집 중단 (개발 태그로 대체 안 함)"]
+    F -->|일치| G["officialTargetTag 확정"]
+    G --> H{"max_kernels 제한 확인"}
+    H -->|범위 내| I["수집 대상 커널 확정"]
+    H -->|범위 밖| J["범위 밖 호스트 별도 보고"]
+```
+
 에이전트는 실행 ABI와 `/proc/version_signature`를 보고합니다. 빌더 설정의 `kernels`가 비어 있으면 컨트롤러의 호스트 커널 목록에서 자기 LTS 시리즈를 고릅니다. [SupportedLTS](../../internal/model/lts.go)에 정의된 기본 범위는 jammy의 5.15.0, noble의 6.8.0, resolute의 7.0.0이며 `-generic`을 대상으로 합니다.
+
+Ubuntu 빌더는 `GET /api/builder/kernels?family=ubuntu`로 목록을 가져오고, 응답에서도 Debian·RHEL 형식의 커널과 `native__` 트랙을 제외합니다. 쿼리를 생략한 빌더에도 같은 목록을 반환합니다. `family=distribution`은 배포판 트랙만, `family=all`은 두 계열 모두를 반환합니다. 수동 `kernels[]`의 배포판 항목은 설정을 읽을 때 경고 후 제외합니다. Ubuntu 파생 커널과 HWE의 기존 수집 보류 사유는 빌더 로그에서 확인할 수 있습니다.
 
 자동 수집에서 최신 Git 태그의 정렬 결과만으로 배포 여부를 판단하지 않습니다. `publishedKernelVersion`은 APT가 신뢰하는 Ubuntu main의 정식·updates·security 색인을 읽고 GA 이미지의 linux 소스 버전을 비교합니다. `officialTargetTag`는 그 버전과 정확히 같은 Ubuntu 태그가 있는지 확인합니다. 색인·태그 확인 실패는 개발 태그로 대체하지 않습니다.
 
@@ -24,6 +41,22 @@ GA와 같은 ABI 이름을 가진 HWE는 Ubuntu 버전 서명으로 가려 배�
 
 <a id="f02"></a>
 ## F02. 후보 선택, 선행 수정과 검토 보류
+
+```mermaid
+flowchart TD
+    S["discoverRange: 오래된 커밋부터 순회"] --> P{"허용 경로 변경 + CVE 표기 또는 CNA 매핑?"}
+    P -->|아니오| SKIP1["건너뜀"]
+    P -->|예| K{"이미 처리됨 또는 관리자 제외?"}
+    K -->|예| SKIP2["건너뜀"]
+    K -->|아니오| PR["resolvePatchSet: 선행 수정 탐색 (최대 12개)"]
+    PR --> CTX["independentPatchSet: 누적 문맥 확인"]
+    CTX --> TB{"skip_trial_build=true?"}
+    TB -->|"아니오 (기본, 주기당 최대 10개)"| BUILD["후보별 시험 빌드 (문맥 불일치 시 활성 패치 포함 재시험)"]
+    TB -->|"예 (허용 수정본만)"| REG["패치 후보 등록 (최종 누적 빌드에서 검증)"]
+    BUILD -->|성공| REG
+    BUILD -->|실패| HOLD["원문·입력 보존 및 검토 보류 (자동 제외 금지)"]
+    HOLD --> RESUME["원인 해결 후 kpctl auto clear로 재개"]
+```
 
 기본 경로는 `kernel/`, `mm/`, `fs/`, `net/`, `security/`, `ipc/`, `io_uring/`, `crypto/`, `block/`, `lib/`, `arch/x86/`입니다. 전체 `drivers/`는 기본 목록에 없습니다. `paths`와 `kernels[].paths`로 범위를 지정할 수 있습니다. 기본 후보는 이 경로를 변경한 CVE 표기 커밋이며, 선택적인 [CNA 매핑](prerelease-and-cna.md#f24)을 켜면 명시적 upstream 수정 ID도 대조합니다.
 

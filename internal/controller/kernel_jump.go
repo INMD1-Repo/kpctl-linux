@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 kernelRefreshTargetID, autoJumpKernelHost, maybeApproveKernelJump, handleHostPrepareKernel 구현·자료형.
+// 이 파일: 호스트별 공식 커널 설치 요청과 검증된 부팅 대상의 자동 재부팅 승인을 처리합니다.
 package controller
 
 import (
@@ -117,14 +117,13 @@ func (s *Server) maybeApproveKernelJump(st *State, h *model.Host, now time.Time)
 // handleHostPrepareKernel 은 POST /api/hosts/{id}/prepare-kernel — 관리자가 커널 점프 1단계
 // (다음 공식 GA 커널 디스크 설치)를 이 호스트에만 요청합니다. auto_prepare_kernel 과 빌더 범위와
 // 상관없이 동작하지만, 재부팅은 하지 않으며 준비가 끝나면 별도의 재부팅 승인이 필요합니다.
+
 func (s *Server) handleHostPrepareKernel(w http.ResponseWriter, r *http.Request, who string) {
 	id := r.PathValue("id")
 	var req model.PrepareKernelBody
-	if r.ContentLength != 0 {
-		if err := readJSON(r, &req); err != nil {
-			writeErr(w, err)
-			return
-		}
+	if err := readOptionalJSON(r, &req); err != nil {
+		writeErr(w, err)
+		return
 	}
 	var name, kernel, latest, msg string
 	err := s.store.Update(func(st *State) error {
@@ -138,34 +137,39 @@ func (s *Server) handleHostPrepareKernel(w http.ResponseWriter, r *http.Request,
 			msg = name + ": 커널 준비 요청을 취소했습니다. 이미 시작한 설치는 끝까지 진행됩니다."
 			return nil
 		}
-		if req.Kernel != "" && req.Kernel != kernel {
-			return fail(http.StatusConflict, "호스트 커널이 바뀌었습니다. 현재 커널 %s 를 다시 확인하세요", kernel)
+		if err := validateKernelPreparation(h, req.Kernel); err != nil {
+			return err
 		}
-		switch {
-		case h.RebootPolicy != model.RebootDrain:
-			return fail(http.StatusConflict, "%s 은 재부팅 정책이 drain 이 아닙니다 (kpctl host set %s -policy drain)", name, name)
-		case model.LTSForKernel(kernel) == nil || model.IsHWESignature(h.Status.KernelSignature):
-			return fail(http.StatusBadRequest, "%s 은 지원하는 LTS GA generic 커널이 아니라 자동 준비할 수 없습니다", name)
-		case h.Status.BootTarget != nil:
-			return fail(http.StatusConflict, "%s 에 이미 준비된 커널(%s)이 있습니다. 커널 점프(재부팅 승인)를 진행하세요", name, h.Status.BootTarget.Kernel)
-		case h.RebootApproval != nil || h.RebootRequestID != 0:
-			return fail(http.StatusConflict, "%s 은 재부팅 승인이 진행 중입니다", name)
-		case h.Status.KernelPrepare != nil && h.Status.KernelPrepare.State == "preparing":
-			return fail(http.StatusConflict, "%s 은 이미 커널을 준비하고 있습니다", name)
-		}
-		u := st.Upstream[kernel]
-		if u != nil {
-			if m := officialGAJumpTag.FindStringSubmatch(u.LatestTag); m != nil {
-				latest = m[1] + "-generic"
+		if h.Status.Distribution != nil {
+			if !h.Status.CanPrepareNative {
+				return fail(http.StatusConflict, "배포판 커널 준비를 지원하는 에이전트로 갱신하세요")
+			}
+			k, ok := model.DistributionTrack(req.TargetTrack)
+			if !ok || req.FromTrack != h.Status.TrackKey() || !model.NewerNativeABI(kernel, k.ABI) {
+				return fail(http.StatusConflict, "실행 트랙과 같은 배포판의 더 새로운 기준 커널을 확인하세요")
+			}
+			if _, ok := s.hasValidBaseProof(req.TargetTrack); !ok {
+				return fail(http.StatusConflict, "대상 커널의 기준 영수증이 필요합니다")
+			}
+			latest = k.ABI
+		} else {
+			if req.FromTrack != "" || req.TargetTrack != "" {
+				return fail(http.StatusConflict, "실행 커널 트랙이 바뀌었습니다")
+			}
+			u := st.Upstream[kernel]
+			if u != nil {
+				if m := officialGAJumpTag.FindStringSubmatch(u.LatestTag); m != nil {
+					latest = m[1] + "-generic"
+				}
+			}
+			if latest == "" {
+				return fail(http.StatusConflict, "%s 커널의 최신 공식 GA 버전을 아직 모릅니다. 빌드 서버의 최신 확인을 기다리세요", kernel)
+			}
+			if !model.NewerGAKernel(kernel, latest) {
+				return fail(http.StatusConflict, "%s 은 이미 최신 GA ABI(%s)입니다. 점프할 새 커널이 없습니다", name, latest)
 			}
 		}
-		if latest == "" {
-			return fail(http.StatusConflict, "%s 커널의 최신 공식 GA 버전을 아직 모릅니다. 빌드 서버의 최신 확인을 기다리세요", kernel)
-		}
-		if !model.NewerGAKernel(kernel, latest) {
-			return fail(http.StatusConflict, "%s 은 이미 최신 GA ABI(%s)입니다. 점프할 새 커널이 없습니다", name, latest)
-		}
-		h.KernelPrepareRequest = &model.KernelPrepareRequest{Kernel: kernel, RequestedBy: who, RequestedAt: time.Now()}
+		h.KernelPrepareRequest = &model.KernelPrepareRequest{Kernel: kernel, FromTrack: req.FromTrack, TargetTrack: req.TargetTrack, RequestedBy: who, RequestedAt: time.Now()}
 		msg = fmt.Sprintf("%s: %s → %s 커널 설치를 요청했습니다. 에이전트 다음 보고 때 시작하며 재부팅하지 않습니다. 준비되면 커널 점프를 승인하세요.", name, kernel, latest)
 		return nil
 	})
@@ -179,4 +183,27 @@ func (s *Server) handleHostPrepareKernel(w http.ResponseWriter, r *http.Request,
 		s.audit(who, "호스트 %s(%s) 커널 준비 요청 %s → %s", name, id, kernel, latest)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": "ok", "message": msg, "target": latest})
+}
+
+// 호스트가 보고한 커널과 진행 중인 유지보수 상태가 새 설치 요청을 허용하는지 확인합니다.
+func validateKernelPreparation(h *model.Host, requestedKernel string) error {
+	name, kernel := h.Hostname, h.Status.Kernel
+	if requestedKernel != "" && requestedKernel != kernel {
+		return fail(http.StatusConflict, "호스트 커널이 바뀌었습니다. 현재 커널 %s 를 다시 확인하세요", kernel)
+	}
+	switch {
+	case h.RebootPolicy != model.RebootDrain:
+		return fail(http.StatusConflict, "%s 은 재부팅 정책이 drain 이 아닙니다 (kpctl host set %s -policy drain)", name, name)
+	case h.Status.ManagementBlock() != "":
+		return fail(http.StatusBadRequest, "%s 커널 준비 불가: %s", name, h.Status.ManagementBlock())
+	case h.Status.Distribution == nil && (model.LTSForKernel(kernel) == nil || model.IsHWESignature(h.Status.KernelSignature)):
+		return fail(http.StatusBadRequest, "%s 은 지원하는 LTS GA generic 커널이 아니라 자동 준비할 수 없습니다", name)
+	case h.Status.BootTarget != nil:
+		return fail(http.StatusConflict, "%s 에 이미 준비된 커널(%s)이 있습니다. 커널 점프(재부팅 승인)를 진행하세요", name, h.Status.BootTarget.Kernel)
+	case h.RebootApproval != nil || h.RebootRequestID != 0:
+		return fail(http.StatusConflict, "%s 은 재부팅 승인이 진행 중입니다", name)
+	case h.Status.KernelPrepare != nil && h.Status.KernelPrepare.State == "preparing":
+		return fail(http.StatusConflict, "%s 은 이미 커널을 준비하고 있습니다", name)
+	}
+	return nil
 }

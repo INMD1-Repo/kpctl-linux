@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 Error, fail, readJSON 구현·자료형.
+// 이 파일: 컨트롤러의 HTTP 응답, 입력 검증, 해시와 외부 명령 실행을 지원합니다.
 package controller
 
 import (
@@ -16,8 +16,11 @@ import (
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"kpctl/internal/model"
 )
 
 // ── HTTP 오류 ──
@@ -29,6 +32,7 @@ type httpError struct {
 	msg  string
 }
 
+// Error는 응답과 감사 기록에 사용할 오류 문구를 보존합니다.
 func (e *httpError) Error() string { return e.msg }
 
 func fail(code int, format string, args ...any) error {
@@ -39,8 +43,36 @@ func fail(code int, format string, args ...any) error {
 
 const maxBody = 64 << 20 // 64MB (빌드 결과 모듈이 base64 로 들어오므로 넉넉하게)
 
+// maxSmallBody 는 미인증으로 도달하는 등록 같은 작은 요청의 본문 상한입니다.
+const maxSmallBody = 64 << 10 // 64KB
+
 func readJSON(r *http.Request, v any) error {
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxBody))
+	return readJSONLimit(r, v, maxBody)
+}
+
+// readOptionalJSON은 본문 길이가 명시적으로 0인 요청에만 기본값을 유지합니다.
+func readOptionalJSON(r *http.Request, v any) error {
+	if r.ContentLength == 0 {
+		return nil
+	}
+	return readJSON(r, v)
+}
+
+// requestJobID는 빌드 결과와 승인·로그 API에서 같은 작업 번호 형식을 사용하게 합니다.
+func requestJobID(r *http.Request) (int, error) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		return 0, fail(http.StatusBadRequest, "작업 번호가 잘못됐습니다")
+	}
+	return id, nil
+}
+
+func writeOK(w http.ResponseWriter) {
+	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
+}
+
+func readJSONLimit(r *http.Request, v any, limit int64) error {
+	dec := json.NewDecoder(io.LimitReader(r.Body, limit))
 	if err := dec.Decode(v); err != nil {
 		return fail(http.StatusBadRequest, "요청 JSON 해석 실패: %v", err)
 	}
@@ -85,7 +117,13 @@ var (
 	cveRe    = regexp.MustCompile(`(?i)CVE-\d{4}-\d{4,}`)
 )
 
-func validKernel(k string) bool { return kernelRe.MatchString(k) && !strings.Contains(k, "..") }
+func validKernel(k string) bool {
+	if strings.HasPrefix(k, "native__") {
+		_, ok := model.DistributionTrack(k)
+		return ok
+	}
+	return kernelRe.MatchString(k) && !strings.Contains(k, "..")
+}
 func validModule(m string) bool { return moduleRe.MatchString(m) }
 
 // normalizeCVEs 는 CVE 목록을 대문자로 맞추고 중복을 없앱니다.
@@ -103,6 +141,25 @@ func normalizeCVEs(in []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// maxHostnameLen 은 DNS 전체 이름 최대 길이(RFC 1035)입니다.
+const maxHostnameLen = 253
+
+// validHostname 은 등록 호스트명이 안전한 문자만 쓰는지 봅니다. 영문·숫자·'.'·'-'·'_'
+// 만 허용하고, 첫 글자는 '-'(명령 옵션 오인)나 '.' 일 수 없습니다. 공백·개행·제어문자와
+// 비ASCII 는 모두 거부되어 audit.log 줄 주입이 막힙니다.
+func validHostname(h string) bool {
+	if h == "" || len(h) > maxHostnameLen || h[0] == '-' || h[0] == '.' {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 // looksLikePatch 는 내용이 diff 형식처럼 보이는지 간단히 확인합니다.

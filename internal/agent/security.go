@@ -31,6 +31,7 @@ func (s hostSecurity) warning() string {
 	return warning
 }
 
+// securityStatus는 펌웨어와 커널의 서명·잠금 정보를 수집해 패치 검증과 보고에 사용합니다.
 func (a *Agent) securityStatus() hostSecurity {
 	root := a.cfg.SysfsRoot
 	if root == "" {

@@ -1,10 +1,9 @@
-// 이 파일: controller 패키지의 recordBuilder, builderLogFile, liveLogFile 구현·자료형.
+// 이 파일: 빌더 하트비트와 실행 중인 작업의 로그를 저장하고 상태를 조회합니다.
 package controller
 
 import (
 	"crypto/sha256"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,14 +24,10 @@ func (s *Server) recordBuilder(st *State, req model.NextJobRequest, remote strin
 		b = &model.BuilderInfo{Name: req.Builder}
 		st.Builders[req.Builder] = b
 	}
-	addr, _, err := net.SplitHostPort(remote)
-	if err != nil {
-		addr = remote
-	}
 	latest, _ := s.builderBinarySHA()
 	b.Series, b.Kernels, b.CanRefresh = req.Series, req.Kernels, req.CanRefresh
 	b.CanPrerelease = req.CanPrerelease
-	b.Addr, b.LastSeen = strings.TrimPrefix(addr, "::ffff:"), time.Now()
+	b.Addr, b.LastSeen = remoteIP(remote), time.Now()
 	b.SHA256, b.UpToDate = req.BinarySHA256, latest == "" || latest == req.BinarySHA256
 	return b
 }
@@ -73,6 +68,10 @@ func (s *Server) handleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, err)
 		return
 	}
+	if reason := model.KernelBuildBlock(req.NativeTrack); reason != "" {
+		writeErr(w, fail(http.StatusConflict, "%s", reason))
+		return
+	}
 	if strings.TrimSpace(req.Builder) == "" || len(req.Builder) > 128 || strings.ContainsAny(req.Builder, "/\\\r\n") ||
 		len(req.Log) > model.BuilderLogLimit || len(req.JobLog) > model.BuilderLogLimit || len(req.Activity.Message) > 4096 || len(req.Maintenance) > 4096 {
 		writeErr(w, fail(http.StatusBadRequest, "빌드 서버 이름이나 상태·로그 크기가 잘못됐습니다"))
@@ -84,8 +83,15 @@ func (s *Server) handleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	err := s.store.Update(func(st *State) error {
-		if err := saveLiveLog(s.builderLogFile(req.Builder), req.Log); err != nil {
-			return err
+		// Native builders run one oneshot poll per minute. Current bundles send
+		// their persistent activity log every time; older bundles send an empty
+		// log outside compilation (including discovery), which must not wipe
+		// what the builder reported before.
+		keepLog := req.Environment == "distribution" && req.Log == ""
+		if !keepLog {
+			if err := saveLiveLog(s.builderLogFile(req.Builder), req.Log); err != nil {
+				return err
+			}
 		}
 		// An old attempt or another builder cannot renew a claim, nor overwrite
 		// the running attempt's log. Finished job logs use a separate file.
@@ -102,7 +108,10 @@ func (s *Server) handleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) 
 			b.Maintenance = req.Maintenance
 		}
 		b.HeartbeatAt, b.Activity, b.Resources = time.Now(), &req.Activity, &req.Resources
-		b.Environment, b.LogTruncated = req.Environment, req.LogTruncated
+		b.Environment = req.Environment
+		if !keepLog {
+			b.LogTruncated = req.LogTruncated
+		}
 		if req.Cache != nil {
 			b.Cache = req.Cache
 		}
@@ -132,7 +141,7 @@ func (s *Server) handleBuilderDetail(w http.ResponseWriter, r *http.Request, who
 			readErr = err
 			return
 		}
-		body = mustJSON(model.BuilderDetail{Builder: b, Log: string(data)})
+		body = mustJSON(model.BuilderDetail{Now: time.Now(), Builder: b, Log: string(data)})
 	})
 	if readErr != nil {
 		writeErr(w, readErr)

@@ -4,7 +4,9 @@ package remote
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -98,5 +100,74 @@ func TestPreflightScriptFallsBackToSSHAddress(t *testing.T) {
 	}
 	if p := controllerProblem(ctrl, f); !strings.Contains(p, "SSH 로 접속한 주소 127.0.0.2") {
 		t.Errorf("안내 문구: %s", p)
+	}
+}
+
+// 빌드 서버 점검: Debian 12 은 네이티브 빌더 점검을, 그 밖의 OS 는 빈 시리즈 "" 대신 OS 이름을 보여야 합니다.
+func TestPreflightBuilderNonUbuntuHosts(t *testing.T) {
+	native := "virt=kvm\ncontainer=none\nsystemd=yes\nvarfree=209715200\nnativebuilderactive=no\nnativebuilderconfig=no\n"
+	for _, tc := range []struct {
+		name, facts, want, avoid string
+		ok                       bool
+	}{
+		{"debian-agent", native + "distro=debian\nrelease=12\ncodename=bookworm\nagent=installed\n", "-force 로도 넘길 수 없음", "", false},
+		{"debian12", native + "distro=debian\nrelease=12\ncodename=bookworm\n", "", "", true},
+		{"debian12-small", strings.Replace(native, "varfree=209715200", "varfree=10485760", 1) + "distro=debian\nrelease=12\ncodename=bookworm\n", "40 GiB", "", false},
+		{"debian12-container", strings.Replace(native, "container=none", "container=lxc", 1) + "distro=debian\nrelease=12\ncodename=bookworm\n", "컨테이너(lxc)", "", false},
+		{"debian13", native + "distro=debian\nrelease=13\ncodename=trixie\n", "IBT", "", false},
+		{"native-running", strings.Replace(native, "nativebuilderactive=no", "nativebuilderactive=yes", 1) + "distro=debian\nrelease=12\ncodename=bookworm\n", "-stop-running", "", false},
+		{"focal", "distro=ubuntu\nrelease=20.04\ncodename=focal\nkernel=5.4.0-200-generic\n", "지원하지 않는 Ubuntu 시리즈 Ubuntu 20.04 (focal)", "", false},
+		{"alpine", "distro=alpine\nrelease=3.20\ncodename=\nkernel=6.6.0-0-lts\n", "지원하지 않는 OS alpine 3.20", "", false},
+		{"noble", "distro=ubuntu\nrelease=24.04\ncodename=noble\nkernel=6.8.0-136-generic\n", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sshBin := filepath.Join(t.TempDir(), "ssh")
+			// 뒤에 오는 같은 키가 이깁니다 (tc.facts 의 agent=installed 등)
+			body := "#!/bin/bash\ncat >/dev/null\ncat <<'FACTS'\nhostname=build\nuid=0\narch=x86_64\nsudo=ok\ncontroller=200\nnameresolves=yes\nagent=none\nbuilderactive=no\nbuilderconfig=no\n" + tc.facts + "FACTS\n"
+			if err := os.WriteFile(sshBin, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			s := &Session{SSH: &SSH{SSHBin: sshBin}, Target: "10.0.0.176"}
+			problems, _, err := s.Preflight(PreflightOptions{ForBuilder: true, Arch: "x86_64", ControllerURL: "https://ctl:8443", Series: []string{"jammy", "noble", "resolute"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := strings.Join(problems, "\n")
+			if tc.ok != (len(problems) == 0) || tc.want != "" && !strings.Contains(all, tc.want) || tc.avoid != "" && strings.Contains(all, tc.avoid) {
+				t.Fatalf("problems:\n%s", all)
+			}
+			if strings.Count(all, "에이전트가 설치된") > 1 {
+				t.Fatalf("에이전트 문제가 중복됐습니다:\n%s", all)
+			}
+		})
+	}
+}
+
+func TestDebianPreflightStopsOnAPTUpdateFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		options     PreflightOptions
+		uid, prefix string
+	}{
+		{"client", PreflightOptions{ForInstall: true}, "0", ""},
+		{"builder", PreflightOptions{ForBuilder: true}, "1000", "sudo -n "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			sshBin := filepath.Join(dir, "ssh")
+			body := "#!/bin/bash\n" +
+				"case \"${!#}\" in\n" +
+				"  'bash -s -- '*) cat >/dev/null; printf 'hostname=test\\nuid=" + tc.uid + "\\nsudo=ok\\ndistro=debian\\n' ;;\n" +
+				"  '" + tc.prefix + "apt-get -o APT::Update::Error-Mode=any update') echo 'repository unavailable' >&2; exit 100 ;;\n" +
+				"  *) exit 125 ;;\nesac\n"
+			if err := os.WriteFile(sshBin, []byte(body), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			s := &Session{SSH: &SSH{SSHBin: sshBin}, Target: "fixture"}
+			_, _, err := s.Preflight(tc.options)
+			if err == nil || !strings.Contains(err.Error(), "repository unavailable") || !strings.Contains(err.Error(), "apt-get update") {
+				t.Fatalf("preflight failed to report the APT error: %v", err)
+			}
+		})
 	}
 }

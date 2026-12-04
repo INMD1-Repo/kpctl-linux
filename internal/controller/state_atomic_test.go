@@ -142,7 +142,7 @@ func TestStoreUpdateAtomicTemporaryWriteFailureLeavesLiveStateUntouched(t *testi
 		}
 		return os.Open(name) // 실제 Write가 EBADF로 실패하는 읽기 전용 FD
 	}
-	err := store.updateAtomic(mutateAtomicState, ops)
+	err := store.updateAtomic(mutateAtomicState, nil, ops)
 	if err == nil || !strings.Contains(err.Error(), "임시 파일 기록 실패") {
 		t.Fatalf("실제 임시 파일 Write 오류 누락: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestStoreUpdateAtomicRenameFailureLeavesLiveStateUntouched(t *testing.T) {
 	ops := defaultAtomicStateIO()
 	failure := errors.New("filesystem refused commit rename")
 	ops.rename = func(_, _ string) error { return failure }
-	err := store.updateAtomic(mutateAtomicState, ops)
+	err := store.updateAtomic(mutateAtomicState, nil, ops)
 	if !errors.Is(err, failure) || !strings.Contains(err.Error(), "atomic rename") {
 		t.Fatalf("rename 오류 누락: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestStoreUpdateAtomicPostRenameFsyncFailureRestoresPreviousInode(t *testing
 		}
 		return dir.Sync()
 	}
-	err := store.updateAtomic(mutateAtomicState, ops)
+	err := store.updateAtomic(mutateAtomicState, nil, ops)
 	if !errors.Is(err, failure) || calls != 3 || !strings.Contains(err.Error(), "이전 상태 복구·fsync 완료") {
 		t.Fatalf("rename 뒤 fsync 오류 복구를 놓침: %v, calls=%d", err, calls)
 	}
@@ -209,7 +209,7 @@ func TestStoreUpdateAtomicFailedRestoreKeepsRecoverableBackupAndExplicitError(t 
 		}
 		return os.Rename(old, new)
 	}
-	err := store.updateAtomic(mutateAtomicState, ops)
+	err := store.updateAtomic(mutateAtomicState, nil, ops)
 	if err == nil || !strings.Contains(err.Error(), "이전 이름 복구도 실패") || !strings.Contains(err.Error(), "백업=") {
 		t.Fatalf("복구 불가 상태를 명시하지 않음: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestStoreUpdateAtomicFailedRestoreFsyncDoesNotClaimDurability(t *testing.T)
 		}
 		return dir.Sync()
 	}
-	err := store.updateAtomic(mutateAtomicState, ops)
+	err := store.updateAtomic(mutateAtomicState, nil, ops)
 	if err == nil || !strings.Contains(err.Error(), "전원 장애 후 지속성은 미확인") {
 		t.Fatalf("지속성 미확인 상태를 성공/복구완료로 처리함: %v", err)
 	}
@@ -261,7 +261,7 @@ func TestStoreUpdateAtomicFirstSaveFsyncFailureRestoresMissingFile(t *testing.T)
 		}
 		return dir.Sync()
 	}
-	err = store.updateAtomic(func(st *State) error { st.NextJobID = 12; return nil }, ops)
+	err = store.updateAtomic(func(st *State) error { st.NextJobID = 12; return nil }, nil, ops)
 	if !errors.Is(err, failure) || store.st != original || store.st.NextJobID != 0 {
 		t.Fatalf("초기 상태 저장 실패가 반영됨: %v", err)
 	}
@@ -293,5 +293,52 @@ func TestStoreUpdateAtomicStoredJSONMatchesLiveState(t *testing.T) {
 	}
 	if string(liveJSON) != string(diskJSON) {
 		t.Fatal("성공한 저장과 live State가 다름")
+	}
+}
+
+// rollback 은 fn·저장 실패 때 store 잠금을 쥔 채 호출되고, 성공이나 커밋 여부가
+// 불확실한 실패(디스크에 새 상태가 남았을 수 있음)에서는 호출되지 않아야 합니다.
+func TestStoreUpdateAtomicWithRollbackRunsUnderLock(t *testing.T) {
+	run := func(t *testing.T, fn func(*State) error, ops stateAtomicIO) (called bool, err error) {
+		store, _ := atomicStateFixture(t)
+		err = store.updateAtomic(fn, func() {
+			called = true
+			if store.mu.TryLock() {
+				store.mu.Unlock()
+				t.Error("rollback ran without the store lock")
+			}
+		}, ops)
+		return called, err
+	}
+	refuse := errors.New("refused")
+	if called, err := run(t, func(st *State) error { return refuse }, defaultAtomicStateIO()); !called || !errors.Is(err, refuse) {
+		t.Fatalf("fn failure: called=%v err=%v", called, err)
+	}
+	renameFail := defaultAtomicStateIO()
+	renameFail.rename = func(_, _ string) error { return errors.New("rename refused") }
+	if called, err := run(t, mutateAtomicState, renameFail); !called || err == nil {
+		t.Fatalf("persist failure: called=%v err=%v", called, err)
+	}
+	if called, err := run(t, mutateAtomicState, defaultAtomicStateIO()); called || err != nil {
+		t.Fatalf("success: called=%v err=%v", called, err)
+	}
+	// rename 뒤 fsync 실패 + 복구 rename 실패 → 새 상태가 디스크에 남음
+	uncertain := defaultAtomicStateIO()
+	syncs, renames := 0, 0
+	uncertain.syncDir = func(dir *os.File) error {
+		if syncs++; syncs == 2 {
+			return errors.New("commit sync failed")
+		}
+		return dir.Sync()
+	}
+	uncertain.rename = func(old, new string) error {
+		if renames++; renames == 2 {
+			return errors.New("restore rename failed")
+		}
+		return os.Rename(old, new)
+	}
+	called, err := run(t, mutateAtomicState, uncertain)
+	if called || !errors.Is(err, errStateCommitUncertain) || !strings.Contains(err.Error(), "이전 이름 복구도 실패") {
+		t.Fatalf("uncertain commit: called=%v err=%v", called, err)
 	}
 }

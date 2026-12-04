@@ -39,8 +39,8 @@ func TestBuilderWizardBuildsCommand(t *testing.T) {
 	if got != want {
 		t.Fatalf("명령줄\n got %s\nwant %s", got, want)
 	}
-	if !reflect.DeepEqual(w.copyArgs(), []string{"copy", "-ssh-user", "root", "build-noble"}) {
-		t.Fatalf("키 등록 인자: %v", w.copyArgs())
+	if !reflect.DeepEqual(w.copyArgs(w.hosts), []string{"copy", "-ssh-user", "root", "build-noble"}) {
+		t.Fatalf("키 등록 인자: %v", w.copyArgs(w.hosts))
 	}
 	if !strings.Contains(out.String(), "root 는 안 됩니다") || !strings.Contains(out.String(), "커널 이름 형식이 아닙니다") {
 		t.Errorf("잘못된 답 안내가 없습니다:\n%s", out)
@@ -83,8 +83,8 @@ func TestAgentWizardBuildsCommand(t *testing.T) {
 	if got := shellJoin(w.args(false)); got != "-from-dhcp -ssh-user ubuntu -group server" {
 		t.Fatalf("DHCP 명령줄: %s", got)
 	}
-	if !reflect.DeepEqual(w.copyArgs(), []string{"copy", "-ssh-user", "ubuntu", "-from-dhcp"}) {
-		t.Fatalf("키 등록 인자: %v", w.copyArgs())
+	if !reflect.DeepEqual(w.copyArgs([]string{"node-02"}), []string{"copy", "-ssh-user", "ubuntu", "node-02"}) {
+		t.Fatalf("키 등록 인자: %v", w.copyArgs([]string{"node-02"}))
 	}
 
 	p, _ = scripted("1", "")
@@ -202,6 +202,31 @@ func TestRunWizardInstallsOnlyHostsThatPassed(t *testing.T) {
 	}
 }
 
+func TestWizardOffersKeyRegistrationOnlyForSSHFailures(t *testing.T) {
+	plan := wizardPlan{command: "install", source: []string{"-from-dhcp"}}
+	results := []hostResult{{target: "apt-host", result: "점검 실패"}, {target: "ssh-host", result: sshFailureResult}}
+	check := func(_ *client.Client, args []string) ([]hostResult, error) {
+		if args[0] != "-check" {
+			t.Fatalf("unexpected install: %v", args)
+		}
+		return results, errors.New("점검 실패")
+	}
+	keyCalls := 0
+	register := func(_ *client.Client, args []string) error {
+		keyCalls++
+		if !reflect.DeepEqual(args, []string{"copy", "ssh-host"}) {
+			t.Fatalf("키 등록 대상: %v", args)
+		}
+		results = results[:1] // 재점검에는 APT 오류만 남습니다.
+		return nil
+	}
+	p, out := scripted("y")
+	err := runWizard(nil, p, &plan, check, register)
+	if err == nil || keyCalls != 1 || strings.Count(out.String(), "SSH 키를 등록하고 다시 점검할까요") != 1 {
+		t.Fatalf("err=%v, 키 등록 %d회\n%s", err, keyCalls, out)
+	}
+}
+
 func TestRunWizardWithoutCheckedHosts(t *testing.T) {
 	for _, checkErr := range []error{nil, errors.New("예약 파일 읽기 실패")} {
 		plan := &wizardPlan{command: "install", source: []string{"-from-dhcp"}}
@@ -224,5 +249,36 @@ func TestRunWizardWithoutCheckedHosts(t *testing.T) {
 		if answer, _ := p.in.ReadString('\n'); answer != "Y\n" {
 			t.Fatalf("점검 결과가 비어 있는데 확인 입력을 소비했습니다")
 		}
+	}
+}
+
+// 질문형 설치: Debian 12 커널은 호스트 칸에서는 거부하고 커널 칸에서는 받습니다.
+// 빌드할 수 없는 Debian 13 커널은 커널 칸에서 이유와 함께 중단합니다.
+func TestBuilderWizardDistributionKernels(t *testing.T) {
+	p, _ := scripted("10.0.0.176 6.1.0-57-amd64")
+	if _, err := askBuilderPlan(p); err == nil || !strings.Contains(err.Error(), "호스트 주소가 아닙니다") {
+		t.Fatalf("호스트 칸: %v", err)
+	}
+	p, out := scripted("build-debian12", "", "", "6.1.0-57-amd64", "", "", "", "", "")
+	w, err := askBuilderPlan(p)
+	if err != nil || !reflect.DeepEqual(w.kernels, []string{"6.1.0-57-amd64"}) {
+		t.Fatalf("커널 칸: %v %v\n%s", w, err, out)
+	}
+	// Debian 커널만 고르면 메모리·이미지·ccache 질문 없이 업그레이드 질문으로 (y, 멈춤 예, 설정 새로)
+	p, out = scripted("build-debian12", "", "", "6.1.0-57-amd64", "y", "", "y")
+	if w, err := askBuilderPlan(p); err != nil || len(w.setup) != 0 || shellJoin(w.args(false)) != "-stop-running -reset-config build-debian12 6.1.0-57-amd64" {
+		t.Fatalf("네이티브 질문: %+v %v\n%s", w, err, out)
+	}
+	if strings.Contains(out.String(), "빌드 메모리 한도") || !strings.Contains(out.String(), "Ubuntu 빌더 전용이라 건너뜁니다") {
+		t.Errorf("Ubuntu 전용 질문을 건너뛰지 않았습니다:\n%s", out)
+	}
+	p, out = scripted("build-trixie", "", "", "6.12.118+deb13-amd64", "", "", "", "", "")
+	if _, err := askBuilderPlan(p); err == nil || !strings.Contains(err.Error(), "IBT") {
+		t.Fatalf("Debian 13: %v\n%s", err, out)
+	}
+	// 호스트 이름이 -amd64 로 끝나도 커널로 오인하지 않음
+	p, _ = scripted("10.0.0-build-amd64", "", "", "", "", "", "", "")
+	if w, err := askBuilderPlan(p); err != nil || !reflect.DeepEqual(w.hosts, []string{"10.0.0-build-amd64"}) {
+		t.Fatalf("호스트 이름: %v %v", w, err)
 	}
 }

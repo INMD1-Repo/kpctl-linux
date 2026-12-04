@@ -17,6 +17,7 @@ import (
 	"kpctl/internal/model"
 )
 
+// Builder는 컨트롤러에 연결해 빌드와 수집을 실행하고 커널별 진행 상태를 유지합니다.
 type Builder struct {
 	cfg     *Config
 	c       *client.Client
@@ -42,6 +43,7 @@ type Builder struct {
 	progress          *liveProgress
 	output            io.Writer // offline worker output; never contains controller credentials
 	headersRoot       string    // empty uses /usr/src
+	modulesRoot       string    // empty uses /lib/modules
 	activeKernels     []string
 	profileFailed     map[string]debugFailure
 	archiveJobRetryAt map[int]time.Time // only the work loop reads or writes this map
@@ -53,6 +55,7 @@ type Builder struct {
 	cveFeedSnapshot   *cveFeedSnapshot     // URL·검증한 Git commit이 같으면 CNA 매핑 재파싱 생략
 }
 
+// New는 빌더의 인증 클라이언트를 만들고 자동 업데이트에 사용할 실행 파일 해시를 읽습니다.
 func New(cfg *Config) (*Builder, error) {
 	c, err := client.New(cfg.ControllerURL, cfg.Token, cfg.CAFile)
 	if err != nil {
@@ -264,6 +267,9 @@ func (b *Builder) sendResult(id int, result model.BuildResult) error {
 // build 는 작업 하나를 실제로 빌드합니다.
 func (b *Builder) build(task model.BuildTask) model.BuildResult {
 	job := task.Job
+	if model.IsDistributionKernelKey(job.Kernel) {
+		return model.BuildResult{Error: "배포판 커널 작업에는 네이티브 빌더가 필요합니다"}
+	}
 	for _, p := range task.Patches {
 		if err := p.Validate(); err != nil {
 			return model.BuildResult{Error: err.Error()}

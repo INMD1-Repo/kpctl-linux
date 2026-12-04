@@ -30,6 +30,32 @@ async function ready() { await screen.findByRole('navigation', { name: '화면' 
 async function page(name) { fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name, exact: true })); }
 
 describe('React 관리자 화면', () => {
+  it.each([['debian', '12']])('%s %s 타이머의 정상 대기와 이전 빌더의 작업 조회를 구분한다', async (distro, release) => {
+    const native = builderFixture({ name: distro, series: distro + release, up_to_date: false,
+      kernels: [`native__${distro}__${release}__amd64__fixture`], environment: 'distribution',
+      heartbeat_at: new Date(Date.now() - 70000).toISOString(), activity: { phase: 'idle' } });
+    const old = { ...native, name: 'old', environment: '', activity: null, heartbeat_at: null };
+    const outdated = { ...native, name: 'outdated', sha256: 'a'.repeat(64) };
+    mount({ status: statusFixture({ builders: { [distro]: native, old, outdated } }) });
+    await ready(); await page('빌드 작업');
+    expect(screen.getAllByText('연결됨')).toHaveLength(2);
+    expect(screen.getByText('작업 조회 확인')).toBeTruthy();
+    expect(screen.getAllByText('설치 묶음으로 관리')).toHaveLength(2);
+    expect(screen.getByText('모듈 검증 도구 갱신 필요')).toBeTruthy();
+    expect(screen.queryByText('빌더 업데이트 대기')).toBeNull();
+    expect(screen.queryByText('실시간 보고 미지원')).toBeNull();
+  });
+  it('호스트 행에서 등록 주소와 OS·아키텍처·에이전트 버전을 확인한다', async () => {
+    const status = statusFixture();
+    Object.assign(status.hosts[0], { addr: '192.0.2.12', info: { os: 'debian', os_version: '12',
+      pretty_name: 'Debian GNU/Linux 12', arch: 'amd64', agent_version: 'v1.2.3' } });
+    mount({ status }); await ready(); await page('호스트');
+    const row = screen.getByText('canary').closest('tr');
+    for (const value of ['192.0.2.12', 'Debian GNU/Linux 12 · amd64', '에이전트 v1.2.3']) {
+      expect(within(row).getByText(value)).toBeTruthy();
+    }
+  });
+
   it('수집 실패 유형을 표시하고 사유가 있어야 커밋별 관리자 제외를 전송한다', async () => {
     const kernel = '6.8.0-136-generic', commit = 'a'.repeat(40);
     const problem = { problem: 'objtool: unexpected klp reloc for new symbol', problem_kind: 'unsupported',
@@ -283,6 +309,51 @@ describe('React 관리자 화면', () => {
     expect(app.mutations()[0]).toMatchObject({ path: '/api/hosts/host-1/prepare-kernel', body: { kernel: '6.8.0-136-generic' } });
   });
 
+  it.each([
+    ['debian', '12', '6.1.0-9-amd64', '6.1.27-1', '6.1.0-57-amd64', '6.1.192-3'],
+  ])('%s 커널 준비는 현재 트랙과 검증한 대상 트랙을 지정한다', async (distro, release, abi, version, next, nextVersion) => {
+    const status = statusFixture();
+    const host = status.hosts[0];
+    const prefix = `native__${distro}__${release}__amd64__`;
+    host.track_key = prefix + abi + '__' + version + '__' + '1'.repeat(40);
+    host.native_jump_track = prefix + next + '__' + nextVersion + '__' + '2'.repeat(40);
+    host.rollout_eligibility = { status: 'pending_kernel_jump' };
+    Object.assign(host.status, { kernel: abi, kernel_signature: '', boot_target: null, can_prepare_native: true,
+      distribution: { distro, release, arch: 'amd64', abi, version, build_id: '1'.repeat(40) } });
+    const app = mount({ status }); await ready(); await page('호스트');
+    expect(screen.getByText('커널 점프 가능')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '새 커널 준비 → ' + next }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '설치 요청' }));
+    await waitFor(() => expect(app.mutations()).toHaveLength(1));
+    expect(app.mutations()[0]).toMatchObject({ path: '/api/hosts/host-1/prepare-kernel',
+      body: { kernel: abi, from_track: host.track_key, target_track: host.native_jump_track } });
+  });
+
+  it('기준 커널로 부팅한 호스트는 전체 트랙으로 최신 수정 빌드를 요청한다', async () => {
+    const status = statusFixture({ native_auto_pin: true, jobs: [], tracks: [] });
+    const host = status.hosts[0], abi = '6.1.0-57-amd64', version = '6.1.192-3';
+    host.track_key = `native__debian__12__amd64__${abi}__${version}__${'2'.repeat(40)}`;
+    host.rollout_eligibility = { status: 'pending_release' };
+    Object.assign(host.status, { version: 0, kernel: abi, boot_target: null, kernel_signature: '',
+      distribution: { distro: 'debian', release: '12', abi, version } });
+    const app = mount({ status }); await ready(); await page('호스트');
+    expect(screen.getByText('패치 배포 대기')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '확인·빌드' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '빌드 요청' }));
+    await waitFor(() => expect(app.mutations()).toHaveLength(1));
+    expect(app.mutations()[0]).toMatchObject({ method: 'POST', path: `/api/kernels/${host.track_key}/refresh` });
+  });
+
+  it('네이티브 빌더 상세는 컨트롤러의 보고 시각을 기준으로 연결을 표시한다', async () => {
+    const now = '2024-01-01T01:02:00Z';
+    const builder = builderFixture({ name: 'debian', environment: 'distribution', heartbeat_at: '2024-01-01T01:00:55Z', activity: { phase: 'idle' } });
+    mount({ status: statusFixture({ builders: { debian: builder } }), route: call =>
+      call.path === '/api/builders/debian' ? response({ now, builder, log: '' }) : undefined });
+    await ready(); await page('빌드 작업');
+    fireEvent.click(screen.getByRole('button', { name: '실시간 상태·로그' }));
+    expect(await within(screen.getByRole('dialog')).findByText('연결됨')).toBeTruthy();
+  });
+
   it('커널 준비를 요청한 호스트는 요청 상태와 취소만 보여 준다', async () => {
     const status = statusFixture();
     status.hosts[0].status.boot_target = null;
@@ -409,6 +480,30 @@ describe('React 관리자 화면', () => {
     expect(screen.getByText('공식 정보 부족 99')).toBeTruthy();
     expect(screen.getByText(/목록이 오래됐거나/)).toBeTruthy();
     expect(screen.getByText(/모든 수정과 공격 차단이 검증됐다는 뜻이 아닙니다/)).toBeTruthy();
+  });
+
+  it('Debian CVE는 트래커 판정, urgency와 no-dsa 원문을 보여 준다', async () => {
+    const status = statusFixture();
+    status.hosts[0].status.distribution = { distro: 'debian', release: '12' };
+    const cve = 'CVE-2026-1004';
+    const url = 'https://security-tracker.debian.org/tracker/' + cve;
+    mount({ status, coverage: coverageFixture({
+      source_provider: 'debian', series: 'bookworm', kernel: '6.1.0-57-amd64', base_version: '6.1.192-3',
+      counts: { open: 1 }, total: 1, rows: [{ cve, status: 'open', priority: 'unknown',
+        tracker_url: url, tracker_status: 'open', urgency: 'low', nodsa: 'Minor issue', nodsa_reason: 'postponed' }],
+    }) });
+    await ready(); await page('CVE 현황');
+    expect((await screen.findByRole('link', { name: cve })).getAttribute('href')).toBe(url);
+    expect(screen.getByText('Debian 미분류')).toBeTruthy();
+    expect(screen.getByText('Debian 미수정 1')).toBeTruthy();
+    expect(screen.getByText('low')).toBeTruthy();
+    expect(screen.getByText(/no-dsa.*postponed.*Minor issue/)).toBeTruthy();
+    expect(screen.queryByText('Canonical 공식 OSV')).toBeNull();
+    expect(screen.queryByText(/라이브패치 후보 포함 가능/)).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'CVE 상태' }));
+    expect(await screen.findByRole('option', { name: '새 공식 릴리스에서 수정' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: '실행 모듈에 포함' })).toBeNull();
   });
 
   it('CVE 표는 15건 단위로 다음·이전 페이지를 요청한다', async () => {

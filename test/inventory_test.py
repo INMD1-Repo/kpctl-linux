@@ -22,6 +22,19 @@ class VendorInventory(unittest.TestCase):
         self.assertNotIn("resolute", result["releases"])
         self.assertEqual("6.8.0-137.137", result["releases"]["noble"]["ranges"][0]["events"][1]["fixed"])
 
+    def test_jammy_lts_release(self):
+        entry = self.entry(ecosystem="Ubuntu:22.04:LTS")
+        entry["affected"][0]["ranges"][0]["events"][1]["fixed"] = "5.15.0-170.180"
+        result = inventory.compact(entry)
+        self.assertEqual(["jammy"], list(result["releases"]))
+        self.assertEqual("5.15.0-170.180", result["releases"]["jammy"]["ranges"][0]["events"][1]["fixed"])
+        # Jammy and noble entries in one record map to separate releases.
+        both = self.entry()
+        both["affected"].append(self.entry(ecosystem="Ubuntu:22.04:LTS")["affected"][0])
+        self.assertEqual({"jammy", "noble"}, set(inventory.compact(both)["releases"]))
+        # Only the LTS ecosystem string maps; Pro/ESM variants of 22.04 stay unknown.
+        self.assertEqual({}, inventory.compact(self.entry(ecosystem="Ubuntu:Pro:22.04:LTS"))["releases"])
+
     def test_withdrawn_and_duplicate_release(self):
         entry = self.entry()
         entry["withdrawn"] = "2026-11-02T00:00:00Z"

@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 handleWeb 구현·자료형.
+// 이 파일: 컨트롤러에 내장된 관리자 웹 화면과 정적 파일을 제공합니다.
 package controller
 
 import (

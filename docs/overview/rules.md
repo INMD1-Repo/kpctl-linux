@@ -27,4 +27,4 @@ Secure Boot, lockdown 또는 sig_enforce 중 읽지 못한 값이 있으면 서�
 
 MOK 등록 예약 자체는 재부팅하지 않습니다. 자동 커널 점프는 `auto_prepare_kernel` 조건과 `auto_jump_kernel_hosts`의 정확한 호스트 ID 허용 목록을 모두 통과해야 합니다. 그 외에는 준비된 새 GA 커널에 대한 관리자 승인이 필요합니다. 등록 예약, 디스크 커널 준비, 재부팅 승인을 각각 확인해야 합니다.
 
-근거: [작업 생성](../../internal/controller/jobs.go), [자동화](../../internal/controller/auto.go)의 `planAuto`, [승급·자격](../../internal/controller/rollout.go)의 `promoteProblems`와 `rolloutEligibility`, [공통 보안 판단](../../internal/model/signing.go)의 `SignaturePolicy`, [외부 패치 검사](../../internal/agent/kpatch.go)의 `checkCanLoad`, [재부팅](../../internal/controller/reboot.go), [허용 목록 점프](../../internal/controller/kernel_jump.go).
+근거: [작업 생성](../../internal/controller/jobs.go), [자동화](../../internal/controller/auto.go)의 `planAuto`, [rollout.go](../../internal/controller/rollout.go)의 `promoteProblems`, [rollout_eligibility.go](../../internal/controller/rollout_eligibility.go)의 `rolloutEligibility`, [공통 보안 판단](../../internal/model/signing.go)의 `SignaturePolicy`, [외부 패치 검사](../../internal/agent/kpatch.go)의 `checkCanLoad`, [재부팅](../../internal/controller/reboot.go), [허용 목록 점프](../../internal/controller/kernel_jump.go).

@@ -35,11 +35,19 @@ func TestSigningDownloadRequiresReleasedMetadataAndMatchingBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	callAPI(t, s, "GET", url, "", http.StatusNotFound)
-	// 기존 기본 URL은 기존 클라이언트와 같은 계약을 유지합니다.
-	callAPI(t, s, "GET", "/artifacts/"+testKernel+"/"+module+".ko", "", http.StatusOK)
-	if err := s.store.Update(func(st *State) error { st.job(id).Status = model.JobReleased; return nil }); err != nil {
+	// 기본(무키) URL도 승인 전(JobBuilt)에는 내려주지 않습니다.
+	callAPI(t, s, "GET", "/artifacts/"+testKernel+"/"+module+".ko", "", http.StatusNotFound)
+	defaultSum, err := fileSHA256(s.artifactFile(testKernel, module))
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.store.Update(func(st *State) error {
+		st.job(id).Status, st.job(id).SHA256 = model.JobReleased, defaultSum
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	callAPI(t, s, "GET", "/artifacts/"+testKernel+"/"+module+".ko", "", http.StatusOK)
 	if got := callAPI(t, s, "GET", url, "", http.StatusOK); got != "verified-next-key" {
 		t.Fatalf("다른 바이트 제공: %q", got)
 	}

@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 finishReboot, rebootProblem, refreshRebootDrain 구현·자료형.
+// 이 파일: 호스트 재부팅 승인과 일회성 실행 요청, 재부팅 결과를 관리합니다.
 package controller
 
 import (
@@ -83,6 +83,18 @@ func (s *Server) refreshRebootDrain(id string) {
 	})
 }
 
+func (s *Server) validRebootTarget(h *model.Host) bool {
+	t := h.Status.BootTarget
+	if h.Status.ManagementBlock() != "" || !model.ValidBootTarget(h.Status.Kernel, t) || model.IsHWESignature(h.Status.KernelSignature) {
+		return false
+	}
+	if h.Status.Distribution == nil {
+		return t.Track == ""
+	}
+	_, ok := s.hasValidBaseProof(t.Track)
+	return h.Status.CanPrepareNative && t.Track != "" && ok
+}
+
 func (s *Server) handleHostReboot(w http.ResponseWriter, r *http.Request, who string) {
 	s.rebootMu.Lock()
 	defer s.rebootMu.Unlock()
@@ -114,8 +126,8 @@ func (s *Server) handleHostReboot(w http.ResponseWriter, r *http.Request, who st
 		if h.RebootRequestID != 0 {
 			return fail(http.StatusConflict, "이미 재부팅 승인됨 (요청 #%d)", h.RebootRequestID)
 		}
-		if !model.ValidBootTarget(h.Status.Kernel, h.Status.BootTarget) || model.IsHWESignature(h.Status.KernelSignature) {
-			return fail(http.StatusConflict, "새 GA 디스크 커널 준비가 필요합니다: %s", h.Status.BootProblem)
+		if !s.validRebootTarget(h) {
+			return fail(http.StatusConflict, "검증된 디스크 커널 준비가 필요합니다: %s", h.Status.BootProblem)
 		}
 		if req.TargetID == "" || req.TargetID != h.Status.BootTarget.ID {
 			return fail(http.StatusConflict, "승인 화면의 커널 정보가 바뀌었습니다. 준비된 커널을 다시 확인하세요")
@@ -161,7 +173,7 @@ func (s *Server) handleRebootClaim(w http.ResponseWriter, r *http.Request, id st
 		if err := rebootProblem(h, time.Now()); err != nil {
 			return fail(http.StatusConflict, "%v", err)
 		}
-		if req.BootID != a.FromBootID || h.Status.BootID != a.FromBootID || h.Status.Kernel != a.FromKernel || req.TargetID != a.Target.ID || h.Status.BootTarget == nil || *h.Status.BootTarget != a.Target {
+		if !s.validRebootTarget(h) || req.BootID != a.FromBootID || h.Status.BootID != a.FromBootID || h.Status.Kernel != a.FromKernel || req.TargetID != a.Target.ID || h.Status.BootTarget == nil || *h.Status.BootTarget != a.Target {
 			return fail(http.StatusConflict, "승인한 부팅·커널 정보와 다릅니다")
 		}
 		now := time.Now()
@@ -186,7 +198,7 @@ func reconcileReboot(h *model.Host, req model.ReportRequest) {
 		return
 	}
 	if req.Status.BootID != "" && req.Status.BootID != a.FromBootID {
-		if a.DispatchedAt != nil && req.LastRebootID == a.ID && req.Status.Kernel == a.Target.Kernel && model.SignatureVersion(req.Status.KernelSignature) == a.Target.PackageVersion {
+		if a.DispatchedAt != nil && req.LastRebootID == a.ID && a.Target.MatchesBoot(req.Status) {
 			finishReboot(h, "booted", "관리자 승인 대상 커널로 실제 부팅 확인")
 		} else {
 			finishReboot(h, "failed", "부팅은 바뀌었으나 승인 대상 커널·실행 기록이 일치하지 않습니다")

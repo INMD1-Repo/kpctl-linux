@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 handleExcludeCommit, handleCancelExcludeCommit 구현·자료형.
+// 이 파일: 관리자가 커밋 제외를 결정하거나 취소할 때 판단 근거를 기록합니다.
 package controller
 
 import (
@@ -58,7 +58,7 @@ func (s *Server) handleExcludeCommit(w http.ResponseWriter, r *http.Request, who
 	}
 	s.audit(who, "관리자 커밋 제외 kernel=%s commit=%s 사유=%q (미해결 유지, 자동 배포 재개 안 함)", kernel, commit, req.Reason)
 	s.markResolvedHolds()
-	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
+	writeOK(w)
 }
 
 func (s *Server) handleCancelExcludeCommit(w http.ResponseWriter, r *http.Request, who string) {
@@ -95,5 +95,5 @@ func (s *Server) handleCancelExcludeCommit(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	s.audit(who, "관리자 커밋 제외 취소 kernel=%s commit=%s (다음 수집에서 재시험)", kernel, commit)
-	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
+	writeOK(w)
 }

@@ -1,4 +1,4 @@
-// 이 파일: agent 패키지의 maybePrepareKernel, finishKernelPrepare, failKernelPrepare 구현·자료형.
+// 이 파일: 커널 준비 요청의 재시도 여부를 판단하고 준비 작업의 실행과 결과를 관리합니다.
 package agent
 
 import (
@@ -18,24 +18,33 @@ import (
 )
 
 const (
-	kernelPrepareRetry   = 6 * time.Hour
-	kernelPrepareTimeout = 45 * time.Minute
-	kernelPrepareGrace   = 30 * time.Second
-	kernelPrepareBin     = "/usr/local/sbin/kpctl-prepare-kernel"
+	kernelPrepareLogBytes = 4096
+	kernelPrepareRetry    = 6 * time.Hour
+	kernelPrepareTimeout  = 45 * time.Minute
+	kernelPrepareGrace    = 30 * time.Second
+	kernelPrepareBin      = "/usr/local/sbin/kpctl-prepare-kernel"
 )
 
 type kernelPrepareResult struct {
 	err error
 }
 
-// The worker only returns a result. State remains owned by Cycle, including
-// during network reports, patch application and reboot approval expiry checks.
+// maybePrepareKernel은 요청과 기존 부팅 상태를 대조해 커널 준비를 시작합니다. 준비 작업의 결과는 보고 주기에서 반영합니다.
 func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
 	if !resp.PrepareKernel || resp.Reboot != nil || resp.RebootID != 0 || a.st.PendingReboot != nil || a.st.BootChoiceArmed || a.prepareDone != nil {
 		return false
 	}
 	kernel := a.kernelRelease()
-	if model.LTSForKernel(kernel) == nil || model.IsHWESignature(a.kernelSignature()) {
+	proof := resp.PrepareDistribution
+	if a.distribution != nil {
+		if proof == nil || !proof.Valid(proof.Track) || a.identityError != "" || resp.PrepareKernelTargetID != "" {
+			return false
+		}
+		target, _ := model.DistributionTrack(proof.Track)
+		if !model.NewerNativeABI(kernel, target.ABI) {
+			return false
+		}
+	} else if proof != nil || model.LTSForKernel(kernel) == nil || model.IsHWESignature(a.kernelSignature()) {
 		return false
 	}
 	// Only an explicit request bound to the currently validated record permits
@@ -93,6 +102,14 @@ func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
 		log.Print(a.st.KernelPrepare.Error)
 		return true
 	}
+	a.startKernelPrepare(parent, resp)
+	log.Print("공식 커널 자동 준비 시작 (재부팅은 관리자 승인 필요)")
+	return true
+}
+
+// startKernelPrepare는 준비 작업을 백그라운드에서 실행하고 완료 결과를 보고 주기로 전달합니다.
+func (a *Agent) startKernelPrepare(parent context.Context, resp model.ReportResponse) {
+	proof := resp.PrepareDistribution
 	ctx, cancel := context.WithTimeout(parent, kernelPrepareTimeout)
 	done := make(chan kernelPrepareResult, 1)
 	a.prepareDone, a.prepareCancel = done, cancel
@@ -101,6 +118,9 @@ func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
 		replaceID := resp.PrepareKernelTargetID
 		run = func(ctx context.Context, stateDir string) error {
 			args := []string{"--state-dir", stateDir}
+			if proof != nil {
+				args = append(args, "--native-track", proof.Track, "--package-sha256", proof.PackageSHA256)
+			}
 			if replaceID != "" {
 				args = append(args, "--replace-target-id", replaceID)
 			}
@@ -113,8 +133,6 @@ func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
 		cancel()
 		done <- kernelPrepareResult{err: err}
 	}()
-	log.Print("공식 GA 커널 자동 준비 시작 (재부팅은 관리자 승인 필요)")
-	return true
 }
 
 func (a *Agent) finishKernelPrepare(result kernelPrepareResult) {
@@ -129,10 +147,10 @@ func (a *Agent) finishKernelPrepare(result kernelPrepareResult) {
 	}
 	if err != nil {
 		a.failKernelPrepare(err)
-		log.Printf("공식 GA 커널 준비 실패: %s", p.Error)
+		log.Printf("공식 커널 준비 실패: %s", p.Error)
 	} else {
 		p.State, p.Error, p.NextAttemptAt = "prepared", "", time.Time{}
-		log.Print("공식 GA 커널 준비 완료 (재부팅은 관리자 승인 필요)")
+		log.Print("공식 커널 준비 완료 (재부팅은 관리자 승인 필요)")
 	}
 	if err := a.saveState(); err != nil {
 		log.Printf("커널 준비 결과 저장 실패: %v", err)
@@ -172,23 +190,22 @@ func (a *Agent) stopKernelPrepare() {
 // Keep only the end of apt output so long package logs cannot grow agent RAM.
 type prepareOutput struct{ tail []byte }
 
+// Write는 긴 패키지 로그가 메모리에 쌓이지 않도록 최근 출력만 보관합니다.
 func (b *prepareOutput) Write(data []byte) (int, error) {
 	n := len(data)
-	if len(data) >= 4096 {
-		b.tail = append(b.tail[:0], data[len(data)-4096:]...)
+	if len(data) >= kernelPrepareLogBytes {
+		b.tail = append(b.tail[:0], data[len(data)-kernelPrepareLogBytes:]...)
 	} else {
 		b.tail = append(b.tail, data...)
-		if len(b.tail) > 4096 {
-			copy(b.tail, b.tail[len(b.tail)-4096:])
-			b.tail = b.tail[:4096]
+		if len(b.tail) > kernelPrepareLogBytes {
+			copy(b.tail, b.tail[len(b.tail)-kernelPrepareLogBytes:])
+			b.tail = b.tail[:kernelPrepareLogBytes]
 		}
 	}
 	return n, nil
 }
 
-// Cancel the entire package-command group, allowing TERM to finish cleanly
-// before the bounded final cleanup. Killing only Python can leave apt/dpkg
-// running, or keep stdout pipes open indefinitely.
+// runKernelPrepareCommand는 취소 시 자식 apt·dpkg와 출력 파이프가 남지 않도록 명령 그룹에 종료 신호와 정리 시간을 줍니다.
 func runKernelPrepareCommand(ctx context.Context, grace time.Duration, bin string, args ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err

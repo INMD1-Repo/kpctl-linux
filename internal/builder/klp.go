@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 buildTool, configHasKLPBuild, runBuild 구현·자료형.
+// 이 파일: 커널 설정에 맞는 빌드 도구를 고르고 KLP 빌드와 기준 소스 준비를 실행합니다.
 package builder
 
 import (

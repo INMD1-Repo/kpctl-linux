@@ -45,7 +45,7 @@ def run(host_mode, fail_mirrors="", arch="amd64"):
         program = ("set -euo pipefail\nHERE=" + str(ROOT/"deploy") + "\nAPT=(-y)\n" + BLOCK +
                    'apt_update\necho "SRC=${APT_SRC[*]+${APT_SRC[*]}}"\necho "APTLEN=${#APT[@]}"\n'
                    'cat "$KPCTL_APT_MIRROR_DIR/sources.list" 2>/dev/null || true\n')
-        env = dict(os.environ, PATH=f"{d/'bin'}:{os.environ['PATH']}", HOST_MODE=host_mode, FAIL_MIRRORS=fail_mirrors,
+        env = dict(os.environ, VERSION_CODENAME="noble", PATH=f"{d/'bin'}:{os.environ['PATH']}", HOST_MODE=host_mode, FAIL_MIRRORS=fail_mirrors,
                    CALLS=str(d/"calls"), KPCTL_APT_MIRROR_DIR=str(d/"mirror"))
         out = subprocess.run(["bash", "-c", program], env=env, text=True, capture_output=True)
         calls = (d/"calls").read_text().splitlines() if (d/"calls").exists() else []

@@ -22,11 +22,12 @@ DHCP 부트스트랩(`/api/bootstrap/agent.tar.gz`)은 SSH 점검을 거치지 �
 
 ## 2. 설치 전 점검
 
-점검은 호스트를 바꾸지 않습니다. **문제**가 있으면 설치하지 않습니다(`-force`로 무시 가능). **경고**는 알리기만 합니다. 판정 규칙은 [hostcheck.go](../../internal/remote/hostcheck.go)의 `hostChecks`와 [steps.go](../../internal/remote/steps.go)의 `Preflight`에 있습니다.
+Debian 사전 점검은 `apt-get update`로 패키지 목록을 갱신합니다. 실패하면 APT 오류를 표시하고 설치를 중단합니다. `-force`는 지원 운영체제의 일반 점검 문제에만 적용됩니다. 판정 규칙은 [hostcheck.go](../../internal/remote/hostcheck.go)의 `hostChecks`와 [preflight.go](../../internal/remote/preflight.go)의 `Preflight`에 있습니다.
 
 | 구분 | 증상(표시 문구) | 원인 | 조치 |
 |---|---|---|---|
-| 접속 | `SSH 접속 실패` | 키·계정·호스트 키 기록 | 질문형 설치가 키 등록을 제안합니다. 수동으로는 `kpctl ssh-key add` |
+| 접속 실패 | `SSH 연결 또는 세션 실패` | 네트워크 단절, 키·계정·호스트 키 오류 | 질문형 설치가 키 등록을 제안합니다. 수동으로는 `kpctl ssh-key add` |
+| 점검 실패 | `Debian apt-get update 실패` | 저장소 갱신 중 APT 오류 | 설치 로그에서 실패한 저장소와 APT 오류를 확인하고 수정한 뒤 다시 점검합니다. |
 | 문제 | `root 가 아니고 비밀번호 없는 sudo 도 안 됩니다` | 계정 권한 | root로 접속하거나 NOPASSWD sudo 설정 |
 | 문제 | `아키텍처 불일치` | x86_64 묶음을 arm64에 설치하는 등 | 해당 아키텍처로 `make dist` |
 | 문제 | 컨트롤러 접속 실패 (응답 `000`) | 방화벽·DNS·포트 | 이름을 못 찾더라도 SSH로 들어온 주소로 `/healthz`가 200이면 `/etc/hosts`에 `# kpctl` 줄을 자동으로 넣고 경고만 냅니다 |
@@ -194,4 +195,4 @@ KAIST·카카오는 Launchpad의 [Ubuntu 공식 미러 목록](https://launchpad
 | C20 | 카카오로 전환 × 새 커널 발표 직후 | 카카오는 공식보다 몇 시간 늦게 동기화되어 새 GA 커널이 아직 없을 수 있습니다 | 도우미가 `a newer GA ABI is not yet published`로 끝나고 6시간 뒤 다시 시도합니다. 조치 불필요 |
 | C17 | 관리자 수동 요청이 남은 채 실패 × 재설치 | 새 에이전트가 시작하자마자 그 요청으로 한 번 다시 시도합니다 (대기 건너뜀) | 의도한 동작입니다. 원치 않으면 재설치 전에 `kpctl host prepare-kernel <호스트> -cancel` |
 
-근거: [점검 판정](../../internal/remote/hostcheck.go), [점검 스크립트](../../internal/remote/steps.go), [설치 스크립트](../../deploy/install-agent.sh), [준비 도우미](../../deploy/kpctl-prepare-kernel.py), [에이전트 준비](../../internal/agent/kernel_prepare.go), [외부 라이브패치 확인](../../internal/agent/kpatch.go), [준비 요청](../../internal/controller/handlers_agent.go).
+근거: [점검 판정](../../internal/remote/hostcheck.go), [점검 스크립트](../../internal/remote/preflight_script.go), [설치 스크립트](../../deploy/install-agent.sh), [준비 도우미](../../deploy/kpctl-prepare-kernel.py), [에이전트 준비](../../internal/agent/kernel_prepare.go), [외부 라이브패치 확인](../../internal/agent/kpatch.go), [준비 요청](../../internal/controller/handlers_agent_report.go).

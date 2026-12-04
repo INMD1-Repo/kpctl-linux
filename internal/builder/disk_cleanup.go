@@ -1,18 +1,14 @@
-// 이 파일: builder 패키지의 buildThresholdMiB, cleanupTarget, problem 구현·자료형.
+// 이 파일: 여유 공간을 확인하고 미사용 커널 및 재생성 가능한 캐시를 정리합니다.
 package builder
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -254,12 +250,12 @@ func (b *Builder) ensureBuildSpace() bool {
 	}
 	var hosts []model.HostKernel
 	if b.cfg.autoKernels() {
-		var resp model.HostKernelsResponse
-		if err := b.c.Do("GET", "/api/builder/kernels", nil, &resp); err != nil {
+		var err error
+		hosts, err = b.hostKernels()
+		if err != nil {
 			log.Printf("공간 정리용 호스트 목록 확인 실패: %v", err)
 			return spaceErr == nil && space.free >= space.minimum // 목록을 모르면 삭제하지 않되, 예방 정리 때문에 빌드를 막지 않습니다.
 		}
-		hosts = resp.Kernels
 	}
 	window, _ := b.kernelWindow()
 	b.activeKernels = nil
@@ -273,89 +269,4 @@ func (b *Builder) ensureBuildSpace() bool {
 	}
 	b.diskBlocked = !b.cleanupForDisk(hosts, window)
 	return !b.diskBlocked
-}
-
-func (b *Builder) ownKernel(kernel string) bool {
-	s := model.LTSForKernel(kernel)
-	return s != nil && s.Codename == b.cfg.Series && genericABI.MatchString(kernel)
-}
-
-// 등록 호스트 목록과 별개로 디버그 입력·소스·시험 기록·봉인 캐시에서 남아 있는 커널을 찾습니다.
-func (b *Builder) kernelDataInventory() ([]string, error) {
-	seen := map[string]bool{}
-	add := func(kernel string) {
-		if b.ownKernel(kernel) {
-			seen[kernel] = true
-		}
-	}
-	for kernel := range b.purgePending {
-		add(kernel)
-	}
-	headers := b.headersRoot
-	if headers == "" {
-		headers = "/usr/src"
-	}
-	for _, p := range []struct{ dir, prefix string }{{b.cfg.DebugDir, "vmlinux-"}, {filepath.Join(b.cfg.WorkDir, "src"), ""}, {headers, "linux-headers-"}, {"/lib/modules", ""}} {
-		if p.dir == "" {
-			continue
-		}
-		entries, err := os.ReadDir(p.dir)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		for _, entry := range entries {
-			if strings.HasPrefix(entry.Name(), p.prefix) {
-				add(strings.TrimPrefix(entry.Name(), p.prefix))
-			}
-		}
-	}
-	trials, err := filepath.Glob(filepath.Join(b.cfg.WorkDir, "trial-*", "out", "environment-request.json"))
-	if err != nil {
-		return nil, err
-	}
-	for _, path := range trials {
-		var req struct {
-			Kernel KernelConfig `json:"kernel"`
-		}
-		data, err := os.ReadFile(path)
-		if err == nil && json.Unmarshal(data, &req) == nil {
-			add(req.Kernel.Kernel)
-		}
-	}
-	var inventoryErr error
-	if s := b.cfg.Sandbox; s != nil {
-		args := []string{"kernel-inventory"}
-		if s.ProfilesDir != "" {
-			args = append(args, "--profiles-dir", s.ProfilesDir)
-		}
-		if s.Profile != "" {
-			args = append(args, "--profile", s.Profile)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, s.Helper, args...)
-		killProcessGroup(cmd)
-		out, err := b.commandOutput(cmd)
-		if err != nil {
-			inventoryErr = err
-		} else {
-			var res struct {
-				Kernels []string `json:"kernels"`
-			}
-			inventoryErr = json.Unmarshal([]byte(strings.TrimSpace(lastLines(string(out), 1))), &res)
-			for _, kernel := range res.Kernels {
-				add(kernel)
-			}
-		}
-	}
-	var kernels []string
-	for kernel := range seen {
-		kernels = append(kernels, kernel)
-	}
-	sort.Slice(kernels, func(i, j int) bool {
-		a, _ := strconv.Atoi(genericABI.FindStringSubmatch(kernels[i])[1])
-		c, _ := strconv.Atoi(genericABI.FindStringSubmatch(kernels[j])[1])
-		return a < c
-	})
-	return kernels, inventoryErr
 }

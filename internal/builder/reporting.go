@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 measurePhase, write, setCacheStats 구현·자료형.
+// 이 파일: 빌드 단계와 실시간 로그를 모아 자원 현황과 함께 컨트롤러에 보고합니다.
 package builder
 
 import (
@@ -76,6 +76,7 @@ func (b *Builder) setCacheStats(report *model.BuildCacheStats) {
 	b.progress.mu.Unlock()
 }
 
+// Write는 실시간 로그와 진행 중인 작업의 로그에 같은 출력을 기록합니다.
 func (p *liveProgress) Write(data []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -129,8 +130,7 @@ func (b *Builder) identity() model.NextJobRequest {
 	return req
 }
 
-// StartReporting runs independently from collection/compilation. It stays alive
-// during graceful shutdown until the current build has published its result.
+// StartReporting은 빌드와 독립적으로 상태를 보고하며 반환된 함수로 보고를 종료합니다.
 func (b *Builder) StartReporting(ctx context.Context) func() {
 	return b.startReporting(ctx, 5*time.Second)
 }

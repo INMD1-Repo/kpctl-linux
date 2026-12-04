@@ -66,6 +66,13 @@ func TestExplicitKernelsKeepWorking(t *testing.T) {
 	}
 }
 
+func TestManualDistributionEntriesExcluded(t *testing.T) {
+	cfg, err := ParseConfig([]byte(`{"controller_url":"http://c","token":"t","kernels":[{"kernel":"6.1.0-57-amd64"}]}`))
+	if err != nil || len(cfg.Kernels) != 0 || cfg.autoKernels() {
+		t.Fatalf("native-only manual config: %+v, %v", cfg, err)
+	}
+}
+
 func TestOSCodename(t *testing.T) {
 	p := writeConfig(t, "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nVERSION_CODENAME=noble\n")
 	if got := osCodename(p); got != "noble" {

@@ -1,4 +1,4 @@
-// 이 파일: main 패키지의 newTable, getStatus, cmdStatus 구현·자료형.
+// 이 파일: 컨트롤러 상태를 조회하고 작업, 호스트, 배포 현황을 표로 표시합니다.
 package main
 
 import (
@@ -12,12 +12,11 @@ import (
 	"kpctl/internal/model"
 )
 
-// 이 파일: 화면 출력 (status, jobs, hosts)
-
 func newTable() *tabwriter.Writer {
 	return tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 }
 
+// 관리자 명령들이 공통으로 사용하는 컨트롤러 상태를 조회합니다.
 func getStatus(c *client.Client) (*model.StatusResponse, error) {
 	var st model.StatusResponse
 	if err := c.Do("GET", "/api/status", nil, &st); err != nil {
@@ -122,7 +121,10 @@ func cmdHosts(c *client.Client, args []string) error {
 		if len(args) == 2 && args[0] == "mok-password" {
 			return cmdMOKPassword(c, args[1])
 		}
-		return fmt.Errorf("사용법: kpctl hosts [mok-password <호스트>]")
+		if len(args) == 2 && args[0] == "mok-status" {
+			return cmdMOKStatus(c, args[1])
+		}
+		return fmt.Errorf("사용법: kpctl hosts [mok-status|mok-password <호스트>]")
 	}
 	st, err := getStatus(c)
 	if err != nil {
@@ -143,11 +145,11 @@ func printHosts(st *model.StatusResponse) {
 	}
 
 	tw := newTable()
-	fmt.Fprintln(tw, "호스트\tID\t링\t커널\t적용/목표\t상태\t드레인\t정책\t마지막 보고\t준비된 다음 커널\t서명 필요\t배포 자격·경고")
+	fmt.Fprintln(tw, "호스트\tID\t주소\tOS\t아키텍처\t에이전트\t링\t커널\t적용/목표\t상태\t드레인\t정책\t마지막 보고\t준비된 다음 커널\t서명 필요\t배포 자격·경고")
 	excluded := 0
 	for _, h := range st.Hosts {
 		target := 0
-		if t := tracks[h.Status.Kernel]; t != nil && !model.HWEWithGAName(h.Status) {
+		if t := tracks[h.Status.TrackKey()]; t != nil && !model.HWEWithGAName(h.Status) {
 			target = t.TargetVersion(h.Ring)
 		}
 		state := hostState(h, target, st.Now)
@@ -155,6 +157,12 @@ func printHosts(st *model.StatusResponse) {
 			state = "HWE 미지원"
 		}
 		prepared := "준비 필요"
+		if h.Status.Distribution != nil {
+			prepared = "기준 커널 대기"
+			if k, ok := model.DistributionTrack(h.NativeJumpTrack); ok {
+				prepared = k.ABI + " 준비 가능"
+			}
+		}
 		if h.Status.BootTarget != nil {
 			prepared = h.Status.BootTarget.Kernel
 		}
@@ -184,8 +192,19 @@ func printHosts(st *model.StatusResponse) {
 		if warning != "" {
 			eligibility += " / 경고: " + warning
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			h.Hostname, h.ID, h.Ring, h.Status.Kernel, model.VersionLabel(h.Status.Version), model.VersionLabel(target),
+		var osName, arch, agentVersion string
+		if i := h.Info; i != nil {
+			if i.OS != "" {
+				osName = strings.TrimSpace(model.DistroLabel(i.OS) + " " + i.OSVersion)
+			}
+			arch, agentVersion = i.Arch, i.AgentVersion
+		}
+		kernel := h.Status.TrackKey()
+		if kernel == "" {
+			kernel = h.Status.Kernel
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			h.Hostname, h.ID, dash(h.Addr), dash(osName), dash(arch), dash(agentVersion), h.Ring, kernel, model.VersionLabel(h.Status.Version), model.VersionLabel(target),
 			state, drainState(h), h.RebootPolicy, ago(st.Now, h.LastSeen), prepared, yes(required), eligibility)
 	}
 	tw.Flush()
@@ -199,8 +218,16 @@ func hostState(h *model.Host, target int, now time.Time) string {
 	switch {
 	case now.Sub(h.LastSeen) > 10*time.Minute:
 		return "연락끊김"
+	case h.RolloutEligibility != nil && strings.HasPrefix(h.RolloutEligibility.Status, "blocked_"):
+		return "배포 제외"
 	case h.Status.Error != "":
 		return "오류: " + cut(h.Status.Error, 40)
+	case h.RolloutEligibility != nil && h.RolloutEligibility.Status == "pending_kernel_jump":
+		return "커널 점프 가능"
+	case h.RolloutEligibility != nil && h.RolloutEligibility.Status == "pending_reboot":
+		return "재부팅 승인 대기"
+	case h.RolloutEligibility != nil && h.RolloutEligibility.Status == "pending_release":
+		return "패치 배포 대기"
 	case h.Status.Version != target:
 		return "적용대기"
 	}

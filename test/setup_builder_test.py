@@ -18,6 +18,18 @@ SCRIPT = Path(__file__).resolve().parents[1] / "deploy/setup-builder.sh"
 PROMPT = "ccache를 사용하시겠습니까? [Y/n] "
 
 
+
+def others_can_traverse(path):
+    """True if every ancestor of path is searchable by an unprivileged user."""
+    current = Path(path).resolve()
+    for part in (current, *current.parents):
+        try:
+            if not part.stat().st_mode & 0o001:
+                return False
+        except OSError:
+            return False
+    return True
+
 class BuilderCacheChoice(unittest.TestCase):
     def plan(self, *arguments):
         result = subprocess.run(
@@ -35,7 +47,10 @@ class BuilderCacheChoice(unittest.TestCase):
         # Run the exact installer from a readable temporary directory. The id
         # probe reports the selected settings and refuses root, before the first
         # installation operation. Also drop privileges when this suite is root.
-        with tempfile.TemporaryDirectory() as directory:
+        # When the suite drops to uid 65534, the scratch directory's ancestors
+        # must be traversable by others; a private 0700 TMPDIR is not.
+        base = next((d for d in (tempfile.gettempdir(), "/tmp", "/dev/shm") if others_can_traverse(d)), None)
+        with tempfile.TemporaryDirectory(dir=base) as directory:
             root = Path(directory)
             root.chmod(0o755)
             script = root / "setup-builder.sh"
@@ -64,7 +79,7 @@ class BuilderCacheChoice(unittest.TestCase):
                 except FileNotFoundError:
                     return True
 
-            can_drop = os.geteuid() == 0 and mapped_identity("/proc/self/uid_map") and mapped_identity("/proc/self/gid_map")
+            can_drop = os.geteuid() == 0 and others_can_traverse(directory) and mapped_identity("/proc/self/uid_map") and mapped_identity("/proc/self/gid_map")
             options = {"user": 65534, "group": 65534} if can_drop else {}
             command = ["bash", str(script), *arguments]
             if not terminal:

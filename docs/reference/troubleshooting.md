@@ -25,7 +25,9 @@
 | HWE 미지원 | 이름이 같은 GA 모듈을 억지로 배포하지 않습니다. 실행 커널 signature와 공식 GA 커널 전환 절차를 확인합니다. |
 | 외부 라이브패치 활성·전환 | 다른 공급자의 보호 상태와 운영 전환 계획을 확인합니다. 에이전트는 외부 모듈을 자동으로 제거하지 않습니다. |
 
-비밀번호는 `kpctl hosts mok-password`로 조회할 수 있으며 조회가 감사됩니다. 패치 제외 상태를 v0 롤백으로 바꾸면 기존 보호를 제거하므로 같은 조작으로 취급하면 안 됩니다.
+해당 호스트의 **MOK 등록 관리**에서 등록 예약을 승인할 수 있습니다. 예약 중인 키는 **콘솔 비밀번호 보기** 또는 `kpctl hosts mok-password`로 조회하며 조작자가 감사 로그에 남습니다. [펌웨어 웹 콘솔에서 승인하기](../operations/secure-boot.md#mok-enrollment)
+
+패치 제외 상태를 v0 롤백으로 바꾸면 기존 보호를 제거하므로 같은 조작으로 취급하면 안 됩니다.
 
 ## 빌드·승인이 멈춤
 
@@ -43,4 +45,4 @@ VM의 "이미지 설정 오류"와 미서명 모듈이 허용되는 오류는 �
 
 재부팅은 cordon, 신선한 VM 0 확인, 검증한 목표, boot ID, 파일·잠금과 승인 만료 조건을 검사합니다. MOK 예약이나 디스크 커널 준비만으로 승인되지 않습니다. 지정 호스트 자동 점프는 정확한 ID 허용 목록과 추가 조건을 모두 요구합니다.
 
-근거: [설정 검증](../../internal/controller/signing.go)의 `validateSigning`, [목표·서명 자격](../../internal/controller/rollout.go)의 `desired`·`rolloutEligibility`, [시험](../../internal/testvm/manager.go), [실패 분류](../../internal/buildlog/failure.go), [자동 보류](../../internal/controller/auto.go), [재부팅](../../internal/controller/reboot.go).
+근거: [설정 검증](../../internal/controller/signing.go)의 `validateSigning`, [rollout.go](../../internal/controller/rollout.go)의 `desired`, [rollout_eligibility.go](../../internal/controller/rollout_eligibility.go)의 `rolloutEligibility`, [시험](../../internal/testvm/run.go), [실패 분류](../../internal/buildlog/failure.go), [자동 보류](../../internal/controller/auto_hold.go), [재부팅](../../internal/controller/reboot.go).

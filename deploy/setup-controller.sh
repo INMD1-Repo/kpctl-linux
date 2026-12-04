@@ -212,6 +212,13 @@ DATA=/var/lib/kpctl
 URL="https://$NAME:$PORT"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
+# 기본 관리 키는 대상 커널 ABI와 무관하게 컨트롤러의 모듈 서명 도구로 서명합니다.
+if ! [ -x /usr/bin/kmodsign ] && ! compgen -G '/usr/lib/linux-kbuild-*/scripts/sign-file' >/dev/null &&
+   ! compgen -G '/usr/src/linux-headers-*/scripts/sign-file' >/dev/null && ! compgen -G '/usr/src/kernels/*/scripts/sign-file' >/dev/null &&
+   { [ ! -s "$ETC/controller.json" ] || python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); sys.exit(not (c.get("auto_signing_key", True) and c.get("signing") is None and not c.get("sign_command")))' "$ETC/controller.json"; }; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends sbsigntool
+fi
+
 echo "■ 1. 사용자, 디렉터리"
 id kpctl >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d "$DATA" kpctl
 install -d -m 0755 "$ETC"

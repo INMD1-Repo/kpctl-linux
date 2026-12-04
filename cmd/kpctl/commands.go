@@ -1,4 +1,4 @@
-// 이 파일: main 패키지의 cmdLog, cmdApprove, cmdSubmit 구현·자료형.
+// 이 파일: 패치 조회와 승인, 빌드 요청 및 배포 단계를 처리합니다.
 package main
 
 import (
@@ -10,8 +10,6 @@ import (
 	"kpctl/internal/client"
 	"kpctl/internal/model"
 )
-
-// ── 패치·작업 ──
 
 func cmdLog(c *client.Client, args []string) error {
 	if len(args) != 1 {
@@ -116,10 +114,21 @@ func cmdPatches(c *client.Client, args []string) error {
 	fmt.Fprintln(tw, "ID\t상태\t출처\tCVE\t제목\t비고")
 	for _, p := range patches {
 		src := p.Source
+		if p.FixedRelease != nil {
+			src += " " + p.FixedRelease.Version
+		}
 		if p.Prerelease {
 			src += " (출시 전)"
 		}
-		if p.Commit != "" {
+		if p.CandidateID != "" {
+			src += " " + p.CandidateID + " " + strings.Join(p.Paths, ",")
+			if p.ParentCandidate != "" {
+				src += " 선행 " + p.ParentCandidate
+			}
+			if p.FixedRelease != nil {
+				src += " " + p.FixedRelease.Signer
+			}
+		} else if p.Commit != "" {
 			src += " " + p.Commit[:min(12, len(p.Commit))]
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", p.ID, p.State, src, strings.Join(p.CVEs, ","), cut(p.Title, 50), p.Reason)
@@ -201,192 +210,4 @@ func cmdRollback(c *client.Client, args []string) error {
 		fmt.Printf("모든 링: %s 로 되돌리도록 지시했습니다\n", model.VersionLabel(target))
 	}
 	return nil
-}
-
-// ── 호스트 ──
-
-const hostUsage = `사용법:
-  kpctl host set <호스트> [-ring N] [-policy drain|never]
-  kpctl host cordon <호스트>      신규 VM 배치 차단 (드레인 시작)
-  kpctl host uncordon <호스트>    배치 차단 해제
-  kpctl host prepare-kernel <호스트> [-cancel]   커널 점프 1단계: 다음 공식 GA 커널 디스크 설치 요청 (재부팅 안 함)
-  kpctl host reboot <호스트> -kernel <새-GA-커널>  준비된 커널로 5분 내 1회 재부팅 승인
-  kpctl host cancel-reboot <호스트>             실행 전 승인 취소
-  kpctl host delete <호스트>      등록 삭제
-<호스트> 자리에는 호스트 ID(h-...) 또는 호스트 이름을 쓸 수 있습니다.`
-
-func cmdHost(c *client.Client, args []string) error {
-	if len(args) < 2 {
-		return fmt.Errorf("%s", hostUsage)
-	}
-	action, target, rest := args[0], args[1], args[2:]
-	id, name, err := resolveHost(c, target)
-	if err != nil {
-		return err
-	}
-
-	switch action {
-	case "set":
-		fs := flag.NewFlagSet("host set", flag.ContinueOnError)
-		ring := fs.Int("ring", -1, "링")
-		policy := fs.String("policy", "", "재부팅 정책 drain|never")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		var req model.HostUpdateRequest
-		if *ring >= 0 {
-			req.Ring = ring
-		}
-		if *policy != "" {
-			req.RebootPolicy = policy
-		}
-		if req.Ring == nil && req.RebootPolicy == nil {
-			return fmt.Errorf("-ring 또는 -policy 중 하나는 있어야 합니다")
-		}
-		if err := c.Do("POST", "/api/hosts/"+id, req, nil); err != nil {
-			return err
-		}
-		fmt.Printf("%s 설정 변경 완료\n", name)
-
-	case "cordon", "uncordon":
-		on := action == "cordon"
-		if err := c.Do("POST", "/api/hosts/"+id+"/cordon", model.CordonRequest{On: on}, nil); err != nil {
-			return err
-		}
-		if on {
-			fmt.Printf("%s: 신규 VM 배치를 막았습니다. VM 이 모두 빠지면 kpctl hosts 에 'VM 0' 으로 보입니다.\n", name)
-		} else {
-			fmt.Printf("%s: 배치 차단을 풀었습니다.\n", name)
-		}
-
-	case "reboot":
-		fs := flag.NewFlagSet("host reboot", flag.ContinueOnError)
-		kernel := fs.String("kernel", "", "승인할 새 GA 커널 (필수)")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		if *kernel == "" {
-			return fmt.Errorf("-kernel 에 승인할 새 GA 커널을 지정하세요 (준비: 호스트에서 sudo kpctl-prepare-kernel)")
-		}
-		var status model.StatusResponse
-		if err := c.Do("GET", "/api/status", nil, &status); err != nil {
-			return err
-		}
-		var targetID string
-		for _, h := range status.Hosts {
-			if h.ID == id && h.Status.BootTarget != nil && h.Status.BootTarget.Kernel == *kernel {
-				targetID = h.Status.BootTarget.ID
-			}
-		}
-		if targetID == "" {
-			return fmt.Errorf("%s 에 %s 커널의 검증된 준비 기록이 없습니다", name, *kernel)
-		}
-		var resp struct {
-			RebootID int `json:"reboot_id"`
-		}
-		if err := c.Do("POST", "/api/hosts/"+id+"/reboot", model.RebootRequest{TargetID: targetID}, &resp); err != nil {
-			return err
-		}
-		fmt.Printf("%s → %s 재부팅 승인 (요청 #%d, 유효시간 5분, 1회).\n", name, *kernel, resp.RebootID)
-	case "prepare-kernel":
-		fs := flag.NewFlagSet("host prepare-kernel", flag.ContinueOnError)
-		cancel := fs.Bool("cancel", false, "요청 취소")
-		if err := fs.Parse(rest); err != nil {
-			return err
-		}
-		var resp struct {
-			Message string `json:"message"`
-		}
-		if err := c.Do("POST", "/api/hosts/"+id+"/prepare-kernel", model.PrepareKernelBody{Cancel: *cancel}, &resp); err != nil {
-			return err
-		}
-		fmt.Println(resp.Message)
-	case "cancel-reboot":
-		if err := c.Do("POST", "/api/hosts/"+id+"/reboot", model.RebootRequest{Cancel: true}, nil); err != nil {
-			return err
-		}
-		fmt.Printf("%s 재부팅 승인을 취소했습니다.\n", name)
-
-	case "delete":
-		if err := c.Do("DELETE", "/api/hosts/"+id, nil, nil); err != nil {
-			return err
-		}
-		fmt.Printf("%s 등록을 삭제했습니다\n", name)
-
-	default:
-		return fmt.Errorf("%s", hostUsage)
-	}
-	return nil
-}
-
-// resolveHost 는 호스트 ID 또는 이름으로 호스트를 찾습니다.
-func resolveHost(c *client.Client, target string) (id, name string, err error) {
-	var st model.StatusResponse
-	if err := c.Do("GET", "/api/status", nil, &st); err != nil {
-		return "", "", err
-	}
-	for _, h := range st.Hosts {
-		if h.ID == target || h.Hostname == target {
-			return h.ID, h.Hostname, nil
-		}
-	}
-	return "", "", fmt.Errorf("호스트 %q 를 찾지 못했습니다 (kpctl hosts 로 확인)", target)
-}
-
-// ── 자동 배포 ──
-
-const autoUsage = `사용법:
-  kpctl auto                  자동 배포 현황
-  kpctl auto pause            전체 일시 중지
-  kpctl auto resume           전체 재개
-  kpctl auto hold <커널>       커널 하나 멈춤
-  kpctl auto clear <커널>      멈춘 커널 재개 (롤백, 호스트 오류 뒤 원인을 확인했을 때)`
-
-func cmdAuto(c *client.Client, args []string) error {
-	action := ""
-	if len(args) > 0 {
-		action = args[0]
-	}
-	switch {
-	case action == "" && len(args) == 0:
-		st, err := getStatus(c)
-		if err != nil {
-			return err
-		}
-		printAuto(st)
-		return nil
-	case (action == "pause" || action == "resume") && len(args) == 1:
-		if err := c.Do("POST", "/api/auto", model.AutoPauseRequest{Paused: action == "pause"}, nil); err != nil {
-			return err
-		}
-		fmt.Println("자동 배포:", map[string]string{"pause": "일시 중지", "resume": "재개"}[action])
-		return nil
-	case (action == "hold" || action == "clear") && len(args) == 2:
-		if err := c.Do("POST", "/api/kernels/"+args[1]+"/auto", model.AutoHoldRequest{Hold: action == "hold"}, nil); err != nil {
-			return err
-		}
-		fmt.Printf("%s: 자동 배포 %s\n", args[1], map[string]string{"hold": "멈춤", "clear": "재개"}[action])
-		return nil
-	}
-	return fmt.Errorf("%s", autoUsage)
-}
-
-func printAuto(st *model.StatusResponse) {
-	a := st.Auto
-	switch {
-	case a == nil || !a.Enabled:
-		fmt.Println("자동 배포: 꺼짐 (controller.json 의 auto_rollout.enabled)")
-		return
-	case a.Paused:
-		fmt.Printf("자동 배포: 일시 중지 (%s)\n", a.PausedBy)
-	case a.ApproveOnly:
-		fmt.Printf("자동 배포: 켜짐, 첫 번째 링까지만\n")
-	default:
-		fmt.Printf("자동 배포: 켜짐, 링 사이 관찰 %d분\n", a.SoakMinutes)
-	}
-	for _, t := range st.Tracks {
-		for _, n := range a.Notes[t.Kernel] {
-			fmt.Printf("  %s: %s\n", t.Kernel, n)
-		}
-	}
 }

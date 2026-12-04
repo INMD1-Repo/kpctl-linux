@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 verifySourceTree, trackSourceBuild, lockBuild 구현·자료형.
+// 이 파일: 빌드 전후 소스 트리를 검증하고 작업 디렉터리와 빌드 계정의 동시 사용을 막습니다.
 package builder
 
 import (

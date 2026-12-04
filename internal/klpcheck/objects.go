@@ -7,8 +7,7 @@ import (
 	"fmt"
 )
 
-// objectNames reads the two build tools' on-disk object lists. Unknown formats
-// cannot establish module membership and are never inferred from .klp.rela names.
+// objectNames는 빌드 도구별 객체 목록을 실제 ELF에서 읽습니다. 해석할 수 없는 객체를 재배치 섹션 이름으로 추정하지 않습니다.
 func objectNames(f *elf.File, syms []elf.Symbol, relocs map[*elf.Section][]elf.Rela64) (map[string]bool, error) {
 	names := map[string]bool{}
 	if objects, rela := f.Section(".init.klp_objects"), f.Section(".rela.init.klp_objects"); objects != nil || rela != nil {

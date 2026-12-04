@@ -38,7 +38,7 @@ export function initialData(scenario = 'mixed') {
       status: { kernel, kernel_signature: `Ubuntu ${i ? '7.0.0-28.28' : '6.8.0-136.136'}-generic ${i ? '7.0.0' : '6.8.12'}`, boot_id: `demo-boot-${id}`,
         firmware: i === 0 && ring === 2 ? 'bios' : 'uefi', secure_boot: i === 0 && ring === 2 ? 'off' : 'on',
         lockdown: i === 0 && ring === 2 ? 'none' : 'integrity', sig_enforce: 'off',
-        signature_required: !(i === 0 && ring === 2), security_warning: '', mok_pending: false,
+        signature_required: !(i === 0 && ring === 2), security_warning: '', mok_pending: false, mok_list_empty: !(i === 0 && ring === 2),
         enrolled_certs: i === 0 && ring === 2 ? { 'prod-2026': 'unknown', 'prod-2025': 'unknown' }
           : { 'prod-2026': i === 1 && ring === 1 ? 'not_enrolled' : 'enrolled', 'prod-2025': i === 1 && ring === 1 ? 'enrolled' : 'not_enrolled' },
         boot_target: { id: `demo-target-${id}`, kernel: i ? '7.0.0-42-generic' : '6.8.0-147-generic' } } };
@@ -48,7 +48,7 @@ export function initialData(scenario = 'mixed') {
   }));
   if (scenario === 'mixed') {
     const offline = { ...structuredClone(hosts[0]), id: 'demo-offline', hostname: 'demo-offline', ring: 2, last_seen: ago(25) };
-    Object.assign(offline.status, { firmware: 'unknown', secure_boot: 'unknown', lockdown: 'unknown', sig_enforce: 'unknown',
+    Object.assign(offline.status, { firmware: 'unknown', secure_boot: 'unknown', lockdown: 'unknown', sig_enforce: 'unknown', mok_list_empty: false,
       boot_id: 'demo-boot-demo-offline', boot_target: { ...offline.status.boot_target, id: 'demo-target-demo-offline' },
       security_warning: 'lockdown·Secure Boot 상태를 읽지 못해 서명 필요로 판단',
       enrolled_certs: { 'prod-2026': 'unknown', 'prod-2025': 'unknown', 'retired-2024': 'enrolled' } });
@@ -62,7 +62,11 @@ export function initialData(scenario = 'mixed') {
     transition.status.boot_id = 'demo-boot-demo-transition';
     transition.status.boot_target.id = 'demo-target-demo-transition';
     transition.status.enrolled_certs = { 'prod-2026': 'not_enrolled', 'prod-2025': 'not_enrolled' };
+    transition.mok_request = { id: 'demo-mok-transition', key_id: 'prod-2026', status: 'pending', password_set: true,
+      detail: '모의 에이전트가 등록을 예약했습니다. 펌웨어 승인은 시뮬레이션하지 않습니다.' };
+    transition.status.mok_import = { ...transition.mok_request };
     transition.status.mok_pending = true;
+    transition.status.mok_list_empty = false;
     transition.rollout_eligibility = { status: 'blocked_mok_missing', reason: '다음 계획된 재부팅 때 콘솔에서 MOK 승인 필요' };
     hosts.push(transition);
   }
@@ -85,8 +89,8 @@ export function initialData(scenario = 'mixed') {
     patch_ids: patches[kernels[0]].map(patch => patch.id), new_patch_ids: [prePatch.id], created_at: ago(5), requested_by: 'demo-builder', module_name: moduleName(kernels[0], -1) });
   if (scenario === 'mixed') jobs.push({ id: 3, kernel: kernels[0], version: 1, status: 'failed', patch_ids: [], created_at: ago(100), error: '가상 빌드 실패 — 로그 확인 동작을 시험하세요.' });
   const signing = { mode: 'always', keys: [
-    { id: 'prod-2026', active: true, expires_at: expires(365), enrolled_hosts: 0 },
-    { id: 'prod-2025', active: false, expires_at: expires(scenario === 'mixed' ? 20 : 180), enrolled_hosts: 0,
+    { id: 'prod-2026', active: true, cert_sha256: 'a6'.repeat(32), cert_sha1: Array(20).fill('B6').join(':'), expires_at: expires(365), enrolled_hosts: 0 },
+    { id: 'prod-2025', active: false, cert_sha256: 'a5'.repeat(32), cert_sha1: Array(20).fill('B5').join(':'), expires_at: expires(scenario === 'mixed' ? 20 : 180), enrolled_hosts: 0,
       ...(scenario === 'mixed' && { warning: '인증서 만료가 30일 이내입니다' }) },
   ], warnings: scenario === 'mixed' ? ['demo-offline: 등록된 옛 키 retired-2024가 설정에서 빠졌습니다. 현재 키가 미등록이면 blocked_mok_missing으로 배포 제외됩니다'] : [] };
   const settings = { auto_enabled: false, auto_approve_only: false, auto_soak_minutes: 1440, min_soak_minutes: { 2: 1440 }, host_stale_minutes: 10, job_timeout_minutes: 180 };

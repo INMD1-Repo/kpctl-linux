@@ -1,3 +1,5 @@
+// 이 파일: 컨트롤러의 JSON API 요청·응답과 파일 다운로드를 처리합니다.
+
 // Package client 는 컨트롤러 HTTP API 를 부르는 작은 클라이언트입니다.
 // 빌드 서버, 에이전트, kpctl 이 모두 이 패키지를 씁니다.
 package client
@@ -27,6 +29,7 @@ type HTTPError struct {
 	msg    string
 }
 
+// Error는 컨트롤러가 반환한 오류 응답의 메시지를 제공합니다.
 func (e *HTTPError) Error() string { return e.msg }
 
 // Retryable 은 연결 실패·시간 초과·5xx 처럼 다시 보내면 성공할 수 있는 오류인지 알려 줍니다.
@@ -41,6 +44,7 @@ func Retryable(err error) bool {
 	return true
 }
 
+// Client은 컨트롤러 주소와 토큰, 관리망 연결에 사용할 HTTP 클라이언트를 보관합니다.
 type Client struct {
 	base  string
 	token string
@@ -83,7 +87,7 @@ func (c *Client) Do(method, path string, in, out any) error {
 	return c.DoContext(context.Background(), method, path, in, out)
 }
 
-// DoContext lets independent status reports time out without blocking a build.
+// DoContext는 빌드를 차단하지 않고 상태 보고를 취소할 수 있도록 호출자의 문맥으로 JSON 요청을 보냅니다.
 func (c *Client) DoContext(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {

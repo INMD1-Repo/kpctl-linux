@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 runSandboxBuild, sandboxResponseFailure, RunBuildRequest 구현·자료형.
+// 이 파일: 격리 작업 요청 및 응답을 처리하고 내보낸 모듈과 로그를 수집합니다.
 package builder
 
 import (
@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"kpctl/internal/model"
 	"log"
 	"os"
 	"os/exec"
@@ -16,9 +15,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"kpctl/internal/model"
 )
 
-// No controller credentials or signing keys are part of the worker protocol.
+// BuildRequest는 자격 증명과 서명 키를 제외한 격리 빌드 입력입니다.
 type BuildRequest struct {
 	Kernel         KernelConfig `json:"kernel"`
 	BaseCommit     string       `json:"base_commit"`
@@ -33,6 +34,7 @@ type BuildRequest struct {
 	CacheWarmup    bool         `json:"cache_warmup,omitempty"`
 }
 
+// BuildResponse는 격리 빌더의 실패 유형과 로그 및 단계별 측정값을 전달합니다.
 type BuildResponse struct {
 	Timings map[string]float64     `json:"timings,omitempty"`
 	Success bool                   `json:"success"`
@@ -47,6 +49,7 @@ var fullCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 var sandboxModule = regexp.MustCompile(`^[a-z][a-z0-9_]{0,54}$`)
 var sandboxImage = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
+// runSandboxBuild는 고정된 기준 커밋과 입력 경로를 도우미에 넘겨 일회용 환경에서 빌드합니다.
 func (b *Builder) runSandboxBuild(k KernelConfig, name, outDir string, patches []string) (buildOutput, error) {
 	out := buildOutput{ModuleName: name}
 	profile, err := b.ensureSandboxProfile(k)
@@ -115,6 +118,11 @@ func (b *Builder) runSandboxBuild(k KernelConfig, name, outDir string, patches [
 	b.setStep("일회용 격리 환경 준비·컴파일")
 	output, runErr := b.commandOutput(cmd)
 	out.Log = string(output)
+	return b.readSandboxResult(ctx, out, resultPath, outDir, name, runErr)
+}
+
+// 도우미의 응답과 종료 상태를 함께 확인해 실패 유형과 로그를 보존합니다.
+func (b *Builder) readSandboxResult(ctx context.Context, out buildOutput, resultPath, outDir, name string, runErr error) (buildOutput, error) {
 	result, err := os.ReadFile(resultPath)
 	if err != nil {
 		return out, sandboxResponseFailure(runErr, ctx.Err(), "격리 결과 읽기 실패", err, out.Log)
@@ -178,8 +186,7 @@ func sandboxResponseFailure(runErr, contextErr error, action string, resultErr e
 	return failure
 }
 
-// RunBuildRequest is an offline worker, without collection, controller access,
-// approval, signing, module loading or reboot capabilities.
+// RunBuildRequest는 컨트롤러 접속 없이 요청 파일의 입력만으로 격리 빌드를 수행합니다.
 func RunBuildRequest(path string) error {
 	if os.Geteuid() == 0 || os.Getenv("KPCTL_ISOLATED_WORKER") != "1" {
 		return fmt.Errorf("worker는 비특권 격리 컨테이너에서만 실행합니다")

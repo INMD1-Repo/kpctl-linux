@@ -21,8 +21,10 @@ import (
 	"kpctl/internal/model"
 )
 
-var binCache struct {
+// builderBinCache 는 Server 별 builder_binary 해시 캐시입니다. 경로·mtime·크기가 모두 같을 때만 재사용합니다.
+type builderBinCache struct {
 	sync.Mutex
+	path  string
 	mtime time.Time
 	size  int64
 	sum   string
@@ -35,9 +37,10 @@ func (s *Server) builderBinarySHA() (string, int64) {
 	if err != nil || !fi.Mode().IsRegular() {
 		return "", 0
 	}
+	binCache := &s.binCache
 	binCache.Lock()
 	defer binCache.Unlock()
-	if binCache.sum != "" && fi.ModTime().Equal(binCache.mtime) && fi.Size() == binCache.size {
+	if binCache.sum != "" && binCache.path == s.cfg.BuilderBinary && fi.ModTime().Equal(binCache.mtime) && fi.Size() == binCache.size {
 		return binCache.sum, binCache.size
 	}
 	f, err := os.Open(s.cfg.BuilderBinary)
@@ -45,11 +48,23 @@ func (s *Server) builderBinarySHA() (string, int64) {
 		return "", 0
 	}
 	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	// 캐시 메타데이터는 경로 Stat 이 아니라 실제로 해시한 열린 파일(f.Stat) 기준입니다.
+	// Stat 과 Open 사이에 파일이 교체되면 새 내용의 해시가 옛 mtime·크기로 기록되어
+	// 다음 교체를 놓칠 수 있기 때문입니다. 해시 도중 내용이 바뀌면 캐시하지 않습니다.
+	before, err := f.Stat()
+	if err != nil || !before.Mode().IsRegular() {
 		return "", 0
 	}
-	binCache.mtime, binCache.size, binCache.sum = fi.ModTime(), fi.Size(), hex.EncodeToString(h.Sum(nil))
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0
+	}
+	after, err := f.Stat()
+	if err != nil || n != before.Size() || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return "", 0 // 쓰는 중인 파일: 다음 요청에서 다시 계산
+	}
+	binCache.path, binCache.mtime, binCache.size, binCache.sum = s.cfg.BuilderBinary, before.ModTime(), before.Size(), hex.EncodeToString(h.Sum(nil))
 	return binCache.sum, binCache.size
 }
 

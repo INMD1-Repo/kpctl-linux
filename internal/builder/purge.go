@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 PurgeKernels, purgeKernel, canPurgeKernel 구현·자료형.
+// 이 파일: 호스트와 수집 범위를 재확인한 뒤 사용하지 않는 커널 자료를 삭제합니다.
 package builder
 
 import (
@@ -44,7 +44,7 @@ func (b *Builder) PurgeKernels(kernels []string) {
 		if len(result) > 3900 {
 			result = result[:3900]
 		}
-		if err := b.c.Do("POST", "/api/builder/kernels/"+kernel+"/upstream", model.UpstreamReport{Purged: &result}, nil); err != nil {
+		if err := b.sendUpstreamReport(kernel, model.UpstreamReport{Purged: &result}); err != nil {
 			log.Printf("[%s] 자료 삭제 결과 보고 실패: %v", kernel, err)
 		}
 	}
@@ -55,18 +55,23 @@ func (b *Builder) purgeKernel(kernel string) (string, error) {
 	if !b.cfg.autoKernels() {
 		return "", errors.New("kernels 를 직접 지정한 빌드 서버는 자료 삭제를 지원하지 않습니다")
 	}
-	var resp model.HostKernelsResponse
-	if err := b.c.Do("GET", "/api/builder/kernels", nil, &resp); err != nil {
+	hosts, err := b.hostKernels()
+	if err != nil {
 		return "", fmt.Errorf("등록 호스트 커널 확인 실패: %w", err)
 	}
 	window, err := b.kernelWindow()
 	if err != nil {
 		return "", fmt.Errorf("최근 커널 범위를 확인하지 못했습니다: %w", err)
 	}
-	if err := b.canPurgeKernel(kernel, resp.Kernels, window); err != nil {
+	if err := b.canPurgeKernel(kernel, hosts, window); err != nil {
 		return "", err
 	}
 
+	return b.removeKernelData(kernel)
+}
+
+// 격리 캐시부터 정리하고 작업 디렉터리 잠금을 유지한 채 디버그 입력을 지웁니다.
+func (b *Builder) removeKernelData(kernel string) (string, error) {
 	var done []string
 	// 1) 격리 빌드의 봉인 캐시 (도우미가 빌드 계정 잠금을 직접 잡습니다)
 	if s := b.cfg.Sandbox; s != nil {

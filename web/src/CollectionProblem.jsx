@@ -1,5 +1,7 @@
+// 커널 수집 오류와 실패한 커밋의 관리자 제외 절차를 표시합니다.
 import { useState } from "react";
 import { kernelPath } from "./api.js";
+import { shortCommit } from "./selectors.js";
 import { Button, Confirm, Field, useDialog } from "./ui.jsx";
 
 export function ExcludeCommitDialog({ kernel, upstream }) {
@@ -16,7 +18,7 @@ export function ExcludeCommitDialog({ kernel, upstream }) {
         reason: reason.trim(), problem_ref: upstream.problem_at,
       })}
     >
-      <p>{kernel}의 {failure.commit.slice(0, 12)}만 시험에서 제외합니다. {(failure.cves || []).join(", ")}는 미해결로 남습니다. 자동 배포 재개는 별도 판단입니다.</p>
+      <p>{kernel}의 {shortCommit(failure.commit)}만 시험에서 제외합니다. {(failure.cves || []).join(", ")}는 미해결로 남습니다. 자동 배포 재개는 별도 판단입니다.</p>
       <Field label="제외 사유 (필수)">
         {(id) => <textarea id={id} required maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} />}
       </Field>

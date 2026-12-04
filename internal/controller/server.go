@@ -1,19 +1,6 @@
-// Package controller 는 kpatch 라이브패치 컨트롤러입니다.
-//
-// 파일 안내 (무엇을 고치려면 어디를 보면 되는지):
-//
-//	config.go          설정 파일 구조와 기본값
-//	state.go           저장되는 상태(state.json)와 조회 도우미
-//	server.go          ← 지금 파일. API 주소 목록(routes)과 인증
-//	jobs.go            빌드 작업 만들기 (누적 패치 버전 매기기)
-//	handlers_admin.go  kpctl 이 부르는 관리자 API (승인, promote, 롤백, 호스트 관리)
-//	handlers_builder.go 빌드 서버가 부르는 API
-//	handlers_agent.go  호스트 에이전트가 부르는 API
-//	rollout.go         "이 호스트는 어떤 버전이어야 하나", promote 전 건강 검사
-//	drain.go           cordon 된 호스트의 VM 수를 주기적으로 확인
-//	auto.go            자동 배포: 사람 승인 없이 승인·승급 (기본 꺼짐)
-//	web.go, web/       관리자 웹 화면 (컨트롤러에 내장)
-//	util.go            공통 도우미
+// 이 파일: 컨트롤러의 HTTP 경로와 인증, 시작과 종료를 관리합니다.
+
+// Package controller는 kpatch 라이브패치 배포 상태와 HTTP API를 관리합니다.
 package controller
 
 import (
@@ -31,6 +18,7 @@ import (
 	"kpctl/internal/testvm"
 )
 
+// Server는 요청 처리와 백그라운드 배포 작업이 공유하는 컨트롤러 상태를 보관합니다.
 type Server struct {
 	signingWarningMu   sync.Mutex
 	signingWarnings    map[string]string
@@ -44,7 +32,9 @@ type Server struct {
 	background         sync.WaitGroup // 요청 뒤 따로 도는 확인(cordon 직후 VM 수 확인 등). 시험이 끝나기 전에 기다립니다.
 	auditMu            sync.Mutex
 	coverageMu         sync.Mutex
+	binCache           builderBinCache
 	coverage           *coverageCache
+	debianCoverage     debianCoverageCache
 	kernelInputsMu     sync.Mutex // 큰 입력 패키지의 중복 다운로드와 캐시 쓰기를 직렬화
 	kernelInputsClient *http.Client
 	testVM             *testvm.Manager
@@ -55,6 +45,7 @@ type Server struct {
 	set   Settings
 }
 
+// NewServer는 저장 상태와 서명·시험 환경을 복원한 뒤 HTTP 경로를 등록합니다.
 func NewServer(cfg *Config) (*Server, error) {
 	if err := cfg.validateSigning(); err != nil {
 		return nil, err
@@ -75,6 +66,9 @@ func NewServer(cfg *Config) (*Server, error) {
 	if err := s.reviewUnpatchable(); err != nil {
 		return nil, fmt.Errorf("과거 시험 빌드 판정 재검토 실패: %w", err)
 	}
+	if err := s.configureManagedSigning(); err != nil {
+		return nil, fmt.Errorf("자동 모듈 서명 키 준비 실패: %w", err)
+	}
 	if err := s.initSigning(); err != nil {
 		return nil, err
 	}
@@ -93,6 +87,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/status", s.admin(s.handleStatus))
 	m.HandleFunc("GET /api/signing", s.admin(s.handleSigningList))
 	m.HandleFunc("POST /api/signing/{id}/rollout-cert", s.admin(s.handleRolloutCert))
+	m.HandleFunc("POST /api/signing/{id}/hosts/{host}/rollout-cert", s.admin(s.handleRolloutCert))
 	m.HandleFunc("GET /api/hosts/{id}/mok-password", s.admin(s.handleMOKPassword))
 	m.HandleFunc("GET /api/builders/{name}", s.admin(s.handleBuilderDetail))
 	m.HandleFunc("GET /api/coverage", s.admin(s.handleCoverage))
@@ -117,6 +112,7 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/patches/{id}/diff", s.admin(s.handlePatchDiff))
 	m.HandleFunc("GET /api/audit", s.admin(s.handleAudit))
 	m.HandleFunc("POST /api/auto", s.admin(s.handleAutoPause))
+	m.HandleFunc("POST /api/distribution-proofs/base", s.admin(s.handleInstallBaseProof))
 	m.HandleFunc("POST /api/kernels/{kernel}/auto", s.admin(s.handleAutoHold))
 	m.HandleFunc("POST /api/kernels/{kernel}/commits/{commit}/exclude", s.admin(s.handleExcludeCommit))
 	m.HandleFunc("DELETE /api/kernels/{kernel}/commits/{commit}/exclude", s.admin(s.handleCancelExcludeCommit))
@@ -260,8 +256,10 @@ func (s *Server) audit(who, format string, args ...any) {
 
 // ── 실행 ──
 
+// Handler는 인증을 포함한 컨트롤러의 전체 HTTP 경로를 제공합니다.
 func (s *Server) Handler() http.Handler { return s.mux }
 
+// Run은 주기 작업과 HTTP 서비스를 시작하고 컨텍스트가 끝나면 종료를 기다립니다.
 func (s *Server) Run(ctx context.Context) error {
 	defer func() {
 		s.testVMCancel()

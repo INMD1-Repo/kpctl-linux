@@ -2,6 +2,7 @@
 package agent
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +24,55 @@ import (
 
 const testKernel = "6.8.0-85-generic"
 
+func TestAgentRegistrationAndReportInfo(t *testing.T) {
+	a, root := newTestAgent(t)
+	a.cfg.EnrollToken = "fixture"
+	a.cfg.MachineIDPath = filepath.Join(root, "machine-id")
+	a.cfg.SignaturePath = filepath.Join(root, "signature")
+	a.cfg.ProcDir = filepath.Join(root, "proc")
+	const key = "ac16fce475a749199e503e16c5225dc6"
+	writeTestFile(t, a.cfg.MachineIDPath, key+"\n")
+	writeTestFile(t, a.cfg.DistroReleasePath, "ID=ubuntu\nVERSION_ID=24.04\nVERSION_CODENAME=noble\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n")
+	writeTestFile(t, a.cfg.SignaturePath, "Ubuntu 6.8.0-85.85-generic 6.8.12")
+	writeTestFile(t, filepath.Join(a.cfg.ProcDir, "sys/kernel/version"), "#1 SMP")
+	mac := hmac.New(sha256.New, []byte(key))
+	mac.Write([]byte("kpctl-agent"))
+	want := fmt.Sprintf("%x", mac.Sum(nil))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Info *model.AgentInfo }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		i := body.Info
+		if i == nil || i.Kernel != testKernel || i.OS != "ubuntu" || i.OSVersion != "24.04" || i.Codename != "noble" ||
+			i.PrettyName != "Ubuntu 24.04 LTS" || i.Arch != runtime.GOARCH || i.MachineID != want ||
+			i.KernelSignature != "Ubuntu 6.8.0-85.85-generic 6.8.12" || i.KernelVersion != "#1 SMP" ||
+			i.AgentVersion == "" || i.Firmware != "bios" || i.SecureBoot != "off" {
+			t.Errorf("%s: unexpected info %+v", r.URL.Path, i)
+		}
+		if r.URL.Path == "/api/agent/register" {
+			json.NewEncoder(w).Encode(model.RegisterResponse{HostID: "fixture", HostToken: "fixture-token"})
+		} else {
+			json.NewEncoder(w).Encode(model.ReportResponse{})
+		}
+	}))
+	defer server.Close()
+	var err error
+	a.c, err = client.New(server.URL, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RunOnce(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(a.cfg.MachineIDPath); err != nil {
+		t.Fatal(err)
+	}
+	if id := a.agentInfo().MachineID; id != "" {
+		t.Fatal("missing machine-id produced digest", id)
+	}
+}
+
 func TestRunOnceRequiresRegistrationAndFirstReport(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -32,6 +83,7 @@ func TestRunOnceRequiresRegistrationAndFirstReport(t *testing.T) {
 		wantToken      string
 	}{
 		{"registration rejected", http.StatusForbidden, http.StatusOK, "등록 실패", http.StatusForbidden, ""},
+		{"machine ID conflict", http.StatusConflict, http.StatusOK, "등록 실패", http.StatusConflict, ""},
 		{"new token rejected", http.StatusOK, http.StatusUnauthorized, "보고 실패", http.StatusUnauthorized, ""},
 		{"report unavailable", http.StatusOK, http.StatusServiceUnavailable, "보고 실패", http.StatusServiceUnavailable, "test-token"},
 		{"registration and report accepted", http.StatusOK, http.StatusOK, "", 0, "test-token"},
@@ -217,20 +269,23 @@ func newTestAgent(t *testing.T) (*Agent, string) {
 	}
 	t.Setenv("FAKE_ROOT", root)
 	cfg := &Config{
-		ControllerURL:    "http://127.0.0.1:1",
-		StateDir:         filepath.Join(root, "state"),
-		KpatchBin:        fake,
-		KpatchInstallDir: filepath.Join(root, "installed"),
-		ModulePrefix:     "kpctl_",
-		LivepatchSysfs:   filepath.Join(root, "sys/livepatch"),
-		ModuleSysfs:      filepath.Join(root, "sys/module"),
-		OSReleasePath:    filepath.Join(root, "proc/osrelease"),
+		ControllerURL:     "http://127.0.0.1:1",
+		StateDir:          filepath.Join(root, "state"),
+		KpatchBin:         fake,
+		KpatchInstallDir:  filepath.Join(root, "installed"),
+		ModulePrefix:      "kpctl_",
+		LivepatchSysfs:    filepath.Join(root, "sys/livepatch"),
+		ModuleSysfs:       filepath.Join(root, "sys/module"),
+		SysfsRoot:         filepath.Join(root, "sys"),
+		DistroReleasePath: filepath.Join(root, "etc/os-release"),
+		OSReleasePath:     filepath.Join(root, "proc/osrelease"),
 	}
 	for _, dir := range []string{cfg.StateDir, cfg.LivepatchSysfs, cfg.ModuleSysfs} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
+	writeTestFile(t, cfg.DistroReleasePath, "ID=ubuntu\n")
 	writeTestFile(t, cfg.OSReleasePath, testKernel)
 	a, err := New(cfg)
 	if err != nil {

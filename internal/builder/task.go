@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 resolveTaskKernel, checkTaskKernelWindow, prepareConfiguredInputs 구현·자료형.
+// 이 파일: 배정된 작업의 커널을 확인하고 그 커널과 일치하는 빌드 입력을 준비합니다.
 package builder
 
 import (

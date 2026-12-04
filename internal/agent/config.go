@@ -1,3 +1,5 @@
+// 이 파일: 에이전트의 JSON 설정을 읽고 경로와 보고 주기의 기본값을 채웁니다.
+
 // Package agent 는 호스트(물리 노드)에서 도는 에이전트입니다.
 //
 // 하는 일:
@@ -15,7 +17,8 @@
 //	kpatch.go  kpatch 명령과 /sys/kernel/livepatch 읽기
 //	security.go 펌웨어·보안 신호와 서명 필요 판정
 //	signing.go 공개 인증서 확인과 재부팅 없는 MOK 예약
-//	agent.go   메인 루프와 패치 적용 로직
+//	agent.go   메인 루프와 보고 주기
+//	patch.go   패치 적용과 설치본 정리
 package agent
 
 import (
@@ -26,6 +29,7 @@ import (
 	"os"
 )
 
+// Config는 컨트롤러 접속 정보와 호스트에서 사용할 도구·상태 파일 경로를 담습니다.
 type Config struct {
 	ControllerURL string `json:"controller_url"`
 	EnrollToken   string `json:"enroll_token"`
@@ -38,7 +42,7 @@ type Config struct {
 	KpatchInstallDir string `json:"kpatch_install_dir"`        // kpatch 가 부팅용 모듈을 설치하는 경로
 	ModulePrefix     string `json:"module_prefix"`             // 우리가 만든 패치 모듈 이름 접두사. 이 접두사가 아닌 모듈은 절대 건드리지 않음
 	RebootHook       string `json:"reboot_hook"`               // 재부팅 승인 시 실행할 스크립트
-	MOKAutoImport    bool   `json:"mok_auto_import,omitempty"` // active 인증서 등록 예약 요청, 기본 꺼짐
+	MOKAutoImport    *bool  `json:"mok_auto_import,omitempty"` // 생략하면 컨트롤러의 MOK 자동 예약 정책 사용
 	MokutilBin       string `json:"mokutil_bin,omitempty"`     // MOK 조회·예약 도구, 생략 시 mokutil
 
 	// 아래는 테스트용으로 바꿀 수 있게 둔 경로입니다. 운영에서는 기본값 그대로 두세요.
@@ -46,9 +50,11 @@ type Config struct {
 	ModuleSysfs       string   `json:"module_sysfs"`    // /sys/module
 	SysfsRoot         string   `json:"sysfs_root"`      // /sys (펌웨어·서명 정책 보고)
 	TaintedPath       string   `json:"tainted_path"`    // /proc/sys/kernel/tainted
-	OSReleasePath     string   `json:"osrelease_path"`  // /proc/sys/kernel/osrelease (= uname -r)
-	SignaturePath     string   `json:"signature_path"`  // /proc/version_signature (Ubuntu 패키지 버전)
-	Hostname          string   `json:"hostname"`        // 비우면 시스템 hostname
+	MachineIDPath     string   `json:"machine_id_path,omitempty"`
+	DistroReleasePath string   `json:"distro_release_path,omitempty"` // os-release fixture override
+	OSReleasePath     string   `json:"osrelease_path"`                // /proc/sys/kernel/osrelease (= uname -r)
+	SignaturePath     string   `json:"signature_path"`                // /proc/version_signature (Ubuntu 패키지 버전)
+	Hostname          string   `json:"hostname"`                      // 비우면 시스템 hostname
 	BootIDPath        string   `json:"boot_id_path"`
 	BootTargetPath    string   `json:"boot_target_path"`
 	BootDir           string   `json:"boot_dir"`
@@ -62,6 +68,7 @@ type Config struct {
 	PackageLocks      []string `json:"package_locks"`
 }
 
+// LoadConfig는 지정한 파일에서 에이전트 설정을 읽고 기본값과 유효성을 확인합니다.
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -97,20 +104,23 @@ func ParseConfig(data []byte) (*Config, error) {
 	setDefault(&cfg.ModuleSysfs, "/sys/module")
 	setDefault(&cfg.SysfsRoot, "/sys")
 	setDefault(&cfg.TaintedPath, "/proc/sys/kernel/tainted")
+	setDefault(&cfg.MachineIDPath, "/etc/machine-id")
 	setDefault(&cfg.OSReleasePath, "/proc/sys/kernel/osrelease")
 	setDefault(&cfg.SignaturePath, "/proc/version_signature")
 	setDefault(&cfg.BootIDPath, "/proc/sys/kernel/random/boot_id")
 	setDefault(&cfg.BootTargetPath, cfg.StateDir+"/boot-target.json")
 	setDefault(&cfg.BootDir, "/boot")
-	setDefault(&cfg.GrubConfig, "/boot/grub/grub.cfg")
-	setDefault(&cfg.GrubEnv, "/boot/grub/grubenv")
-	setDefault(&cfg.GrubRebootBin, "grub-reboot")
-	setDefault(&cfg.GrubSetDefaultBin, "grub-set-default")
-	setDefault(&cfg.GrubEditenvBin, "grub-editenv")
+	bootDir, grubCmd := "/boot/grub", "grub"
+	locks := []string{"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"}
+	setDefault(&cfg.GrubConfig, bootDir+"/grub.cfg")
+	setDefault(&cfg.GrubEnv, bootDir+"/grubenv")
+	setDefault(&cfg.GrubRebootBin, grubCmd+"-reboot")
+	setDefault(&cfg.GrubSetDefaultBin, grubCmd+"-set-default")
+	setDefault(&cfg.GrubEditenvBin, grubCmd+"-editenv")
 	setDefault(&cfg.ProcDir, "/proc")
 	setDefault(&cfg.KernelPrepareLock, "/run/lock/kpctl-kernel-prepare.lock")
 	if cfg.PackageLocks == nil {
-		cfg.PackageLocks = []string{"/var/lib/dpkg/lock-frontend", "/var/lib/dpkg/lock"}
+		cfg.PackageLocks = locks
 	}
 	if cfg.Hostname == "" {
 		cfg.Hostname, _ = os.Hostname()
