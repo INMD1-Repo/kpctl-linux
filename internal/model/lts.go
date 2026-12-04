@@ -1,4 +1,4 @@
-// 이 파일: model 패키지의 LTSByCodename, LTSForKernel, KernelABI 구현·자료형.
+// 이 파일: 지원하는 Ubuntu LTS 시리즈와 GA·HWE 커널을 식별합니다.
 package model
 
 import "strings"

@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 ensureSandboxProfile, maintainSandbox, maintainSandboxSpace 구현·자료형.
+// 이 파일: 대상 컴파일러 프로파일을 준비하고 일시적인 실패와 캐시 정리를 관리합니다.
 package builder
 
 import (
@@ -37,6 +37,12 @@ func (p *SandboxPreparation) timeouts() ([]string, time.Duration) {
 	return args, time.Duration(candidates*snapshotMinutes+imageMinutes+45) * time.Minute
 }
 
+const (
+	profileDiskExit    = 73
+	profileBusyExit    = 75
+	profileArchiveExit = 69
+)
+
 const profileFailureCooldown = 30 * time.Minute
 
 type archiveCooldown struct {
@@ -44,9 +50,13 @@ type archiveCooldown struct {
 	cause   error
 }
 
+// Error는 재시도 대기 중에도 저장소 장애 사유를 표시합니다.
 func (e *archiveCooldown) Error() string { return e.cause.Error() }
+
+// Unwrap은 재시도 시각을 보존한 채 원래 보류 오류를 확인할 수 있게 합니다.
 func (e *archiveCooldown) Unwrap() error { return e.cause }
 
+// ensureSandboxProfile은 기존 프로파일을 먼저 찾고 필요한 경우에만 대상 GCC 환경을 생성합니다.
 func (b *Builder) ensureSandboxProfile(k KernelConfig) (string, error) {
 	path, err := b.sandboxProfile(k.Kernel)
 	if err == nil || !errors.Is(err, errSandboxProfileMissing) {
@@ -64,9 +74,68 @@ func (b *Builder) ensureSandboxProfile(k KernelConfig) (string, error) {
 		}
 		return "", previous.err
 	}
+	args, timeout, err := s.prepareCommand(k)
+	if err != nil {
+		return "", err
+	}
+	b.setStep("대상 GCC 프로파일 자동 준비 · 서명 스냅샷·고정 레시피")
+	log.Printf("[%s] 대상 컴파일러 프로파일 자동 준비: %s", k.Kernel, key)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.Helper, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 30 * time.Second
+	profilePath := s.Profile
+	if s.ProfilesDir != "" {
+		// Same deterministic path as the pure selector, including an absent file.
+		profilePath = filepath.Join(s.ProfilesDir, compilerProfileName(key), "profile.json")
+	}
+	stop := b.followBuildLog(filepath.Join(filepath.Dir(profilePath), "image-build.log"))
+	defer stop()
+	output, prepareErr := b.commandOutput(cmd)
+	var exit *exec.ExitError
+	detail := strings.TrimSpace(lastLines(string(output), 20))
+	if errors.As(prepareErr, &exit) {
+		switch exit.ExitCode() {
+		case profileDiskExit: // EX_CANTCREAT: the helper's disk space check failed.
+			b.retryDiscovery = true
+			return "", fmt.Errorf("%w: %s", errDiskSpace, detail)
+		case profileBusyExit: // EX_TEMPFAIL: another process owns the build lock.
+			b.retryDiscovery = true
+			return "", errBuildBusy
+		}
+	}
+	if prepareErr == nil {
+		path, prepareErr = b.sandboxProfile(k.Kernel)
+	}
+	if prepareErr != nil {
+		failure := fmt.Errorf("대상 GCC 프로파일 자동 준비 실패 (30분 뒤 재시도): %w: %s", prepareErr, detail)
+		failedAt := time.Now()
+		// The helper reserves EX_UNAVAILABLE (69) for confirmed APT archive outages.
+		if exit != nil && exit.ExitCode() == profileArchiveExit {
+			failure = &archiveCooldown{
+				retryAt: failedAt.Add(profileFailureCooldown),
+				cause:   fmt.Errorf("%w: APT 저장소 일시 장애 · 30분 뒤 재시도\n%s", errBuildDeferred, detail),
+			}
+			b.retryDiscovery = true
+		}
+		if b.profileFailed == nil {
+			b.profileFailed = map[string]debugFailure{}
+		}
+		b.profileFailed[failureKey] = debugFailure{at: failedAt, err: failure}
+		return "", failure
+	}
+	delete(b.profileFailed, failureKey)
+	b.setStep("대상 GCC 프로파일 자동 준비 완료")
+	return path, nil
+}
+
+// 고정 이미지와 자원 설정을 검증해 프로파일 생성 명령과 대기 시간을 구성합니다.
+func (s *SandboxConfig) prepareCommand(k KernelConfig) ([]string, time.Duration, error) {
 	p := s.Prepare
 	if p == nil {
-		return "", fmt.Errorf("sandbox.prepare 설정이 없습니다")
+		return nil, 0, fmt.Errorf("sandbox.prepare 설정이 없습니다")
 	}
 	base := p.BaseImage
 	if base == "" {
@@ -80,7 +149,7 @@ func (b *Builder) ensureSandboxProfile(k KernelConfig) (string, error) {
 		base = pin.BaseImage
 	}
 	if !regexpBaseDigest.MatchString(base) {
-		return "", fmt.Errorf("자동 준비의 base_image를 설치 시 고정한 @sha256 digest로 지정하세요")
+		return nil, 0, fmt.Errorf("자동 준비의 base_image를 설치 시 고정한 @sha256 digest로 지정하세요")
 	}
 	args := []string{"prepare", "--kernel", k.Kernel, "--base-image", base, "--memory-mib", strconv.Itoa(p.MemoryMiB),
 		"--pids", strconv.Itoa(p.PIDs), "--min-free-gib", strconv.Itoa(p.MinFreeGiB), "--cache-gib", strconv.Itoa(*p.CacheGiB),
@@ -104,57 +173,7 @@ func (b *Builder) ensureSandboxProfile(k KernelConfig) (string, error) {
 	for _, pin := range p.Packages {
 		args = append(args, "--package", pin)
 	}
-	b.setStep("대상 GCC 프로파일 자동 준비 · 서명 스냅샷·고정 레시피")
-	log.Printf("[%s] 대상 컴파일러 프로파일 자동 준비: %s", k.Kernel, key)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, s.Helper, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 30 * time.Second
-	profilePath := s.Profile
-	if s.ProfilesDir != "" {
-		// Same deterministic path as the pure selector, including an absent file.
-		profilePath = filepath.Join(s.ProfilesDir, compilerProfileName(key), "profile.json")
-	}
-	stop := b.followBuildLog(filepath.Join(filepath.Dir(profilePath), "image-build.log"))
-	defer stop()
-	output, prepareErr := b.commandOutput(cmd)
-	var exit *exec.ExitError
-	detail := strings.TrimSpace(lastLines(string(output), 20))
-	if errors.As(prepareErr, &exit) {
-		switch exit.ExitCode() {
-		case 73: // EX_CANTCREAT: the helper's disk space check failed.
-			b.retryDiscovery = true
-			return "", fmt.Errorf("%w: %s", errDiskSpace, detail)
-		case 75: // EX_TEMPFAIL: another process owns the build lock.
-			b.retryDiscovery = true
-			return "", errBuildBusy
-		}
-	}
-	if prepareErr == nil {
-		path, prepareErr = b.sandboxProfile(k.Kernel)
-	}
-	if prepareErr != nil {
-		failure := fmt.Errorf("대상 GCC 프로파일 자동 준비 실패 (30분 뒤 재시도): %w: %s", prepareErr, detail)
-		failedAt := time.Now()
-		// The helper reserves EX_UNAVAILABLE (69) for confirmed APT archive outages.
-		if exit != nil && exit.ExitCode() == 69 {
-			failure = &archiveCooldown{
-				retryAt: failedAt.Add(profileFailureCooldown),
-				cause:   fmt.Errorf("%w: APT 저장소 일시 장애 · 30분 뒤 재시도\n%s", errBuildDeferred, detail),
-			}
-			b.retryDiscovery = true
-		}
-		if b.profileFailed == nil {
-			b.profileFailed = map[string]debugFailure{}
-		}
-		b.profileFailed[failureKey] = debugFailure{at: failedAt, err: failure}
-		return "", failure
-	}
-	delete(b.profileFailed, failureKey)
-	b.setStep("대상 GCC 프로파일 자동 준비 완료")
-	return path, nil
+	return args, timeout, nil
 }
 
 func (b *Builder) maintainSandbox() {

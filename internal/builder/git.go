@@ -71,3 +71,17 @@ func latestTag(dir, glob string) (string, error) {
 	}
 	return tags[0], nil
 }
+
+// 임시 인덱스에서는 저장소 잠금을 최소화하고 Git 진단의 언어를 고정합니다.
+func gitIndexEnvironment(indexPath string) []string {
+	return append(os.Environ(), "GIT_INDEX_FILE="+indexPath, "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C", "LANGUAGE=C")
+}
+
+const shortCommitLength = 12
+
+func shortSHA(sha string) string {
+	if len(sha) > shortCommitLength {
+		return sha[:shortCommitLength]
+	}
+	return sha
+}

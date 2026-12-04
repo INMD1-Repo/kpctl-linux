@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 selectAdaptation, verifiedContent 구현·자료형.
+// 이 파일: 커널과 커밋에 맞는 검토된 수정본을 선택하고 그 적용 조건을 검증합니다.
 package builder
 
 import (

@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 retryFileIdentity, trialEnvironmentFingerprint, retryDigest 구현·자료형.
+// 이 파일: 시험 입력의 지문을 계산하고 같은 조건에서 실패한 시험의 재시도를 보류합니다.
 package builder
 
 import (
@@ -72,6 +72,41 @@ func (b *Builder) trialEnvironmentFingerprint(k KernelConfig, latest string) (st
 	if err != nil {
 		return "", err
 	}
+	identities, err := b.trialFileIdentities(k)
+	if err != nil {
+		return "", err
+	}
+	binary := b.selfSHA
+	if binary == "" {
+		binary = selfSHA256()
+	}
+	magic, magicErr := targetModuleVermagic(k.Kernel)
+	if magicErr != nil {
+		magic = "unavailable:" + magicErr.Error()
+	}
+	var environment []string
+	if b.cfg.Sandbox == nil {
+		for _, name := range []string{"PATH", "MAKEFLAGS", "CC", "CXX", "HOSTCC", "LD", "AR", "OBJCOPY", "CROSS_COMPILE", "LLVM", "RUSTC", "HOSTRUSTC", "BINDGEN"} {
+			environment = append(environment, name+"="+os.Getenv(name))
+		}
+	}
+	input := struct {
+		Schema                     int
+		Kernel                     KernelConfig
+		Base, Latest, Tool, Binary string
+		Tools                      *klpTools
+		Files                      []string
+		Vermagic                   string
+		Environment                []string
+		Jobs, Timeout, MaxPrereqs  int
+		SkipTrial                  bool
+	}{1, k, strings.TrimSpace(base), strings.TrimSpace(tip), b.cfg.buildTool(k.Kernel), binary,
+		tools, identities, magic, environment, b.cfg.Jobs, b.cfg.BuildTimeoutMinutes, b.cfg.MaxPrereqs, b.cfg.SkipTrialBuild}
+	return retryDigest(input), nil
+}
+
+// 빌드 도구와 커널 입력의 경로 및 내용 지문을 정해진 순서로 수집합니다.
+func (b *Builder) trialFileIdentities(k KernelConfig) ([]string, error) {
 	files := []string{filepath.Join(b.cfg.BootDir, "config-"+k.Kernel), k.Vmlinux}
 	headers := b.headersRoot
 	if headers == "" {
@@ -84,7 +119,7 @@ func (b *Builder) trialEnvironmentFingerprint(k KernelConfig, latest string) (st
 	if b.cfg.Sandbox != nil {
 		profile, err := b.sandboxProfile(k.Kernel)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		files = append(files, profile, b.cfg.Sandbox.Helper, b.cfg.Sandbox.WorkerBinary)
 	} else {
@@ -124,37 +159,11 @@ func (b *Builder) trialEnvironmentFingerprint(k KernelConfig, latest string) (st
 	for _, file := range files {
 		id, err := retryFileIdentity(file)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		identities = append(identities, id)
 	}
-	binary := b.selfSHA
-	if binary == "" {
-		binary = selfSHA256()
-	}
-	magic, magicErr := targetModuleVermagic(k.Kernel)
-	if magicErr != nil {
-		magic = "unavailable:" + magicErr.Error()
-	}
-	var environment []string
-	if b.cfg.Sandbox == nil {
-		for _, name := range []string{"PATH", "MAKEFLAGS", "CC", "CXX", "HOSTCC", "LD", "AR", "OBJCOPY", "CROSS_COMPILE", "LLVM", "RUSTC", "HOSTRUSTC", "BINDGEN"} {
-			environment = append(environment, name+"="+os.Getenv(name))
-		}
-	}
-	input := struct {
-		Schema                     int
-		Kernel                     KernelConfig
-		Base, Latest, Tool, Binary string
-		Tools                      *klpTools
-		Files                      []string
-		Vermagic                   string
-		Environment                []string
-		Jobs, Timeout, MaxPrereqs  int
-		SkipTrial                  bool
-	}{1, k, strings.TrimSpace(base), strings.TrimSpace(tip), b.cfg.buildTool(k.Kernel), binary,
-		tools, identities, magic, environment, b.cfg.Jobs, b.cfg.BuildTimeoutMinutes, b.cfg.MaxPrereqs, b.cfg.SkipTrialBuild}
-	return retryDigest(input), nil
+	return identities, nil
 }
 
 func retryDigest(value any) string {

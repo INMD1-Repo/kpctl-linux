@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 Error, Unwrap, failureKind 구현·자료형.
+// 이 파일: 빌드 오류와 로그를 분류하고 수집을 보류한 이유를 컨트롤러에 보고합니다.
 package builder
 
 import (
@@ -22,7 +22,10 @@ type buildFailure struct {
 	err  error
 }
 
+// Error는 분류한 실패의 원래 진단을 로그와 API에 전달합니다.
 func (e *buildFailure) Error() string { return e.err.Error() }
+
+// Unwrap은 원인 오류가 보류 등 별도 처리가 필요한지 확인할 수 있게 합니다.
 func (e *buildFailure) Unwrap() error { return e.err }
 
 func failureKind(err error, log string) string {
@@ -104,7 +107,7 @@ func (b *Builder) reportTrialFailure(k KernelConfig, err error, failure *model.T
 	}
 	req := model.UpstreamReport{Problem: &problem, ProblemKind: kind, ProblemFailure: failure}
 	// 문구가 같아도 실패 커밋·입력이 바뀔 수 있어 문구만으로 중복 제거하지 않습니다.
-	if reportErr := b.c.Do("POST", "/api/builder/kernels/"+k.Kernel+"/upstream", req, nil); reportErr != nil {
+	if reportErr := b.sendUpstreamReport(k.Kernel, req); reportErr != nil {
 		log.Printf("[%s] 시험 실패 보고 실패: %v", k.Kernel, reportErr)
 		return
 	}

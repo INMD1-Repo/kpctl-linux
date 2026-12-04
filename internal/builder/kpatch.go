@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 runKpatchBuild, runKpatchMode, moduleName 구현·자료형.
+// 이 파일: kpatch-build를 실행하고 결과 모듈 경로와 빌드 로그를 수집합니다.
 package builder
 
 import (
@@ -101,7 +101,11 @@ func (b *Builder) runKpatchMode(k KernelConfig, name, outDir string, patchFiles 
 		return out, nil
 	}
 
-	// 결과 .ko 찾기: 보통 <name>.ko, 버전에 따라 이름이 다를 수 있어 *.ko 도 확인
+	return findKpatchModule(outDir, name, out)
+}
+
+// 요청한 이름을 먼저 찾고 도구가 다른 이름을 썼으면 유일한 모듈을 선택합니다.
+func findKpatchModule(outDir, name string, out buildOutput) (buildOutput, error) {
 	path := filepath.Join(outDir, name+".ko")
 	if _, err := os.Stat(path); err != nil {
 		matches, _ := filepath.Glob(filepath.Join(outDir, "*.ko"))

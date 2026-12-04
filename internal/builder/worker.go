@@ -17,6 +17,7 @@ import (
 	"kpctl/internal/model"
 )
 
+// Builder는 컨트롤러에 연결해 빌드와 수집을 실행하고 커널별 진행 상태를 유지합니다.
 type Builder struct {
 	cfg     *Config
 	c       *client.Client
@@ -54,6 +55,7 @@ type Builder struct {
 	cveFeedSnapshot   *cveFeedSnapshot     // URL·검증한 Git commit이 같으면 CNA 매핑 재파싱 생략
 }
 
+// New는 빌더의 인증 클라이언트를 만들고 자동 업데이트에 사용할 실행 파일 해시를 읽습니다.
 func New(cfg *Config) (*Builder, error) {
 	c, err := client.New(cfg.ControllerURL, cfg.Token, cfg.CAFile)
 	if err != nil {

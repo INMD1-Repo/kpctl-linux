@@ -31,7 +31,7 @@
 
 호스트 토큰은 컨트롤러 상태에 해시로 저장합니다. TLS 클라이언트는 설정한 CA로 서버를 검증합니다. 운영 토큰의 자동 만료·개별 빌더별 권한 분리·다중 인증을 이 API가 제공하는 것은 아닙니다. 호스트 토큰의 산출물 조회는 해당 호스트의 목표 파일만 허용하는 파일별 권한 모델도 아닙니다.
 
-주요 경로는 `/api/agent/report`, `/api/builder/next`, `/api/jobs/{id}/approve`, `/api/kernels/{kernel}/promote`, `/api/signing`, `/api/settings`입니다. 각 메서드·역할·본문은 [routes](../../internal/controller/server.go)와 [model](../../internal/model/model.go)을 기준으로 확인합니다. MOK 비밀번호는 별도 관리자 조회이며 no-store 응답과 감사 기록을 남깁니다.
+주요 경로는 `/api/agent/report`, `/api/builder/next`, `/api/jobs/{id}/approve`, `/api/kernels/{kernel}/promote`, `/api/signing`, `/api/settings`입니다. 각 메서드·역할·본문은 [routes](../../internal/controller/server.go)와 [model](../../internal/model/)을 기준으로 확인합니다. MOK 비밀번호는 별도 관리자 조회이며 no-store 응답과 감사 기록을 남깁니다.
 
 `audit.log`는 조작자와 승인·승급·롤백·키 예약·비밀번호 조회 등을 기록합니다. 만료 30일 경계와 제거된 키 경고는 시작 시와 자동 확인 루프에서 새 경고를 감사하고 동일 경고의 반복 기록을 줄입니다. 호스트 오류, 빌드·VM 로그와 수집 검토 문제는 각각의 상태·로그에도 남습니다. 보존·회전·외부 감사 전송은 별도 운영 책임입니다.
 
