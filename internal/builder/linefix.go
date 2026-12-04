@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 changeGroupEnds, extendMacroChanges, unbalancedQuotes 구현·자료형.
+// 이 파일: 여러 줄 매크로 중간의 변경을 찾아 KLP 줄 번호 보정이 가능한 범위까지 넓힙니다.
 package builder
 
 import (

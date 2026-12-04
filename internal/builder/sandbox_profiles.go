@@ -1,4 +1,4 @@
-// 이 파일: builder 패키지의 compilerProfileName, kernelCompiler, sandboxProfile 구현·자료형.
+// 이 파일: 커널의 컴파일러에 맞는 격리 프로파일을 고르고 기준 빌드 캐시를 준비합니다.
 package builder
 
 import (

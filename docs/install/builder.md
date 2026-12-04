@@ -86,4 +86,4 @@ sudo systemctl enable --now kpctl-builder
 
 출시 전 브랜치와 CNA 매핑은 [F23·F24](../features/prerelease-and-cna.md#f23)를 따릅니다. 자동 수집의 정식 상한, 개별 시험·최종 누적 빌드와 GCC/config/ABI 검사를 생략하는 성능 튜닝은 기본 설치가 아닙니다. `skip_trial_build`를 켠 결과를 개별 수정의 검증 완료로 보고해서는 안 됩니다.
 
-근거: [원격 설치 명령](../../cmd/kpctl/install_builder.go), [원격 설치 단계](../../internal/remote/builder.go), [설치 옵션](../../deploy/setup-builder.sh), [설정](../../internal/builder/config.go)의 `LoadConfig`, [입력 준비](../../internal/builder/task.go)의 `resolveTaskKernel`, [APT 상한](../../internal/builder/published.go)의 `officialTargetTag`, [빌드 검사](../../internal/builder/klp.go)의 `runBuild`, [서비스](../../deploy/systemd/kpctl-builder.service).
+근거: [원격 설치 명령](../../cmd/kpctl/install_builder.go), [원격 설치 단계](../../internal/remote/builder.go), [설치 옵션](../../deploy/setup-builder.sh), [설정](../../internal/builder/config_load.go)의 `LoadConfig`, [입력 준비](../../internal/builder/task.go)의 `resolveTaskKernel`, [APT 상한](../../internal/builder/published.go)의 `officialTargetTag`, [빌드 검사](../../internal/builder/klp.go)의 `runBuild`, [서비스](../../deploy/systemd/kpctl-builder.service).

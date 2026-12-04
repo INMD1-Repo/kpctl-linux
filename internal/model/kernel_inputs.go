@@ -1,4 +1,4 @@
-// 이 파일: model 패키지의 KernelInputNames 구현·자료형.
+// 이 파일: 대상 Ubuntu 커널 버전에 허용되는 빌드 입력 패키지 이름을 만듭니다.
 package model
 
 import (
@@ -8,8 +8,7 @@ import (
 
 var inputKernelRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-generic$`)
 
-// KernelInputNames limits the controller cache to exact Ubuntu input packages.
-// Neither a caller-selected upstream URL nor an arbitrary filesystem path is accepted.
+// KernelInputNames는 요청된 커널·버전·아키텍처로부터 컨트롤러 캐시에 허용할 Ubuntu 패키지 이름을 구성합니다.
 func KernelInputNames(kernel, version, arch string) ([]string, error) {
 	if !inputKernelRE.MatchString(kernel) || !regexp.MustCompile(`^`+regexp.QuoteMeta(KernelABI(kernel))+`\.[0-9]+$`).MatchString(version) {
 		return nil, fmt.Errorf("커널·패키지 버전이 일치하지 않습니다")

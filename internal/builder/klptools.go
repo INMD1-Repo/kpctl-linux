@@ -1,17 +1,11 @@
-// 이 파일: builder 패키지의 klpToolsBroken, sourceMark, describe 구현·자료형.
+// 이 파일: 커널 기준 태그에 맞는 KLP 빌드 도구의 버전과 수정 커밋을 선택합니다.
 package builder
 
 import (
-	"bytes"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 )
 
-// 이 파일: klp-build 빌드 도구(objtool·klp-build)를 검증된 조합으로 바꾸기
-//
 // klp-build 와 objtool 은 패치 대상 커널 소스 안에 들어 있어서, 기준 태그가 오래되면
 // 그 뒤에 고쳐진 도구 결함을 그대로 안고 빌드합니다. 예: Ubuntu-7.0.0-14 의 objtool 은
 // 다른 모듈의 함수를 부르는 패치에서 klp 재배치 섹션 이름을 잘못 만들고, 그 모듈은 적재해도
@@ -152,56 +146,5 @@ func (b *Builder) klpTools(k KernelConfig) (*klpTools, error) {
 		tools.Picks = append(tools.Picks, sha)
 	}
 
-	tmp, err := os.MkdirTemp("", "kpctl-tools-index-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	run := func(input []byte, args ...string) ([]byte, error) {
-		cmd := exec.Command("git", append([]string{"-C", k.GitDir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C", "LANGUAGE=C")
-		cmd.Stdin = bytes.NewReader(input)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			return nil, fmt.Errorf("빌드 도구 트리 git %s 실패: %v: %s", args[0], err, lastLines(stderr.String(), 5))
-		}
-		return out, nil
-	}
-	if _, err := run(nil, "read-tree", base); err != nil {
-		return nil, err
-	}
-	old, err := run(nil, append([]string{"ls-files", "-z", "--"}, paths...)...)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := run(old, "update-index", "-z", "--force-remove", "--stdin"); err != nil {
-		return nil, err
-	}
-	entries, err := run(nil, append([]string{"ls-tree", "-r", "-z", tagCommit, "--"}, paths...)...)
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("빌드 도구 태그 %s 에 도구 경로가 없습니다", set.Tag)
-	}
-	if _, err := run(entries, "update-index", "-z", "--index-info"); err != nil {
-		return nil, err
-	}
-	for _, sha := range tools.Picks {
-		diff, err := run(nil, append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--binary", sha + "^", sha, "--"}, paths...)...)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := run(diff, "apply", "--cached", "--whitespace=nowarn", "-"); err != nil {
-			return nil, fmt.Errorf("빌드 도구 수정 %s 를 %s 도구에 적용하지 못했습니다: %w", shortSHA(sha), set.Tag, err)
-		}
-	}
-	tree, err := run(nil, "write-tree")
-	if err != nil {
-		return nil, err
-	}
-	tools.Tree = strings.TrimSpace(string(tree))
-	return tools, nil
+	return tools.overlay(k.GitDir, base, tagCommit, paths)
 }

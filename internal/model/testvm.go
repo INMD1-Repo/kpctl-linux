@@ -3,7 +3,7 @@ package model
 
 import "time"
 
-// VMTestResult describes the exact artifact tested before an approval attempt.
+// VMTestResult는 승인 전에 시험한 산출물의 해시와 단계별 결과를 연결합니다.
 type VMTestResult struct {
 	Status     string       `json:"status"` // running, passed, failed
 	SHA256     string       `json:"sha256"`

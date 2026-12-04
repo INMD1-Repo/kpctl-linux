@@ -1,3 +1,5 @@
+// 이 파일: 빌드 로그의 실패 원인을 요약하고 도구가 명시한 라이브패치 제약을 판별합니다.
+
 // Package buildlog 는 빌드 로그에서 명확한 라이브패치 제약만 구분합니다.
 // 원인을 확정할 수 없는 실패는 검토 대상으로 남깁니다.
 package buildlog
@@ -20,8 +22,7 @@ func Unsupported(log string) bool {
 	return false
 }
 
-// Summary exposes a diagnostic instead of just the tool's exit status. It
-// does not decide whether the patch can be livepatched; unknowns need review.
+// Summary는 관리자 검토에 쓸 원인 진단을 골라 표시 길이를 제한합니다.
 func Summary(log string) string {
 	var fallback string
 	var versionWarning string
@@ -59,10 +60,12 @@ func Summary(log string) string {
 	return summaryLine(fallback)
 }
 
+const summaryRuneLimit = 300
+
 func summaryLine(line string) string {
 	runes := []rune(line)
-	if len(runes) > 300 {
-		return string(runes[:300]) + "…"
+	if len(runes) > summaryRuneLimit {
+		return string(runes[:summaryRuneLimit]) + "…"
 	}
 	return line
 }
