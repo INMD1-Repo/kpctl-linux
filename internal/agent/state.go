@@ -48,6 +48,7 @@ func (a *Agent) loadState() error {
 	return json.Unmarshal(data, a.st)
 }
 
+// saveState는 다음 주기와 프로세스 재시작 때 복구할 상태를 임시 파일에서 원자적으로 교체합니다.
 func (a *Agent) saveState() error {
 	data, err := json.MarshalIndent(a.st, "", "  ")
 	if err != nil {

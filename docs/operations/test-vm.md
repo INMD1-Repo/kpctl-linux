@@ -68,4 +68,4 @@ sudo kpctl jobs
 
 가짜 Runner를 쓰는 Go 시험은 명령 계약·실패 차단을 검증합니다. 실제 부팅·키 신뢰·커널 기능 검증은 위 조건을 충족한 VM에서 별도로 수행해야 합니다.
 
-근거: [설정·모드 선택](../../internal/testvm/config.go), [시험·정리·로그 판정](../../internal/testvm/manager.go), [컨트롤러 승인 연결](../../internal/controller/testvm.go), [QEMU 생성 helper](../../deploy/testvm/qemu/create.sh), [기능 정의](../features/test-vm.md#f22).
+근거: [설정·모드 선택](../../internal/testvm/config.go), [시험·정리](../../internal/testvm/guest.go), [로그 판정](../../internal/testvm/kernel_log.go), [컨트롤러 승인 연결](../../internal/controller/testvm.go), [QEMU 생성 helper](../../deploy/testvm/qemu/create.sh), [기능 정의](../features/test-vm.md#f22).

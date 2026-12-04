@@ -20,7 +20,7 @@ import (
 	"kpctl/internal/model"
 )
 
-// Generate publishes a new module-signing key pair and refuses to replace an existing ID.
+// Generate는 모듈 서명용 키 쌍을 생성해 게시하며 같은 ID가 이미 있으면 보존합니다.
 func Generate(dir, id string) error {
 	if !model.ValidSigningKeyID(id) {
 		return fmt.Errorf("잘못된 모듈 서명 키 ID")

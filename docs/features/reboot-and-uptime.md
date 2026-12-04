@@ -11,7 +11,7 @@
 
 `auto_prepare_kernel`은 기본 꺼짐입니다. 범위 밖 호스트에 대한 준비 요청과 `auto_jump_kernel_hosts`의 승인 대상 지정은 서로 다른 조건입니다. 일반 커스텀 커널 이미지의 설치·서명·부팅 경로는 이 기능에 포함되지 않습니다.
 
-구현: [kernel_prepare.go](../../internal/agent/kernel_prepare.go)의 `maybePrepareKernel`; [kpctl-prepare-kernel.py](../../deploy/kpctl-prepare-kernel.py); [reboot.go](../../internal/agent/reboot.go)의 `bootTarget`; [kernel_jump.go](../../internal/controller/kernel_jump.go)의 `kernelRefreshTargetID`. 검증: [kernel_prepare_test.go](../../internal/agent/kernel_prepare_test.go), [kernel_prepare_test.py](../../test/kernel_prepare_test.py).
+구현: [kernel_prepare.go](../../internal/agent/kernel_prepare.go)의 `maybePrepareKernel`; [kpctl-prepare-kernel.py](../../deploy/kpctl-prepare-kernel.py); [boot_target.go](../../internal/agent/boot_target.go)의 `bootTarget`; [kernel_jump.go](../../internal/controller/kernel_jump.go)의 `kernelRefreshTargetID`. 검증: [kernel_prepare_test.go](../../internal/agent/kernel_prepare_test.go), [kernel_prepare_test.py](../../test/kernel_prepare_test.py).
 
 <a id="f11"></a>
 ## F11. 드레인과 한 번의 대상별 승인
@@ -35,4 +35,4 @@
 
 실제 부팅을 마쳐도 호스트는 자동으로 uncordon되지 않습니다. 커널·서비스·작업 상태를 확인한 운영자가 복귀를 결정합니다. 라이브패치나 한 호스트의 재부팅 승인만으로 전체 서비스의 무중단을 보장하지 않습니다.
 
-구현: [controller/reboot.go](../../internal/controller/reboot.go)의 `reconcileReboot`; [agent/reboot.go](../../internal/agent/reboot.go)의 `reconcileBootChoice`, `clearBootChoice`, `retireBootTarget`. 검증: [reboot_hook_test.py](../../test/reboot_hook_test.py), [reboot_test.go](../../internal/agent/reboot_test.go).
+구현: [controller/reboot.go](../../internal/controller/reboot.go)의 `reconcileReboot`; [agent/boot_target.go](../../internal/agent/boot_target.go)의 `reconcileBootChoice`, `clearBootChoice`, `retireBootTarget`. 검증: [reboot_hook_test.py](../../test/reboot_hook_test.py), [reboot_test.go](../../internal/agent/reboot_test.go).

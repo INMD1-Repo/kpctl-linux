@@ -1,3 +1,4 @@
+// 이 파일: 배포판 패키지와 실행 커널의 GNU 빌드 ID를 대조해 커널을 식별합니다.
 package agent
 
 import (
@@ -13,19 +14,28 @@ import (
 	"kpctl/internal/model"
 )
 
-// RunningBuildID reads the kernel's in-memory GNU note, even after the image on disk changed.
+// RunningBuildID는 디스크 이미지가 교체된 뒤에도 실행 중인 커널을 식별하도록 메모리의 GNU 노트에서 빌드 ID를 읽습니다.
 func RunningBuildID(notes []byte) (string, error) {
-	for len(notes) >= 12 {
-		n, d, t := int64(binary.LittleEndian.Uint32(notes)), int64(binary.LittleEndian.Uint32(notes[4:])), binary.LittleEndian.Uint32(notes[8:])
-		ds := 12 + ((n + 3) &^ 3)
-		end := ds + ((d + 3) &^ 3)
-		if end > int64(len(notes)) {
+	const (
+		noteHeaderBytes = 12
+		gnuBuildIDNote  = 3
+		sha1Bytes       = 20
+	)
+	for len(notes) >= noteHeaderBytes {
+		nameBytes := int64(binary.LittleEndian.Uint32(notes))
+		descriptorBytes := int64(binary.LittleEndian.Uint32(notes[4:]))
+		noteType := binary.LittleEndian.Uint32(notes[8:])
+		// ELF 노트의 이름과 설명은 각각 4바이트 경계에 맞춰 저장됩니다.
+		descriptorStart := noteHeaderBytes + ((nameBytes + 3) &^ 3)
+		nextNote := descriptorStart + ((descriptorBytes + 3) &^ 3)
+		if nextNote > int64(len(notes)) {
 			break
 		}
-		if n == 4 && t == 3 && d == 20 && string(notes[12:16]) == "GNU\x00" {
-			return hex.EncodeToString(notes[ds : ds+d]), nil
+		if nameBytes == 4 && noteType == gnuBuildIDNote && descriptorBytes == sha1Bytes && string(notes[noteHeaderBytes:noteHeaderBytes+4]) == "GNU\x00" {
+			descriptor := notes[descriptorStart : descriptorStart+descriptorBytes]
+			return hex.EncodeToString(descriptor), nil
 		}
-		notes = notes[end:]
+		notes = notes[nextNote:]
 	}
 	return "", fmt.Errorf("running kernel GNU build ID unavailable")
 }
@@ -48,6 +58,7 @@ func readDistroRelease(distroPath string) (map[string]string, error) {
 	return osinfo, nil
 }
 
+// IdentifyKernel은 배포판과 설치 패키지를 실행 커널에 대조하고 네이티브 빌드에 필요한 정보를 수집합니다.
 func IdentifyKernel(abi, notesPath, distroPath, versionPath string) (*model.DistributionKernel, error) {
 	osinfo, err := readDistroRelease(distroPath)
 	if err != nil {
@@ -77,14 +88,14 @@ func IdentifyKernel(abi, notesPath, distroPath, versionPath string) (*model.Dist
 	if err != nil {
 		return k, fmt.Errorf("official running kernel package lookup: %w", err)
 	}
-	f := strings.Fields(string(data))
-	if len(f) != 4 || f[0] != "ok.installed" || f[1] != "linux-image-"+abi || f[2] != "amd64" {
+	fields := strings.Fields(string(data))
+	if len(fields) != 4 || fields[0] != "ok.installed" || fields[1] != "linux-image-"+abi || fields[2] != "amd64" {
 		return k, fmt.Errorf("expected installed Debian linux-image-%s:amd64", abi)
 	}
-	if !strings.Contains(" "+readTrim(versionPath)+" ", " Debian "+f[3]+" ") {
-		return k, fmt.Errorf("running Debian build differs from installed package %s; boot the matching official kernel", f[3])
+	if !strings.Contains(" "+readTrim(versionPath)+" ", " Debian "+fields[3]+" ") {
+		return k, fmt.Errorf("running Debian build differs from installed package %s; boot the matching official kernel", fields[3])
 	}
-	k.Version = f[3]
+	k.Version = fields[3]
 	notes, err := os.ReadFile(filepath.Clean(notesPath))
 	if err != nil {
 		return k, err

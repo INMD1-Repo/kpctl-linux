@@ -1,0 +1,195 @@
+// 이 파일: 게스트의 부팅 상태를 확인하고 패치 적용·롤백 시험과 정리를 수행합니다.
+package testvm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"kpctl/internal/model"
+)
+
+// runGuest는 fixed와 disposable에 같은 검사와 독립 정리를 적용합니다.
+func (m *Manager) runGuest(ctx context.Context, e Endpoint, kernel, mode, name string, artifacts ArtifactSet, run *testRun, fixed bool) (resultErr error) {
+	bootTimeout := duration(m.cfg.BootTimeout)
+	if m.cfg.AllowTCG && !fixed {
+		bootTimeout *= 4
+	}
+	if err := m.waitBoot(ctx, e, kernel, mode, bootTimeout); err != nil {
+		run.step("boot", "failed", err.Error())
+		return err
+	}
+	run.step("boot", "passed", "kernel/firmware/Secure Boot/lockdown/sig_enforce 확인")
+	preCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	out, err := m.runner.Run(preCtx, e, "sudo -n sh -s", fixedPreScript)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("VM %s is not clean (reboot or repair it): %w: %s", e.address(), err, strings.TrimSpace(out))
+	}
+	bootID, baseline, _ := strings.Cut(out, "\n")
+	bootID = strings.TrimSpace(bootID)
+	if bootID == "" {
+		return fmt.Errorf("VM boot ID and kernel log baseline are unavailable")
+	}
+	module := strings.TrimSuffix(filepath.Base(artifacts.ModulePath), ".ko")
+	previous := ""
+	if artifacts.PreviousPath != "" {
+		previous = strings.TrimSuffix(filepath.Base(artifacts.PreviousPath), ".ko")
+	}
+	// 잘못된 이름은 cleanup의 경로나 외부 공급자를 건드리지 않도록 사전에 거부합니다.
+	validModule := regexp.MustCompile(`^kpctl_[A-Za-z0-9_]+$`)
+	if !validModule.MatchString(module) || (previous != "" && (!validModule.MatchString(previous) || previous == module)) {
+		return fmt.Errorf("invalid kpctl test module name %q or previous %q", module, previous)
+	}
+	defer func() {
+		// SSH 종료/시간 초과로 EXIT trap이 완료되지 못해도 알려진 두 모듈만 재정리합니다.
+		postCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		command := "sudo -n sh -s -- " + shellQuote("/tmp/"+name) + " " + shellQuote(module) + " " + shellQuote(previous)
+		afterOut, cleanupErr := m.runner.Run(postCtx, e, command, fixedPostScript)
+		logName := name + ".kernel.log"
+		if fixed {
+			logName = name + ".console.log"
+		}
+		if logErr := os.WriteFile(filepath.Join(m.logDir, logName), []byte(afterOut), 0o640); logErr != nil {
+			resultErr = errors.Join(resultErr, logErr)
+		}
+		afterID, afterLog, _ := strings.Cut(afterOut, "\n")
+		if cleanupErr != nil {
+			run.step("cleanup", "failed", cleanupErr.Error())
+			resultErr = errors.Join(resultErr, fmt.Errorf("VM %s unreachable or dirty after the test (panic suspected; recover it manually): %w", e.address(), cleanupErr))
+			return
+		}
+		run.step("cleanup", "passed", "시험 모듈과 작업 디렉터리 제거 확인")
+		if strings.TrimSpace(afterID) != bootID {
+			err := fmt.Errorf("VM %s rebooted during the test (panic suspected)", e.address())
+			run.step("kernel_log", "failed", err.Error())
+			resultErr = errors.Join(resultErr, err)
+			return
+		}
+		if err := checkKernelLog(mode, baseline, afterLog, []string{module, previous}); err != nil {
+			run.step("kernel_log", "failed", err.Error())
+			resultErr = errors.Join(resultErr, err)
+		} else {
+			run.step("kernel_log", "passed", "시험 시작 후 새 커널 로그만 검사")
+		}
+	}()
+	return m.testModule(ctx, e, name, artifacts, module, previous, mode, run)
+}
+
+// testModule는 모듈과 필요한 이전 산출물을 게스트에 전송하고 모드별 적용 결과를 기록합니다.
+func (m *Manager) testModule(ctx context.Context, e Endpoint, name string, artifacts ArtifactSet, module, previous, mode string, run *testRun) error {
+	testCtx, cancel := context.WithTimeout(ctx, duration(m.cfg.TestTimeout))
+	defer cancel()
+	negative := mode == "sb_on" && (m.cfg.NegativeSigTest == nil || *m.cfg.NegativeSigTest)
+	if negative && artifacts.UnsignedPath == "" {
+		run.step("negative_signature", "failed", "서명 전 원본이 없어 서명 강제를 검증할 수 없음")
+		return fmt.Errorf("서명 전 원본이 없어 sb_on negative signature test를 수행할 수 없습니다")
+	}
+	workDir := "/tmp/" + name
+	out, err := m.runner.Run(testCtx, e, "sudo -n rm -rf -- "+shellQuote(workDir)+" && mkdir -m 700 -- "+shellQuote(workDir), "")
+	if err != nil {
+		return fmt.Errorf("VM test directory: %w: %s", err, out)
+	}
+	if err := m.runner.Copy(testCtx, e, artifacts.ModulePath, workDir); err != nil {
+		return fmt.Errorf("VM copy module: %w", err)
+	}
+	unsignedFile, previousFile := "", ""
+	for _, input := range []struct{ path, subdir, filename string }{
+		{artifacts.UnsignedPath, "unsigned", module + ".ko"},
+		{artifacts.PreviousPath, "previous", previous + ".ko"},
+	} {
+		if input.path == "" || (input.subdir == "unsigned" && !negative) {
+			continue
+		}
+		dir := workDir + "/" + input.subdir
+		if out, err := m.runner.Run(testCtx, e, "mkdir -m 700 -- "+shellQuote(dir), ""); err != nil {
+			return fmt.Errorf("VM artifact directory: %w: %s", err, out)
+		}
+		if err := m.runner.Copy(testCtx, e, input.path, dir); err != nil {
+			return fmt.Errorf("VM copy %s module: %w", input.subdir, err)
+		}
+		file := dir + "/" + input.filename
+		if filepath.Base(input.path) != input.filename {
+			if out, err := m.runner.Run(testCtx, e, "mv -- "+shellQuote(dir+"/"+filepath.Base(input.path))+" "+shellQuote(file), ""); err != nil {
+				return fmt.Errorf("VM artifact name: %w: %s", err, out)
+			}
+		}
+		if input.subdir == "unsigned" {
+			unsignedFile = file
+		} else {
+			previousFile = file
+		}
+	}
+	args := []string{workDir + "/" + filepath.Base(artifacts.ModulePath), module, unsignedFile, previousFile, previous, mode, strconv.FormatBool(negative)}
+	args = append(args, m.cfg.SmokeCmd...)
+	for i := range args {
+		args[i] = shellQuote(args[i])
+	}
+	out, err = m.runner.Run(testCtx, e, "sudo -n sh -s -- "+strings.Join(args, " "), moduleTestScript)
+	err = errors.Join(err, run.scriptSteps(out, err))
+	if writeErr := os.WriteFile(filepath.Join(m.logDir, name+".test.log"), []byte(out), 0o640); writeErr != nil {
+		return errors.Join(err, writeErr)
+	}
+	if err != nil {
+		return fmt.Errorf("VM module test %s failed: %w: %s", mode, err, out)
+	}
+	return nil
+}
+
+// waitBoot는 제한 시간 동안 SSH로 기대한 커널과 펌웨어 상태가 준비되는지 확인합니다.
+func (m *Manager) waitBoot(ctx context.Context, e Endpoint, kernel, mode string, timeout time.Duration) error {
+	bootCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var last string
+	for {
+		probeCtx, probeCancel := context.WithTimeout(bootCtx, 15*time.Second)
+		probe := bootProbeScript
+		if _, ok := model.DistributionTrack(kernel); ok {
+			probe = strings.Replace(probe, "uname -r", "/usr/local/bin/kpctl-agent -identify", 1)
+		}
+		out, err := m.runner.Run(probeCtx, e, probe, "")
+		probeCancel()
+		if err == nil {
+			fields := strings.Fields(out)
+			if len(fields) != 5 {
+				return fmt.Errorf("VM boot probe must return kernel, firmware, secure_boot, lockdown, sig_enforce; got %q", out)
+			}
+			if fields[0] != kernel {
+				return fmt.Errorf("VM kernel mismatch: got %s, want %s", fields[0], kernel)
+			}
+			wantFirmware, wantSB := "uefi", "off"
+			if mode == "bios" {
+				wantFirmware = "bios"
+			}
+			if mode == "sb_on" {
+				wantSB = "on"
+			}
+			if fields[1] != wantFirmware || fields[2] != wantSB {
+				return fmt.Errorf("VM firmware mismatch for %s: got %s/%s", mode, fields[1], fields[2])
+			}
+			// Ubuntu는 Secure Boot에서 외부 모듈 서명을 검증합니다:
+			// https://documentation.ubuntu.com/security/security-features/platform-protections/secure-boot/
+			// kernel/module/signing.c: module_sig_check는 sig_enforce 또는
+			// security_locked_down(LOCKDOWN_MODULE_SIGNATURE)로 미서명 모듈을 거부합니다.
+			if mode == "sb_on" && fields[3] != "integrity" && fields[3] != "confidentiality" && fields[4] != "on" {
+				return fmt.Errorf("이미지 설정 오류: sb_on이지만 서명 강제가 꺼져 있습니다 (lockdown=%s sig_enforce=%s). 모듈 문제가 아닌 VM 이미지 설정 문제", fields[3], fields[4])
+			}
+			return nil
+		}
+		last = fmt.Sprintf("%v: %s", err, strings.TrimSpace(out))
+		select {
+		case <-bootCtx.Done():
+			return fmt.Errorf("VM SSH boot timeout: %w (%s)", bootCtx.Err(), last)
+		case <-time.After(m.PollInterval):
+		}
+	}
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
