@@ -1,3 +1,4 @@
+// 이 파일: 에이전트 등록·보고의 식별자 검증과 감사 기록을 시험합니다.
 package controller
 
 import (

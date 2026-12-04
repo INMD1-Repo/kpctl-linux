@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 Error, fail, readJSON 구현·자료형.
+// 이 파일: 컨트롤러의 HTTP 응답, 입력 검증, 해시와 외부 명령 실행을 지원합니다.
 package controller
 
 import (
@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ type httpError struct {
 	msg  string
 }
 
+// Error는 응답과 감사 기록에 사용할 오류 문구를 보존합니다.
 func (e *httpError) Error() string { return e.msg }
 
 func fail(code int, format string, args ...any) error {
@@ -46,6 +48,27 @@ const maxSmallBody = 64 << 10 // 64KB
 
 func readJSON(r *http.Request, v any) error {
 	return readJSONLimit(r, v, maxBody)
+}
+
+// readOptionalJSON은 본문 길이가 명시적으로 0인 요청에만 기본값을 유지합니다.
+func readOptionalJSON(r *http.Request, v any) error {
+	if r.ContentLength == 0 {
+		return nil
+	}
+	return readJSON(r, v)
+}
+
+// requestJobID는 빌드 결과와 승인·로그 API에서 같은 작업 번호 형식을 사용하게 합니다.
+func requestJobID(r *http.Request) (int, error) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		return 0, fail(http.StatusBadRequest, "작업 번호가 잘못됐습니다")
+	}
+	return id, nil
+}
+
+func writeOK(w http.ResponseWriter) {
+	writeJSON(w, http.StatusOK, map[string]string{"result": "ok"})
 }
 
 func readJSONLimit(r *http.Request, v any, limit int64) error {

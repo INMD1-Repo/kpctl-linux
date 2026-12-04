@@ -195,4 +195,4 @@ KAIST·카카오는 Launchpad의 [Ubuntu 공식 미러 목록](https://launchpad
 | C20 | 카카오로 전환 × 새 커널 발표 직후 | 카카오는 공식보다 몇 시간 늦게 동기화되어 새 GA 커널이 아직 없을 수 있습니다 | 도우미가 `a newer GA ABI is not yet published`로 끝나고 6시간 뒤 다시 시도합니다. 조치 불필요 |
 | C17 | 관리자 수동 요청이 남은 채 실패 × 재설치 | 새 에이전트가 시작하자마자 그 요청으로 한 번 다시 시도합니다 (대기 건너뜀) | 의도한 동작입니다. 원치 않으면 재설치 전에 `kpctl host prepare-kernel <호스트> -cancel` |
 
-근거: [점검 판정](../../internal/remote/hostcheck.go), [점검 스크립트](../../internal/remote/steps.go), [설치 스크립트](../../deploy/install-agent.sh), [준비 도우미](../../deploy/kpctl-prepare-kernel.py), [에이전트 준비](../../internal/agent/kernel_prepare.go), [외부 라이브패치 확인](../../internal/agent/kpatch.go), [준비 요청](../../internal/controller/handlers_agent.go).
+근거: [점검 판정](../../internal/remote/hostcheck.go), [점검 스크립트](../../internal/remote/steps.go), [설치 스크립트](../../deploy/install-agent.sh), [준비 도우미](../../deploy/kpctl-prepare-kernel.py), [에이전트 준비](../../internal/agent/kernel_prepare.go), [외부 라이브패치 확인](../../internal/agent/kpatch.go), [준비 요청](../../internal/controller/handlers_agent_report.go).

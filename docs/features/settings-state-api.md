@@ -15,7 +15,7 @@
 
 백업은 state.json뿐 아니라 설정, 원본 diff, 서명 전 원본, 키별 산출물과 운영 키를 일관된 시점으로 보관해야 합니다. state.json에는 컨트롤러에서만 보관하는 MOK 비밀번호 원문도 있으므로 파일 권한 0600과 관리 디렉터리 권한을 유지합니다.
 
-구현: [controller/config.go](../../internal/controller/config.go), [builder/config.go](../../internal/builder/config.go), [agent/config.go](../../internal/agent/config.go), [settings.go](../../internal/controller/settings.go), [state.go](../../internal/controller/state.go)의 `Update`, `UpdateAtomic`, `persistAtomicState`; [CLI 환경 로더](../../cmd/kpctl/main.go)의 `loadEnvFile`. 검증: [settings_test.go](../../internal/controller/settings_test.go), [state_atomic_test.go](../../internal/controller/state_atomic_test.go).
+구현: [controller/config.go](../../internal/controller/config.go), [builder/config.go](../../internal/builder/config.go), [agent/config.go](../../internal/agent/config.go), [settings.go](../../internal/controller/settings.go), [state_store.go](../../internal/controller/state_store.go)의 `Update`, [state_atomic.go](../../internal/controller/state_atomic.go)의 `UpdateAtomic`, `persistAtomicState`; [CLI 환경 로더](../../cmd/kpctl/main.go)의 `loadEnvFile`. 검증: [settings_test.go](../../internal/controller/settings_test.go), [state_atomic_test.go](../../internal/controller/state_atomic_test.go).
 
 <a id="f18"></a>
 ## F18. API 역할과 감사
@@ -35,4 +35,4 @@
 
 `audit.log`는 조작자와 승인·승급·롤백·키 예약·비밀번호 조회 등을 기록합니다. 만료 30일 경계와 제거된 키 경고는 시작 시와 자동 확인 루프에서 새 경고를 감사하고 동일 경고의 반복 기록을 줄입니다. 호스트 오류, 빌드·VM 로그와 수집 검토 문제는 각각의 상태·로그에도 남습니다. 보존·회전·외부 감사 전송은 별도 운영 책임입니다.
 
-구현: [server.go](../../internal/controller/server.go)의 `routes`, `admin`, `builder`, `agent`, `audit`; [client.go](../../internal/client/client.go); [signing_admin.go](../../internal/controller/signing_admin.go)의 `handleMOKPassword`, `auditSigningWarnings`; [handlers_agent.go](../../internal/controller/handlers_agent.go)의 `handleArtifact`. 검증: [auto_test.go](../../internal/controller/auto_test.go), [signing_admin_test.go](../../internal/controller/signing_admin_test.go), [signing_rotation_test.go](../../internal/controller/signing_rotation_test.go).
+구현: [server.go](../../internal/controller/server.go)의 `routes`, `admin`, `builder`, `agent`, `audit`; [client.go](../../internal/client/client.go); [signing_mok.go](../../internal/controller/signing_mok.go)의 `handleMOKPassword`, [signing_admin.go](../../internal/controller/signing_admin.go)의 `auditSigningWarnings`; [handlers_agent_download.go](../../internal/controller/handlers_agent_download.go)의 `handleArtifact`. 검증: [auto_test.go](../../internal/controller/auto_test.go), [signing_admin_test.go](../../internal/controller/signing_admin_test.go), [signing_rotation_test.go](../../internal/controller/signing_rotation_test.go).

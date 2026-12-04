@@ -1,4 +1,4 @@
-// 이 파일: MOK 콘솔 비밀번호용 SHA-512 crypt($6$) — 외부 프로세스 없이 store 락 안에서도 빠르게 계산합니다.
+// 이 파일: MOK 콘솔 등록 비밀번호의 SHA-512 crypt 해시를 계산합니다.
 package controller
 
 import (
@@ -31,81 +31,93 @@ func sha512Crypt(password, salt string) string {
 	return "$6$" + salt + "$" + hash
 }
 
-const sha512CryptDefaultRounds = 5000
+const (
+	sha512CryptDefaultRounds = 5000
+	sha512CryptMinRounds     = 1000
+	sha512CryptMaxRounds     = 999999999
+	sha512CryptSaltLimit     = 16
+)
 
 // sha512CryptRounds 는 명세의 계산부입니다. 쓰인 salt(16자로 자름)와 86자 해시를
 // 돌려줍니다. rounds 는 명세대로 [1000, 999999999] 로 맞춥니다. 운영 경로는 기본
 // rounds 만 쓰고, 다른 값은 Drepper 공식 시험 벡터 검증용입니다.
 func sha512CryptRounds(password, salt string, rounds int) (usedSalt, hash string) {
-	if len(salt) > 16 {
-		salt = salt[:16]
+	if len(salt) > sha512CryptSaltLimit {
+		salt = salt[:sha512CryptSaltLimit]
 	}
-	rounds = max(1000, min(rounds, 999999999))
-	p, s := []byte(password), []byte(salt)
-
-	b := sha512.New()
-	b.Write(p)
-	b.Write(s)
-	b.Write(p)
-	sumB := b.Sum(nil)
-
-	a := sha512.New()
-	a.Write(p)
-	a.Write(s)
-	for n := len(p); n > 0; n -= 64 {
-		a.Write(sumB[:min(n, 64)])
-	}
-	for n := len(p); n > 0; n >>= 1 {
-		if n&1 != 0 {
-			a.Write(sumB)
-		} else {
-			a.Write(p)
-		}
-	}
-	sumA := a.Sum(nil)
-
-	dp := sha512.New()
-	for range len(p) {
-		dp.Write(p)
-	}
-	sumDP := dp.Sum(nil)
-	pSeq := make([]byte, 0, len(p))
-	for n := len(p); n > 0; n -= 64 {
-		pSeq = append(pSeq, sumDP[:min(n, 64)]...)
-	}
-
-	ds := sha512.New()
-	for range 16 + int(sumA[0]) {
-		ds.Write(s)
-	}
-	sSeq := ds.Sum(nil)[:len(s)]
-
+	rounds = max(sha512CryptMinRounds, min(rounds, sha512CryptMaxRounds))
+	initial, passwordSequence, saltSequence := cryptSequences([]byte(password), []byte(salt))
 	// 반복마다 해시 객체를 새로 만들지 않고 Reset 으로 재사용하며, 결과도 같은
-	// 버퍼에 다시 씁니다(Sum 은 Write 가 모두 끝난 뒤 호출되므로 c 를 덮어써도 안전).
+	// 버퍼에 다시 씁니다(Sum 은 Write 가 모두 끝난 뒤 호출되므로 digest 를 덮어써도 안전).
 	var buf [sha512.Size]byte
-	c := append(buf[:0], sumA...)
+	digest := append(buf[:0], initial...)
 	h := sha512.New()
 	for i := range rounds {
 		h.Reset()
 		if i&1 != 0 {
-			h.Write(pSeq)
+			h.Write(passwordSequence)
 		} else {
-			h.Write(c)
+			h.Write(digest)
 		}
 		if i%3 != 0 {
-			h.Write(sSeq)
+			h.Write(saltSequence)
 		}
 		if i%7 != 0 {
-			h.Write(pSeq)
+			h.Write(passwordSequence)
 		}
 		if i&1 != 0 {
-			h.Write(c)
+			h.Write(digest)
 		} else {
-			h.Write(pSeq)
+			h.Write(passwordSequence)
 		}
-		c = h.Sum(c[:0])
+		digest = h.Sum(digest[:0])
+	}
+	return salt, encodeCryptDigest(digest)
+}
+
+// SHA-crypt 명세의 초기 해시와 매 라운드에 다시 쓰는 비밀번호·소금 바이트열을 계산합니다.
+func cryptSequences(password, salt []byte) ([]byte, []byte, []byte) {
+	alternate := sha512.New()
+	alternate.Write(password)
+	alternate.Write(salt)
+	alternate.Write(password)
+	alternateSum := alternate.Sum(nil)
+
+	initial := sha512.New()
+	initial.Write(password)
+	initial.Write(salt)
+	for n := len(password); n > 0; n -= sha512.Size {
+		initial.Write(alternateSum[:min(n, sha512.Size)])
+	}
+	for n := len(password); n > 0; n >>= 1 {
+		if n&1 != 0 {
+			initial.Write(alternateSum)
+		} else {
+			initial.Write(password)
+		}
+	}
+	initialSum := initial.Sum(nil)
+
+	passwordHash := sha512.New()
+	for range len(password) {
+		passwordHash.Write(password)
+	}
+	passwordSum := passwordHash.Sum(nil)
+	passwordSequence := make([]byte, 0, len(password))
+	for n := len(password); n > 0; n -= sha512.Size {
+		passwordSequence = append(passwordSequence, passwordSum[:min(n, sha512.Size)]...)
 	}
 
+	saltHash := sha512.New()
+	for range 16 + int(initialSum[0]) {
+		saltHash.Write(salt)
+	}
+	saltSequence := saltHash.Sum(nil)[:len(salt)]
+	return initialSum, passwordSequence, saltSequence
+}
+
+// glibc가 정한 바이트 순서와 crypt 전용 알파벳으로 최종 해시를 인코딩합니다.
+func encodeCryptDigest(digest []byte) string {
 	var out strings.Builder
 	encode := func(b2, b1, b0 byte, n int) {
 		w := uint(b2)<<16 | uint(b1)<<8 | uint(b0)
@@ -123,8 +135,8 @@ func sha512CryptRounds(password, salt string, rounds int) (usedSalt, hash string
 		case 2:
 			x, y, z = (i+42)%63, i, (i+21)%63
 		}
-		encode(c[x], c[y], c[z], 4)
+		encode(digest[x], digest[y], digest[z], 4)
 	}
-	encode(0, 0, c[63], 2)
-	return salt, out.String()
+	encode(0, 0, digest[63], 2)
+	return out.String()
 }

@@ -1,3 +1,4 @@
+// 이 파일: 배포판 커널의 후보 검토, 서명 증거와 배포 과정을 시험합니다.
 package controller
 
 import (

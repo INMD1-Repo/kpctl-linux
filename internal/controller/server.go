@@ -1,19 +1,6 @@
-// Package controller 는 kpatch 라이브패치 컨트롤러입니다.
-//
-// 파일 안내 (무엇을 고치려면 어디를 보면 되는지):
-//
-//	config.go          설정 파일 구조와 기본값
-//	state.go           저장되는 상태(state.json)와 조회 도우미
-//	server.go          ← 지금 파일. API 주소 목록(routes)과 인증
-//	jobs.go            빌드 작업 만들기 (누적 패치 버전 매기기)
-//	handlers_admin.go  kpctl 이 부르는 관리자 API (승인, promote, 롤백, 호스트 관리)
-//	handlers_builder.go 빌드 서버가 부르는 API
-//	handlers_agent.go  호스트 에이전트가 부르는 API
-//	rollout.go         "이 호스트는 어떤 버전이어야 하나", promote 전 건강 검사
-//	drain.go           cordon 된 호스트의 VM 수를 주기적으로 확인
-//	auto.go            자동 배포: 사람 승인 없이 승인·승급 (기본 꺼짐)
-//	web.go, web/       관리자 웹 화면 (컨트롤러에 내장)
-//	util.go            공통 도우미
+// 이 파일: 컨트롤러의 HTTP 경로와 인증, 시작과 종료를 관리합니다.
+
+// Package controller는 kpatch 라이브패치 배포 상태와 HTTP API를 관리합니다.
 package controller
 
 import (
@@ -31,6 +18,7 @@ import (
 	"kpctl/internal/testvm"
 )
 
+// Server는 요청 처리와 백그라운드 배포 작업이 공유하는 컨트롤러 상태를 보관합니다.
 type Server struct {
 	signingWarningMu   sync.Mutex
 	signingWarnings    map[string]string
@@ -56,6 +44,7 @@ type Server struct {
 	set   Settings
 }
 
+// NewServer는 저장 상태와 서명·시험 환경을 복원한 뒤 HTTP 경로를 등록합니다.
 func NewServer(cfg *Config) (*Server, error) {
 	if err := cfg.validateSigning(); err != nil {
 		return nil, err
@@ -266,8 +255,10 @@ func (s *Server) audit(who, format string, args ...any) {
 
 // ── 실행 ──
 
+// Handler는 인증을 포함한 컨트롤러의 전체 HTTP 경로를 제공합니다.
 func (s *Server) Handler() http.Handler { return s.mux }
 
+// Run은 주기 작업과 HTTP 서비스를 시작하고 컨텍스트가 끝나면 종료를 기다립니다.
 func (s *Server) Run(ctx context.Context) error {
 	defer func() {
 		s.testVMCancel()

@@ -1,4 +1,4 @@
-// 이 파일: controller 패키지의 recordBuilder, builderLogFile, liveLogFile 구현·자료형.
+// 이 파일: 빌더 하트비트와 실행 중인 작업의 로그를 저장하고 상태를 조회합니다.
 package controller
 
 import (

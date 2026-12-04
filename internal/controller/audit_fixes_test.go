@@ -1,3 +1,4 @@
+// 이 파일: 실패한 패치 등록과 호스트 삭제·교체 후의 상태 정리를 시험합니다.
 package controller
 
 import (

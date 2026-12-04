@@ -39,4 +39,4 @@
 
 실행 로그는 systemd journal과 위 파일 로그를 함께 확인합니다. 운영 로그 회전과 상태·관련 파일을 한 시점으로 맞춘 백업은 별도 운영 작업입니다.
 
-근거: [상태 저장](../../internal/controller/state.go), [경로·감사](../../internal/controller/server.go), [서명 원본](../../internal/controller/signing.go)의 `pinnedUnsignedArtifact`, [MOK 저장](../../internal/controller/signing_admin.go)의 `MOKEnrollment`, [에이전트 상태](../../internal/agent/state.go).
+근거: [상태 저장](../../internal/controller/state_store.go), [경로·감사](../../internal/controller/server.go), [서명 원본](../../internal/controller/signing_artifacts.go)의 `pinnedUnsignedArtifact`, [MOK 저장](../../internal/controller/signing_mok.go)의 `MOKEnrollment`, [에이전트 상태](../../internal/agent/state.go).

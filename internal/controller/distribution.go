@@ -1,22 +1,16 @@
+// 이 파일: 배포판 커널 작업의 기준 패키지와 후보별 수정 증거를 검증합니다.
 package controller
 
 import (
-	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"kpctl/internal/model"
 )
-
-var candidatePath = regexp.MustCompile(`^[a-zA-Z0-9_./-]+\.[chS]$`)
-var reviewedID = regexp.MustCompile(`^[0-9a-f]{40}/[0-9a-f]{64}$`)
 
 func readProofFile(path string, dest any) error {
 	data, err := os.ReadFile(path)
@@ -25,144 +19,6 @@ func readProofFile(path string, dest any) error {
 	}
 	if err := json.Unmarshal(data, dest); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
-}
-
-// Only independent receipts installed by the controller operator can trigger collection.
-func (s *Server) reviewedCandidates(st *State, kernel model.DistributionKernel) ([]model.ReviewedCandidate, error) {
-	track := kernel.Track()
-	dir := filepath.Join(s.cfg.DataDir, "distribution-proofs", track)
-	var base model.DistributionProof
-	if err := readProofFile(dir+".json", &base); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if !base.Valid(track) {
-		return nil, fmt.Errorf("invalid independent base receipt for %s", track)
-	}
-	known := map[string]bool{}
-	for _, id := range st.knownCommits(track) {
-		known[id] = true
-	}
-	latest := map[string]string{}
-	for _, p := range st.activePatches(track) {
-		paths := p.Paths
-		if len(paths) == 0 && p.CandidateID != "" {
-			body, err := os.ReadFile(s.patchFile(p.ID))
-			if err != nil {
-				return nil, err
-			}
-			paths, err = verifiedCandidatePaths(p, body)
-			if err != nil {
-				return nil, err
-			}
-		}
-		for _, path := range paths {
-			latest[path] = p.CandidateID
-		}
-	}
-	files, err := filepath.Glob(filepath.Join(dir, "*", "*.json"))
-	if err != nil {
-		return nil, err
-	}
-	var pending []model.ReviewedCandidate
-	for _, path := range files {
-		rev := filepath.Base(filepath.Dir(path))
-		sum := strings.TrimSuffix(filepath.Base(path), ".json")
-		id := rev + "/" + sum
-		if !reviewedID.MatchString(id) || known[id] || known[rev] {
-			continue
-		}
-		var item model.ReviewedCandidate
-		pin := &item.Pin
-		if err := readProofFile(path, pin); err != nil {
-			return nil, err
-		}
-		if pin.CandidateID != id || pin.SHA256 != sum || pin.Base != base || !pin.Fixed.ValidFor(kernel, rev) || len(pin.Paths) == 0 {
-			return nil, fmt.Errorf("invalid independent candidate receipt: %s", path)
-		}
-		if pin.CVEs == nil {
-			pin.CVEs = []string{}
-		}
-		var fixed model.FixedRelease
-		if err := readProofFile(filepath.Join(dir, rev+".json"), &fixed); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return nil, err
-		}
-		if fixed != pin.Fixed {
-			return nil, fmt.Errorf("independent fixed receipt differs: %s", rev)
-		}
-		if checkParent(latest, pin.Paths, pin.Parent) != nil {
-			continue
-		}
-		if pin.Parent != "" {
-			if !reviewedID.MatchString(pin.Parent) {
-				return nil, fmt.Errorf("invalid parent candidate: %s", path)
-			}
-			var previous model.DistributionCandidateProof
-			if err := readProofFile(filepath.Join(dir, pin.Parent+".json"), &previous); err != nil {
-				return nil, err
-			}
-			if previous.CandidateID != pin.Parent || previous.Base != base || !slices.Equal(previous.Paths, pin.Paths) {
-				return nil, fmt.Errorf("independent parent receipt differs: %s", path)
-			}
-			item.Previous = &previous
-		}
-		pending = append(pending, item)
-	}
-	return pending, nil
-}
-
-func candidatePaths(body []byte) ([]string, error) {
-	var paths []string
-	for _, line := range strings.Split(string(body), "\n") {
-		if !strings.HasPrefix(line, "diff --git ") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) != 4 {
-			return nil, fmt.Errorf("invalid candidate paths")
-		}
-		path, ok := strings.CutPrefix(fields[2], "a/")
-		if !ok || fields[3] != "b/"+path || !candidatePath.MatchString(path) || filepath.Clean(path) != path || !filepath.IsLocal(path) {
-			return nil, fmt.Errorf("invalid candidate source path")
-		}
-		paths = append(paths, path)
-	}
-	if len(paths) == 0 || !slices.IsSorted(paths) || len(slices.Compact(slices.Clone(paths))) != len(paths) {
-		return nil, fmt.Errorf("expected distinct sorted candidate paths")
-	}
-	return paths, nil
-}
-
-func verifiedCandidatePaths(p *model.Patch, body []byte) ([]string, error) {
-	if p == nil || p.CandidateID == "" {
-		return nil, fmt.Errorf("legacy native patch lacks a submitted candidate ID")
-	}
-	if p.CandidateID != fmt.Sprintf("%s/%x", p.Commit, sha256.Sum256(body)) {
-		return nil, fmt.Errorf("stored candidate %s SHA256 differs from submitted ID", p.ID)
-	}
-	paths, err := candidatePaths(body)
-	if err != nil {
-		return nil, err
-	}
-	if len(p.Paths) > 0 && !slices.Equal(p.Paths, paths) {
-		return nil, fmt.Errorf("stored candidate %s paths differ", p.ID)
-	}
-	return paths, nil
-}
-
-// Each changed file continues exactly the most recent delta in its own chain.
-func checkParent(latest map[string]string, paths []string, parent string) error {
-	for _, p := range paths {
-		if latest[p] != parent {
-			return fmt.Errorf("%s: expected predecessor %q, received %q", p, latest[p], parent)
-		}
 	}
 	return nil
 }
@@ -233,48 +89,6 @@ func (s *Server) checkDistributionProof(st *State, j *model.Job) error {
 	return nil
 }
 
-func writeProofAtomic(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".proof-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Chmod(0o640); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
-}
-
 func (s *Server) hasValidBaseProof(track string) (model.DistributionProof, bool) {
 	if filepath.Base(track) != track {
 		return model.DistributionProof{}, false
@@ -325,86 +139,4 @@ func nativeJumpTrack(status model.HostStatus, prepared []model.DistributionKerne
 		return ""
 	}
 	return latest.Track()
-}
-
-// POST /api/distribution-proofs/base — 관리자가 배포판 기준 승인 핀(base-proof.json)을 등록합니다.
-func (s *Server) handleInstallBaseProof(w http.ResponseWriter, r *http.Request, who string) {
-	var proof model.DistributionProof
-	if err := readJSON(r, &proof); err != nil {
-		writeErr(w, err)
-		return
-	}
-	if reason := model.KernelBuildBlock(proof.Track); reason != "" {
-		writeErr(w, fail(http.StatusConflict, "%s", reason))
-		return
-	}
-	if filepath.Base(proof.Track) != proof.Track || !proof.Valid(proof.Track) {
-		writeErr(w, fail(http.StatusBadRequest, "유효한 배포판 기준 영수증(base-proof)이 아닙니다: %q", proof.Track))
-		return
-	}
-	path := filepath.Join(s.cfg.DataDir, "distribution-proofs", proof.Track+".json")
-	if err := writeProofAtomic(path, proof); err != nil {
-		writeErr(w, fmt.Errorf("기준 승인 핀 저장 실패: %w", err))
-		return
-	}
-	s.audit(who, "배포판 기준 승인 핀 등록 track=%s rev=%s", proof.Track, proof.Revision)
-	writeJSON(w, http.StatusOK, map[string]any{"track": proof.Track, "installed": true})
-}
-
-// installAutoCandidatePins 는 native_auto_pin 이 켜져 있을 때 기준 영수증과 공식 서명 릴리스 검증을 통과한
-// 수정 후보의 fixed-proof 와 candidate-proof 를 컨트롤러 distribution-proofs 디렉터리에 자동 기록합니다.
-func (s *Server) installAutoCandidatePins(base model.DistributionProof, fixed model.FixedRelease, paths, cves []string, parent, title, sum string) error {
-	installed, ok := s.hasValidBaseProof(base.Track)
-	if !ok || installed != base {
-		return fail(http.StatusConflict, "컨트롤러에 등록된 기준 승인 핀과 일치하지 않습니다")
-	}
-	dir := filepath.Join(s.cfg.DataDir, "distribution-proofs", base.Track)
-	fixedPath := filepath.Join(dir, fixed.Revision+".json")
-	var existingFixed model.FixedRelease
-	if err := readProofFile(fixedPath, &existingFixed); err == nil {
-		if existingFixed != fixed {
-			return fail(http.StatusConflict, "이미 등록된 fixed-proof 와 다릅니다: %s", fixed.Revision)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	} else if err := writeProofAtomic(fixedPath, fixed); err != nil {
-		return fmt.Errorf("fixed-proof 자동 저장 실패: %w", err)
-	}
-	if cves == nil {
-		cves = []string{}
-	}
-	pin := model.DistributionCandidateProof{
-		Base:        base,
-		Fixed:       fixed,
-		Paths:       paths,
-		CVEs:        cves,
-		Parent:      parent,
-		SHA256:      sum,
-		CandidateID: fixed.Revision + "/" + sum,
-		Title:       title,
-	}
-	pinPath := filepath.Join(dir, fixed.Revision, sum+".json")
-	// fixed-proof 와 같이, 이미 있는 candidate-proof 는 같은 내용일 때만 그대로 두고
-	// 다르면 운영자가 검토한 핀을 덮어쓰지 않고 거부합니다.
-	var existingPin model.DistributionCandidateProof
-	if err := readProofFile(pinPath, &existingPin); err == nil {
-		if !sameCandidateProof(existingPin, pin) {
-			return fail(http.StatusConflict, "이미 등록된 candidate-proof 와 다릅니다: %s", pin.CandidateID)
-		}
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := writeProofAtomic(pinPath, pin); err != nil {
-		return fmt.Errorf("candidate-proof 자동 저장 실패: %w", err)
-	}
-	return nil
-}
-
-// sameCandidateProof 는 디스크에서 읽은 핀과 새 핀을 비교합니다. JSON 의 빈 배열과
-// nil 은 같은 값으로 봅니다.
-func sameCandidateProof(a, b model.DistributionCandidateProof) bool {
-	return a.Title == b.Title && a.Base == b.Base && a.Fixed == b.Fixed && a.SHA256 == b.SHA256 &&
-		a.CandidateID == b.CandidateID && a.Parent == b.Parent &&
-		slices.Equal(a.CVEs, b.CVEs) && slices.Equal(a.Paths, b.Paths)
 }

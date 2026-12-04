@@ -1,4 +1,4 @@
-// 이 파일: 정식/출시 전 누적 작업 생성과 빌더 기능별 배정.
+// 이 파일: 정식·출시 전 누적 작업을 생성하고 빌더의 커널 지원 여부에 따라 작업을 배정합니다.
 package controller
 
 import (
@@ -25,6 +25,7 @@ func (s *Server) createPrereleaseJob(st *State, kernel, requestedBy string, urge
 	return s.createJobChannel(st, kernel, requestedBy, urgent, true)
 }
 
+// 미배포 작업을 대체하고 직전 배포 이후의 패치와 새 버전 번호를 고정합니다.
 func (s *Server) createJobChannel(st *State, kernel, requestedBy string, urgent, prerelease bool) (*model.Job, error) {
 	if reason := model.KernelBuildBlock(kernel); reason != "" {
 		return nil, fail(http.StatusConflict, "%s", reason)
@@ -57,28 +58,7 @@ func (s *Server) createJobChannel(st *State, kernel, requestedBy string, urgent,
 		}
 	}
 
-	// 직전 배포 버전과 비교해서 "새 패치" 표시
-	prev := map[string]bool{}
-	last := st.latestReleased(kernel)
-	if prerelease {
-		for _, j := range st.Jobs {
-			if j.Kernel == kernel && j.Prerelease && j.Status == model.JobReleased && (last == nil || j.ID > last.ID) {
-				last = j
-			}
-		}
-	}
-	if last != nil {
-		for _, id := range last.PatchIDs {
-			prev[id] = true
-		}
-	}
-	var ids, newIDs []string
-	for _, p := range active {
-		ids = append(ids, p.ID)
-		if !prev[p.ID] {
-			newIDs = append(newIDs, p.ID)
-		}
-	}
+	ids, newIDs := jobPatchIDs(st, kernel, prerelease, active)
 
 	t := st.track(kernel)
 	version, prereleaseVersion := 0, 0
@@ -111,6 +91,32 @@ func (s *Server) createJobChannel(st *State, kernel, requestedBy string, urgent,
 
 	st.Jobs = append(st.Jobs, j)
 	return j, nil
+}
+
+// 정식·출시 전 작업의 직전 배포본과 비교해 이번 누적본에 처음 들어가는 패치를 찾습니다.
+func jobPatchIDs(st *State, kernel string, prerelease bool, active []*model.Patch) ([]string, []string) {
+	prev := map[string]bool{}
+	last := st.latestReleased(kernel)
+	if prerelease {
+		for _, j := range st.Jobs {
+			if j.Kernel == kernel && j.Prerelease && j.Status == model.JobReleased && (last == nil || j.ID > last.ID) {
+				last = j
+			}
+		}
+	}
+	if last != nil {
+		for _, id := range last.PatchIDs {
+			prev[id] = true
+		}
+	}
+	var ids, newIDs []string
+	for _, p := range active {
+		ids = append(ids, p.ID)
+		if !prev[p.ID] {
+			newIDs = append(newIDs, p.ID)
+		}
+	}
+	return ids, newIDs
 }
 
 // nextQueuedJob 은 빌드 서버에 줄 다음 작업을 고릅니다.

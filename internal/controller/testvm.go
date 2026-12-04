@@ -1,4 +1,4 @@
-// 이 파일: 승인 VM 수명·시험 입력 해시·키별 단계 증거 연결.
+// 이 파일: 승인 VM과 시험 입력을 관리하고 모드·키별 검증 결과를 작업에 기록합니다.
 package controller
 
 import (
@@ -17,6 +17,7 @@ import (
 
 type testVMRegistry struct{ store *Store }
 
+// Remember는 컨트롤러 재시작 시 남은 시험 VM을 회수할 수 있도록 기록합니다.
 func (r testVMRegistry) Remember(vm testvm.Instance) error {
 	return r.store.Update(func(st *State) error {
 		if st.TestVMs == nil {
@@ -27,6 +28,7 @@ func (r testVMRegistry) Remember(vm testvm.Instance) error {
 	})
 }
 
+// Forget은 정리한 시험 VM을 복구 대상에서 제외합니다.
 func (r testVMRegistry) Forget(id string) error {
 	return r.store.Update(func(st *State) error { delete(st.TestVMs, id); return nil })
 }
@@ -95,6 +97,7 @@ func (s *Server) testVMRequirementsLocked(st *State, kernel string) (modes []str
 	return modes, signatureRequired
 }
 
+// 시험 입력 해시를 전후로 비교하고 모든 펌웨어 모드의 종료를 확인한 뒤 결과를 기록합니다.
 func (s *Server) testModule(id int, kernel, path, sum string, modes []string, inputs ...testvm.ArtifactSet) error {
 	if s.testVM == nil {
 		return fmt.Errorf("test_vm is enabled but manager is unavailable")
@@ -126,36 +129,7 @@ func (s *Server) testModule(id int, kernel, path, sum string, modes []string, in
 	}); err != nil {
 		return err
 	}
-	type outcome struct {
-		mode  string
-		steps []model.VMTestStep
-		err   error
-	}
-	results := make(chan outcome, len(modes))
-	for _, mode := range modes {
-		go func(mode string) {
-			steps, err := s.testVM.RunWithArtifacts(s.testVMCtx, id, kernel, mode, artifacts)
-			results <- outcome{mode: mode, steps: steps, err: err}
-		}(mode)
-	}
-	// Wait for every mode, including destruction, before permitting release.
-	failed := map[string]error{}
-	stepResults := map[string][]model.VMTestStep{}
-	for range modes {
-		result := <-results
-		stepResults[result.mode] = result.steps
-		if result.err != nil {
-			failed[result.mode] = result.err
-		}
-	}
-	var errs []error
-	var steps []model.VMTestStep
-	for _, mode := range modes {
-		steps = append(steps, stepResults[mode]...)
-		if err := failed[mode]; err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", mode, err))
-		}
-	}
+	steps, errs := s.testFirmwareModes(id, kernel, modes, artifacts)
 	for input, before := range inputSHA {
 		if after, err := fileSHA256(input); err != nil || after != before {
 			errs = append(errs, fmt.Errorf("module changed during VM tests: %v", err))
@@ -186,6 +160,41 @@ func (s *Server) testModule(id int, kernel, path, sum string, modes []string, in
 	}
 	s.audit("testvm", "VM 시험 통과 job %d kernel=%s modes=%s sha256=%s", id, kernel, strings.Join(modes, ","), sum)
 	return nil
+}
+
+// 모드별 VM을 병렬 실행하되 오류와 시험 단계는 요청된 모드 순서로 돌려줍니다.
+func (s *Server) testFirmwareModes(id int, kernel string, modes []string, artifacts testvm.ArtifactSet) ([]model.VMTestStep, []error) {
+	type outcome struct {
+		mode  string
+		steps []model.VMTestStep
+		err   error
+	}
+	results := make(chan outcome, len(modes))
+	for _, mode := range modes {
+		go func(mode string) {
+			steps, err := s.testVM.RunWithArtifacts(s.testVMCtx, id, kernel, mode, artifacts)
+			results <- outcome{mode: mode, steps: steps, err: err}
+		}(mode)
+	}
+	// Wait for every mode, including destruction, before permitting release.
+	failed := map[string]error{}
+	stepResults := map[string][]model.VMTestStep{}
+	for range modes {
+		result := <-results
+		stepResults[result.mode] = result.steps
+		if result.err != nil {
+			failed[result.mode] = result.err
+		}
+	}
+	var errs []error
+	var steps []model.VMTestStep
+	for _, mode := range modes {
+		steps = append(steps, stepResults[mode]...)
+		if err := failed[mode]; err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", mode, err))
+		}
+	}
+	return steps, errs
 }
 
 // combinedVMResult는 공개 기본 SHA를 유지하며 키별 시험 단계 증거를 합칩니다.

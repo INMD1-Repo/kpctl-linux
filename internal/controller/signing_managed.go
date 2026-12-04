@@ -1,4 +1,5 @@
-// Automatic provisioning for controllers without an administrator-configured signer.
+// 이 파일: 관리자가 서명 도구를 지정하지 않은 컨트롤러의 서명 키와 인증서를 준비합니다.
+// 관리자가 별도 서명 도구를 지정하지 않은 컨트롤러에 기본 키와 인증서를 준비합니다.
 package controller
 
 import (
@@ -99,7 +100,7 @@ func verifyManagedPair(keyPath, certPath string) error {
 	return fmt.Errorf("관리 서명 개인키와 공개 인증서가 일치하지 않습니다")
 }
 
-// sign-file and kmodsign operate on the module bytes independently of its target ABI.
+// sign-file과 kmodsign은 대상 ABI와 무관하게 모듈 바이트에 직접 서명합니다.
 func managedModuleSigner() string {
 	for _, pattern := range []string{"/usr/bin/kmodsign", "/usr/lib/linux-kbuild-*/scripts/sign-file",
 		"/usr/src/linux-headers-*/scripts/sign-file", "/usr/src/kernels/*/scripts/sign-file"} {
