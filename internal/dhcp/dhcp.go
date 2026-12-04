@@ -1,3 +1,5 @@
+// 이 파일: dnsmasq의 임대 기록과 고정 할당 목록을 읽고 관리합니다.
+
 // Package dhcp 는 컨트롤러 관리망 DHCP 서버(dnsmasq)의 파일 두 개를 다룹니다.
 //
 //	임대 파일   /var/lib/kpctl/dnsmasq.leases   dnsmasq 가 씀, 여기서는 읽기만

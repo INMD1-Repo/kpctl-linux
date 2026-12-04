@@ -1,3 +1,4 @@
+// 이 파일: 배포판과 빌드 ID로 실행 커널을 식별하는 경우를 검증합니다.
 package agent
 
 import (

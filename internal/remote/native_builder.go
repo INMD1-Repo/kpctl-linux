@@ -1,5 +1,5 @@
-// 이 파일: Debian 네이티브 빌더 원격 설치 (kpctl install-builder 가 Debian 12 호스트에서 씀).
-//
+// 이 파일: 네이티브 빌더의 설치 조건을 판정하고 원격 설치와 배포판 증명 수집을 수행합니다.
+
 // Ubuntu 빌더(builder.go, setup-builder.sh)와 같은 흐름입니다: 점검 → 묶음 복사 → worker.json·토큰·CA 전달
 // → setup-native-builder.sh 실행. 원격 스크립트가 배포판 패키지·고정 kpatch·공식 Git·서명 패키지를 준비하고,
 // 대상 커널마다 discover 로 계획(base.json)을, prepare --fetch 로 영수증(base-proof.json)을 만든 뒤
@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -144,17 +143,18 @@ func (s *Session) InstallNativeBuilder(b *Bundle, o NativeBuilderInstallOptions)
 	}()
 
 	s.step("네이티브 빌더 묶음 복사")
-	entries, err := os.ReadDir(b.Dir)
+	paths, err := b.treePaths()
 	if err != nil {
 		return err
-	}
-	var paths []string
-	for _, entry := range entries {
-		paths = append(paths, b.Path(entry.Name()))
 	}
 	if err := s.SSH.CopyTree(s.Target, paths, dir); err != nil {
 		return err
 	}
+	return s.configureNativeBuilder(dir, o)
+}
+
+// configureNativeBuilder는 인증 자료를 전달하고 대상 커널을 지정해 설치 스크립트를 실행합니다.
+func (s *Session) configureNativeBuilder(dir string, o NativeBuilderInstallOptions) error {
 	cmd := s.sudo() + "bash " + shq(dir+"/setup-native-builder.sh")
 	if len(o.Worker) > 0 {
 		s.step("빌더 설정과 토큰 전달")
@@ -180,11 +180,8 @@ func (s *Session) InstallNativeBuilder(b *Bundle, o NativeBuilderInstallOptions)
 		}
 		cmd += " --ca-file " + shq(dir+"/ca/"+baseName(o.CAFile))
 	}
-	if entry := s.Facts.HostsEntry(o.ControllerURL); entry != "" {
-		s.step("컨트롤러 이름 등록 (/etc/hosts: " + entry + ")")
-		if _, err := s.run(s.sudo()+"bash -s -- "+shq(entry), hostsEntryScript); err != nil {
-			return err
-		}
+	if err := s.pinControllerHost(o.ControllerURL); err != nil {
+		return err
 	}
 	if o.StopRunning && s.Facts.NativeBuilderActive == "yes" {
 		s.step("실행 중인 네이티브 빌더 중지")
@@ -200,7 +197,7 @@ func (s *Session) InstallNativeBuilder(b *Bundle, o NativeBuilderInstallOptions)
 	}
 	s.step("setup-native-builder.sh 실행")
 	fmt.Fprintf(&s.Log, "$ %s\n", cmd)
-	out, err = s.SSH.RunStream(s.Target, cmd, "", func(line string) {
+	out, err := s.SSH.RunStream(s.Target, cmd, "", func(line string) {
 		if s.OnStep != nil && (strings.HasPrefix(line, "■") || strings.HasPrefix(line, "!!") || strings.HasPrefix(line, "경고")) {
 			s.OnStep(s.Target, "  "+line)
 		}

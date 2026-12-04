@@ -24,6 +24,7 @@ func findTool(name string, fallbacks ...string) (string, error) {
 	return "", fmt.Errorf("%s 명령을 찾지 못했습니다 (PATH 를 확인하세요)", name)
 }
 
+// buildArtifacts는 역할별로 필요한 Go 바이너리와 요청된 웹 번들을 설치용 디렉터리에 빌드합니다.
 func buildArtifacts(ctx context.Context, repoDir, outDir string, plan *Plan, roles []Role, buildWeb bool, stdout, stderr io.Writer) error {
 	needController := hasRole(roles, RoleController)
 

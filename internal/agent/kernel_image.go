@@ -1,4 +1,4 @@
-// Compare the running notes with the ELF in the installed AMD64 bzImage.
+// 이 파일: 설치된 x86 커널 이미지를 풀어 실행 중인 커널의 GNU 빌드 ID와 대조합니다.
 package agent
 
 import (
@@ -16,18 +16,19 @@ import (
 	"kpctl/internal/model"
 )
 
-// KernelImageCheck caches a successful extraction across reports while the same
-// installed image remains on disk. The running build ID is compared every time.
+// KernelImageCheck은 디스크 이미지가 바뀔 때만 빌드 ID를 다시 추출하고 보고할 때마다 실행 커널과 대조합니다.
 type KernelImageCheck struct {
 	info    os.FileInfo
 	buildID string
 }
 
+// Verify는 부팅 디렉터리에서 대상 ABI의 커널 이미지를 찾아 실행 커널과 일치하는지 확인합니다.
 func (c *KernelImageCheck) Verify(k *model.DistributionKernel, boot string) error {
 	path := filepath.Join(boot, "vmlinuz-"+k.ABI)
 	return c.verifyFile(k, path)
 }
 
+// verifyFile은 파일의 동일성·크기·수정 시각으로 캐시를 검증한 뒤 빌드 ID를 비교합니다.
 func (c *KernelImageCheck) verifyFile(k *model.DistributionKernel, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -54,21 +55,32 @@ func (c *KernelImageCheck) verifyFile(k *model.DistributionKernel, path string) 
 	return nil
 }
 
+// kernelImageBuildID는 x86 부팅 헤더에서 압축 형식과 데이터 범위를 읽어 ELF의 GNU 빌드 ID를 추출합니다.
 func kernelImageBuildID(image io.ReaderAt, size int64) (string, error) {
+	const (
+		headerMagicOffset     = 0x202
+		protocolVersionOffset = 0x206
+		setupSectorsOffset    = 0x1f1
+		payloadOffsetField    = 0x248
+		payloadLengthField    = 0x24c
+		minProtocolVersion    = 0x208
+		sectorBytes           = 512
+		maxKernelELFBytes     = 512 << 20
+	)
 	// Linux x86 boot protocol 2.08, offsets relative to the protected-mode payload.
 	var header [0x250]byte
 	if _, err := image.ReadAt(header[:], 0); err != nil {
 		return "", err
 	}
-	if string(header[0x202:0x206]) != "HdrS" || binary.LittleEndian.Uint16(header[0x206:]) < 0x208 {
+	if string(header[headerMagicOffset:protocolVersionOffset]) != "HdrS" || binary.LittleEndian.Uint16(header[protocolVersionOffset:]) < minProtocolVersion {
 		return "", fmt.Errorf("unsupported x86 boot header")
 	}
-	setup := int64(header[0x1f1])
+	setup := int64(header[setupSectorsOffset])
 	if setup == 0 {
 		setup = 4
 	}
-	offset := (setup+1)*512 + int64(binary.LittleEndian.Uint32(header[0x248:]))
-	length := int64(binary.LittleEndian.Uint32(header[0x24c:]))
+	offset := (setup+1)*sectorBytes + int64(binary.LittleEndian.Uint32(header[payloadOffsetField:]))
+	length := int64(binary.LittleEndian.Uint32(header[payloadLengthField:]))
 	if length < 10 || offset+length > size {
 		return "", fmt.Errorf("invalid compressed kernel extent")
 	}
@@ -81,7 +93,7 @@ func kernelImageBuildID(image io.ReaderAt, size int64) (string, error) {
 		return "", err
 	}
 	expected := int64(binary.LittleEndian.Uint32(trailer[:]))
-	if expected <= 0 || expected > 512<<20 {
+	if expected <= 0 || expected > maxKernelELFBytes {
 		return "", fmt.Errorf("invalid kernel ELF size")
 	}
 	var program string
@@ -97,6 +109,11 @@ func kernelImageBuildID(image io.ReaderAt, size int64) (string, error) {
 	default:
 		return "", fmt.Errorf("unsupported kernel compression")
 	}
+	return compressedKernelBuildID(image, program, offset, length, expected)
+}
+
+// compressedKernelBuildID는 헤더가 가리키는 압축 구간만 풀고 크기를 확인한 뒤 ELF 노트를 읽습니다.
+func compressedKernelBuildID(image io.ReaderAt, program string, offset, length, expected int64) (string, error) {
 	tmp, err := os.CreateTemp("", "kpctl-kernel-elf-*")
 	if err != nil {
 		return "", err

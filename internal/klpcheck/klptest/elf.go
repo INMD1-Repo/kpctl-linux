@@ -1,5 +1,6 @@
-// Package klptest generates small ELF fixtures for klpcheck and agent tests.
-// These synthetic files exercise metadata only and must never be kernel-loaded.
+// 이 파일: 컴파일러 없이 메타데이터 검사 전용 x86-64 ELF 시험 모듈을 만듭니다.
+
+// Package klptest는 검사기의 메타데이터 시험용 ELF를 생성합니다. 생성한 파일을 커널에 로드하면 안 됩니다.
 package klptest
 
 import (
@@ -8,6 +9,7 @@ import (
 	"encoding/binary"
 )
 
+// Options는 시험 모듈에 넣을 메타데이터, 패치 객체 목록과 재배치 구성을 지정합니다.
 type Options struct {
 	Modinfo       string
 	Object        string // relocation object; default rxrpc
@@ -17,26 +19,27 @@ type Options struct {
 	LivepatchSize uint64
 }
 
-// Module produces an ELF64 x86-64 ET_REL with section/string/symbol tables,
-// a patch object list, and one livepatch relocation. No compiler is needed.
+type section struct {
+	name string
+	hdr  elf.Section64
+	data []byte
+}
+
+func encode(v any) []byte {
+	var b bytes.Buffer
+	if err := binary.Write(&b, binary.LittleEndian, v); err != nil {
+		panic(err)
+	}
+	return b.Bytes()
+}
+
+// Module은 컴파일러 없이 심볼·섹션·패치 객체와 재배치를 담은 x86-64 ELF 검사 데이터를 만듭니다.
 func Module(opts Options) []byte {
 	if opts.Object == "" {
 		opts.Object = "rxrpc"
 	}
 	if opts.ListedObject == "" {
 		opts.ListedObject = "rxrpc"
-	}
-	type section struct {
-		name string
-		hdr  elf.Section64
-		data []byte
-	}
-	encode := func(v any) []byte {
-		var b bytes.Buffer
-		if err := binary.Write(&b, binary.LittleEndian, v); err != nil {
-			panic(err)
-		}
-		return b.Bytes()
 	}
 	sections := []section{{}}
 	add := func(name string, typ elf.SectionType, flags elf.SectionFlag, data []byte) uint16 {
@@ -86,6 +89,11 @@ func Module(opts Options) []byte {
 	})
 	sections[symtab].hdr.Link, sections[symtab].hdr.Info, sections[symtab].hdr.Entsize = uint32(strtab), 4, 24
 	shstrtab := add(".shstrtab", elf.SHT_STRTAB, 0, nil)
+	return encodeModule(sections, shstrtab)
+}
+
+// encodeModule은 섹션 이름과 배치를 확정한 뒤 ELF 헤더와 데이터를 직렬화합니다.
+func encodeModule(sections []section, shstrtab uint16) []byte {
 	names := []byte{0}
 	for i := 1; i < len(sections); i++ {
 		sections[i].hdr.Name = uint32(len(names))
