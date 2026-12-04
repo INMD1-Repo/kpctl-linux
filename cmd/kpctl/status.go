@@ -1,4 +1,4 @@
-// 이 파일: main 패키지의 newTable, getStatus, cmdStatus 구현·자료형.
+// 이 파일: 컨트롤러 상태를 조회하고 작업, 호스트, 배포 현황을 표로 표시합니다.
 package main
 
 import (
@@ -12,12 +12,11 @@ import (
 	"kpctl/internal/model"
 )
 
-// 이 파일: 화면 출력 (status, jobs, hosts)
-
 func newTable() *tabwriter.Writer {
 	return tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 }
 
+// 관리자 명령들이 공통으로 사용하는 컨트롤러 상태를 조회합니다.
 func getStatus(c *client.Client) (*model.StatusResponse, error) {
 	var st model.StatusResponse
 	if err := c.Do("GET", "/api/status", nil, &st); err != nil {

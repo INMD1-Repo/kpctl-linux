@@ -1,3 +1,4 @@
+// 이 파일: CLI 테스트에 임시 SSH 키 저장소를 제공합니다.
 package main
 
 import (
