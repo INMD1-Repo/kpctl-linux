@@ -10,22 +10,26 @@ import { kernelUpdateState } from "./kernelUpdateState.js";
 function VersionSummary({ host, update }) {
   const { installed, latest, behind, effective, patched, excluded } = update;
   if (!installed) return <span className="muted">버전 모름</span>;
+  const eligibility = host.rollout_eligibility;
+  const pendingNote = host.status.distribution && eligibility?.status?.startsWith("pending_") && eligibility.reason
+    ? <span className="muted small-note">{eligibility.reason}</span>
+    : null;
   if (!latest) {
-    const eligibility = host.rollout_eligibility;
     return <>
       <span className="mono">{installed}</span>
       {!host.status.distribution && <span className="muted small-note">최신 확인 전</span>}
-      {host.status.distribution && eligibility?.status?.startsWith("pending_") &&
-        <span className="muted small-note">{eligibility.reason}</span>}
+      {pendingNote}
     </>;
   }
   if (behind) return <>
     <span className="mono">{effective} → {latest}</span>
     <Badge value={["뒤처짐", "warn"]} />
+    {pendingNote}
   </>;
   return <>
-    <span className="mono">{latest}</span>
+    <span className="mono">{host.status.distribution ? installed : latest}</span>
     <Badge value={[patched ? "선택 CVE 반영" : "설치 커널 최신", excluded ? "warn" : "ok"]} />
+    {pendingNote}
   </>;
 }
 

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"kpctl/internal/klpcheck"
 	"kpctl/internal/klpcheck/klptest"
@@ -638,4 +639,281 @@ func TestDistributionAutoPinCVENormalizationAndPinConflict(t *testing.T) {
 			t.Fatalf("orphan patch file: %v", err)
 		}
 	})
+}
+
+func TestNativeUpstreamReportValidation(t *testing.T) {
+	s := newAutoServer(t, AutoRollout{})
+	k12 := model.DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-57-amd64", Version: "6.1.192-3", BuildID: strings.Repeat("1", 40)}
+	k13 := model.DistributionKernel{Distro: "debian", Release: "13", Arch: "amd64", ABI: "6.12.118+deb13-amd64", Version: "6.12.118-1", BuildID: strings.Repeat("2", 40)}
+	track12, track13 := k12.Track(), k13.Track()
+
+	postJSON := func(track string, body any, want int) {
+		t.Helper()
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		callBuilderAPI(t, s, "POST", "/api/builder/kernels/"+track+"/upstream", string(b), want)
+	}
+
+	postJSON(track12, model.UpstreamReport{LatestTag: "debian/6.1.192-3"}, 200)
+	s.store.View(func(st *State) {
+		u := st.Upstream[track12]
+		if u == nil || u.LatestTag != "debian/6.1.192-3" || u.CheckedAt.IsZero() {
+			t.Fatalf("unexpected upstream after first report: %+v", u)
+		}
+	})
+	postJSON(track12, model.UpstreamReport{LatestTag: "debian/6.1.192-3_deb12u1"}, 200)
+
+	emptyStr := ""
+	nonEmpty := "reason"
+	for _, tc := range []struct {
+		name string
+		req  model.UpstreamReport
+	}{
+		{"ubuntu tag", model.UpstreamReport{LatestTag: "Ubuntu-6.8.0-90.90"}},
+		{"collected_tag", model.UpstreamReport{LatestTag: "debian/6.1.192-3", CollectedTag: "debian/6.1.192-3"}},
+		{"problem non-empty", model.UpstreamReport{LatestTag: "debian/6.1.192-3", Problem: &nonEmpty}},
+		{"problem empty", model.UpstreamReport{LatestTag: "debian/6.1.192-3", Problem: &emptyStr}},
+		{"problem_kind", model.UpstreamReport{LatestTag: "debian/6.1.192-3", ProblemKind: "tag_fetch"}},
+		{"problem_failure", model.UpstreamReport{LatestTag: "debian/6.1.192-3", ProblemFailure: &model.TrialFailure{}}},
+		{"recovered", model.UpstreamReport{LatestTag: "debian/6.1.192-3", Recovered: true}},
+		{"outside", model.UpstreamReport{LatestTag: "debian/6.1.192-3", Outside: &nonEmpty}},
+		{"purged", model.UpstreamReport{LatestTag: "debian/6.1.192-3", Purged: &emptyStr}},
+		{"empty object", model.UpstreamReport{}},
+		{"raw tilde", model.UpstreamReport{LatestTag: "debian/6.1.192-3~deb12u1"}},
+		{"wrong release", model.UpstreamReport{LatestTag: "debian/6.12.118-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			postJSON(track12, tc.req, 400)
+		})
+	}
+	callBuilderAPI(t, s, "POST", "/api/builder/kernels/"+track12+"/upstream", "", 400)
+
+	s.store.View(func(st *State) {
+		if got := st.Upstream[track12].LatestTag; got != "debian/6.1.192-3_deb12u1" {
+			t.Fatalf("rejected requests mutated latest_tag to %q", got)
+		}
+	})
+
+	// Debian 13은 형식 검증을 먼저 수행해 잘못된 태그는 400, 유효한 태그는 409를 반환합니다.
+	postJSON(track13, model.UpstreamReport{LatestTag: "Ubuntu-6.8.0-90.90"}, 400)
+	postJSON(track13, model.UpstreamReport{LatestTag: "debian/6.1.192-3"}, 400)
+	postJSON(track13, model.UpstreamReport{LatestTag: "debian/6.12.118-1"}, 409)
+	s.store.View(func(st *State) {
+		if st.Upstream[track13] != nil {
+			t.Fatalf("blocked release recorded upstream: %+v", st.Upstream[track13])
+		}
+	})
+}
+
+func TestNativeKernelFreshnessInStatus(t *testing.T) {
+	s := newAutoServer(t, AutoRollout{})
+	key := testSigningKey(t, "fleet", true)
+	s.cfg.Signing = &SigningConfig{Mode: "always", Keys: []SigningKey{key}}
+	signer12 := "05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0"
+
+	kLatest := model.DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-58-amd64", Version: "6.1.192-3", BuildID: strings.Repeat("1", 40)}
+	kTilde := model.DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-57-amd64", Version: "6.1.192-3~deb12u1", BuildID: strings.Repeat("2", 40)}
+	kJump := model.DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-56-amd64", Version: "6.1.186-1", BuildID: strings.Repeat("3", 40)}
+	kTrixie := model.DistributionKernel{Distro: "debian", Release: "13", Arch: "amd64", ABI: "6.12.118+deb13-amd64", Version: "6.12.118-1", BuildID: strings.Repeat("4", 40)}
+
+	addHost := func(id string, k model.DistributionKernel) {
+		h := signingHost(map[string]string{"fleet": "enrolled"})
+		h.ID, h.Hostname = id, id
+		h.Status.Kernel = k.ABI
+		kc := k
+		h.Status.Distribution = &kc
+		if err := s.store.Update(func(st *State) error { st.Hosts[id] = h; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addHost("host-latest", kLatest)
+	addHost("host-tilde", kTilde)
+	addHost("host-jump", kJump)
+	addHost("host-trixie", kTrixie)
+
+	installBase := func(track string) {
+		proof := model.DistributionProof{
+			Track: track, Revision: strings.Repeat("a", 40),
+			SourceSHA256: strings.Repeat("b", 64), PackageSHA256: strings.Repeat("c", 64), Signer: signer12,
+		}
+		b, _ := json.Marshal(proof)
+		callAPI(t, s, "POST", "/api/distribution-proofs/base", string(b), 200)
+	}
+	installBase(kLatest.Track())
+	installBase(kTilde.Track())
+
+	fetchHosts := func() map[string]*model.Host {
+		t.Helper()
+		raw := callAPI(t, s, "GET", "/api/status", "", 200)
+		var resp model.StatusResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+			t.Fatal(err)
+		}
+		out := make(map[string]*model.Host, len(resp.Hosts))
+		for _, h := range resp.Hosts {
+			out[h.ID] = h
+		}
+		return out
+	}
+
+	// 업스트림 보고 전에는 pending_release와 빈 최신 상태 유지
+	hosts := fetchHosts()
+	if hosts["host-latest"].NativeLatestVersion != "" || hosts["host-latest"].NativeKernelState != "" ||
+		hosts["host-latest"].RolloutEligibility.Status != "pending_release" {
+		t.Fatalf("before upstream report: %+v", hosts["host-latest"])
+	}
+
+	// 한 트랙에만 보고해도 같은 debian12 릴리스의 다른 트랙 호스트에 반영
+	body, _ := json.Marshal(model.UpstreamReport{LatestTag: "debian/6.1.192-3"})
+	callBuilderAPI(t, s, "POST", "/api/builder/kernels/"+kLatest.Track()+"/upstream", string(body), 200)
+
+	hosts = fetchHosts()
+	if h := hosts["host-latest"]; h.NativeLatestVersion != "6.1.192-3" || h.NativeKernelState != "latest" ||
+		h.RolloutEligibility == nil || h.RolloutEligibility.Status != "eligible" ||
+		h.RolloutEligibility.Reason != "실행 커널이 확인된 최신 공식 Debian 릴리스입니다." {
+		t.Fatalf("host-latest mismatch: %+v elig=%+v", h, h.RolloutEligibility)
+	}
+	if h := hosts["host-tilde"]; h.NativeLatestVersion != "6.1.192-3" || h.NativeKernelState != "behind" ||
+		h.RolloutEligibility == nil || h.RolloutEligibility.Status != "pending_release" {
+		t.Fatalf("host-tilde (~ ordering) mismatch: %+v elig=%+v", h, h.RolloutEligibility)
+	}
+	if h := hosts["host-jump"]; h.NativeLatestVersion != "6.1.192-3" || h.NativeKernelState != "behind" ||
+		h.RolloutEligibility == nil || h.RolloutEligibility.Status != "pending_kernel_jump" {
+		t.Fatalf("host-jump mismatch: %+v elig=%+v", h, h.RolloutEligibility)
+	}
+	if h := hosts["host-trixie"]; h.NativeLatestVersion != "" || h.NativeKernelState != "" ||
+		h.RolloutEligibility == nil || h.RolloutEligibility.Status != "blocked_unsupported" {
+		t.Fatalf("host-trixie mismatch: %+v elig=%+v", h, h.RolloutEligibility)
+	}
+
+	// 여러 Debian 12 트랙에 보고가 있으면 CheckedAt이 더 최근인 값을 우선 사용
+	baseTime := time.Now().Add(-10 * time.Minute).UTC()
+	if err := s.store.Update(func(st *State) error {
+		u1 := st.upstream(kLatest.Track())
+		u1.LatestTag, u1.CheckedAt = "debian/6.1.192-3", baseTime
+		u2 := st.upstream(kTilde.Track())
+		u2.LatestTag, u2.CheckedAt = "debian/6.1.192-3+deb12u1", baseTime.Add(time.Minute)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hosts = fetchHosts()
+	if h := hosts["host-latest"]; h.NativeLatestVersion != "6.1.192-3+deb12u1" || h.NativeKernelState != "behind" ||
+		h.RolloutEligibility.Status != "pending_release" {
+		t.Fatalf("newest CheckedAt not applied: %+v elig=%+v", h, h.RolloutEligibility)
+	}
+
+	// 호스트가 최신 보고 버전보다 높아도 latest로 판정
+	if err := s.store.Update(func(st *State) error {
+		u1 := st.upstream(kLatest.Track())
+		u1.LatestTag, u1.CheckedAt = "debian/6.1.192-3_deb12u1", baseTime.Add(2*time.Minute)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hosts = fetchHosts()
+	if h := hosts["host-latest"]; h.NativeLatestVersion != "6.1.192-3~deb12u1" || h.NativeKernelState != "latest" ||
+		h.RolloutEligibility.Status != "eligible" {
+		t.Fatalf("host newer than latest mismatch: %+v elig=%+v", h, h.RolloutEligibility)
+	}
+	if h := hosts["host-tilde"]; h.NativeLatestVersion != "6.1.192-3~deb12u1" || h.NativeKernelState != "latest" ||
+		h.RolloutEligibility.Status != "eligible" {
+		t.Fatalf("host equal to tilde latest mismatch: %+v elig=%+v", h, h.RolloutEligibility)
+	}
+
+	// CheckedAt이 같으면 debCompare 기준 더 높은 버전을 선택
+	if err := s.store.Update(func(st *State) error {
+		u1 := st.upstream(kLatest.Track())
+		u1.LatestTag, u1.CheckedAt = "debian/6.1.192-3_deb12u1", baseTime
+		u2 := st.upstream(kTilde.Track())
+		u2.LatestTag, u2.CheckedAt = "debian/6.1.192-3", baseTime
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hosts = fetchHosts()
+	if hosts["host-tilde"].NativeLatestVersion != "6.1.192-3" || hosts["host-tilde"].NativeKernelState != "behind" ||
+		hosts["host-latest"].NativeKernelState != "latest" {
+		t.Fatalf("equal CheckedAt tie-break mismatch: tilde=%+v latest=%+v", hosts["host-tilde"], hosts["host-latest"])
+	}
+}
+
+func TestNativeCheckUpstreamTaskAndAutoDiscoverCooldown(t *testing.T) {
+	s := newAutoServer(t, AutoRollout{})
+	k := model.DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-57-amd64", Version: "6.1.192-1", BuildID: strings.Repeat("1", 40)}
+	kNoBase := model.DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-58-amd64", Version: "6.1.192-2", BuildID: strings.Repeat("2", 40)}
+	track, trackNoBase := k.Track(), kNoBase.Track()
+
+	base := model.DistributionProof{
+		Track: track, Revision: strings.Repeat("2", 40),
+		SourceSHA256: strings.Repeat("3", 64), PackageSHA256: strings.Repeat("4", 64),
+		Signer: "05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0",
+	}
+	baseJSON, _ := json.Marshal(base)
+	callAPI(t, s, "POST", "/api/distribution-proofs/base", string(baseJSON), 200)
+
+	poll := func(req model.NextJobRequest, want int) model.BuildTask {
+		t.Helper()
+		b, _ := json.Marshal(req)
+		raw := callBuilderAPI(t, s, "POST", "/api/builder/next", string(b), want)
+		var task model.BuildTask
+		if want == 200 {
+			if err := json.Unmarshal([]byte(raw), &task); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return task
+	}
+
+	req := model.NextJobRequest{Builder: "native-deb12", NativeTrack: track, CanAutoDiscover: true, CanCheckUpstream: true}
+	// CanCheckUpstream=false면 기존과 같이 204
+	poll(model.NextJobRequest{Builder: "native-deb12", NativeTrack: track, CanAutoDiscover: true}, 204)
+
+	// native_auto_pin=false에서 첫 폴링은 check_upstream=true, 직후 30분 쿨다운 204
+	// (보고 전에는 CheckedAt을 올리지 않아 오래된 LatestTag가 다른 트랙의 최신 보고를 덮지 않음)
+	task := poll(req, 200)
+	if !task.CheckUpstream || task.AutoDiscover || task.Job.ID != 0 {
+		t.Fatalf("expected check_upstream task, got %+v", task)
+	}
+	s.store.View(func(st *State) {
+		u := st.upstream(track)
+		if !u.CheckedAt.IsZero() || u.UpstreamCheckAt.IsZero() {
+			t.Fatalf("check_upstream should advance UpstreamCheckAt only, got checked=%v upstream_check=%v", u.CheckedAt, u.UpstreamCheckAt)
+		}
+	})
+	poll(req, 204)
+
+	// 곧바로 native_auto_pin=true로 켜면 check_upstream 시각과 무관하게 auto_discover=true를 즉시 발급
+	callAPI(t, s, "POST", "/api/settings", `{"native_auto_pin":true}`, 200)
+	task = poll(req, 200)
+	if !task.AutoDiscover || task.CheckUpstream || task.Job.ID != 0 {
+		t.Fatalf("expected immediate auto_discover after enabling native_auto_pin, got %+v", task)
+	}
+	poll(req, 204)
+
+	// native_auto_pin=true + 기준 영수증 있음 상태에서는 쿨다운이 지나도 check_upstream을 발급하지 않음
+	if err := s.store.Update(func(st *State) error {
+		old := time.Now().Add(-nativeDiscoveryInterval - time.Minute)
+		st.upstream(track).CheckedAt = old
+		st.upstream(track).UpstreamCheckAt = old
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	poll(req, 204)
+
+	// 기준 영수증이 없는 트랙은 native_auto_pin=true여도 check_upstream 발급
+	task = poll(model.NextJobRequest{Builder: "native-deb12-nobase", NativeTrack: trackNoBase, CanAutoDiscover: true, CanCheckUpstream: true}, 200)
+	if !task.CheckUpstream || task.AutoDiscover {
+		t.Fatalf("expected check_upstream without base proof, got %+v", task)
+	}
+
+	// native_auto_pin=false로 되돌리면 30분 경과한 트랙에서 check_upstream 재발급
+	callAPI(t, s, "POST", "/api/settings", `{"native_auto_pin":false}`, 200)
+	task = poll(req, 200)
+	if !task.CheckUpstream || task.AutoDiscover {
+		t.Fatalf("expected check_upstream after cooldown, got %+v", task)
+	}
 }

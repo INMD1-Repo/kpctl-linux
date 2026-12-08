@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 sys.path.insert(0, str(DEPLOY))
@@ -283,7 +284,7 @@ class NativeFixtures(unittest.TestCase):
             (self.root / name).write_text(json.dumps(payload))
         module = self.root / "auto.ko"
         module.write_bytes(b"fixture")
-        tried_files, submitted = [], []
+        tried_files, submitted, upstream_reports = [], [], []
 
         def fake_discover(suite_plan, cache, work, fetch, limit=4):
             if suite_plan["suite"] == "bookworm-security":
@@ -308,7 +309,12 @@ class NativeFixtures(unittest.TestCase):
                 return
             if path.endswith("/next"):
                 self.assertTrue(payload["can_auto_discover"])
+                self.assertTrue(payload["can_check_upstream"])
                 return {"job": {}, "auto_discover": True}
+            if path.endswith("/upstream"):
+                self.assertEqual(path, f"/api/builder/kernels/{track}/upstream")
+                upstream_reports.append(payload)
+                return {"result": "ok"}
             if path.endswith("/known"):
                 return {"commits": [], "active_patches": []}
             if path.endswith("/discovered"):
@@ -331,6 +337,7 @@ class NativeFixtures(unittest.TestCase):
                 patch.object(nb, "compile_module", side_effect=fake_compile):
             client.return_value.request.side_effect = fake_request
             nb.main()
+        self.assertEqual(upstream_reports, [{"latest_tag": "debian/6.1.192-2"}])
         self.assertEqual(len(tried_files), 2)
         self.assertEqual(len(submitted), 1)
         self.assertTrue(submitted[0]["auto_pin"])
@@ -339,6 +346,177 @@ class NativeFixtures(unittest.TestCase):
         tried_state = json.loads((self.root / "auto-tried.json").read_text())
         self.assertEqual(len(tried_state), 1)
         self.assertIn("struct changed", next(iter(tried_state.values())))
+
+    def _install_fake_git_fetch(self):
+        fetch = self.root / "git"
+        fetch.write_text('#!/bin/sh\n[ "$GIT_ALLOW_PROTOCOL" = https ] && '
+                         '[ "$*" = "-C repo fetch --tags origin +refs/heads/*:refs/remotes/origin/*" ]\n')
+        fetch.chmod(0o755)
+
+    def test_auto_discover_reports_latest_when_already_up_to_date(self):
+        from unittest.mock import Mock
+        track = "native__debian__12__amd64__6.1.0-57-amd64__6.1.192-3__" + "a" * 40
+        base = dict(track=track, revision="1" * 40, signer="05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0",
+                    source_sha256="2" * 64, package_sha256="3" * 64)
+        plan = dict(distro="debian", release="12", suite="bookworm-security", abi="6.1.0-57-amd64",
+                    version="6.1.192-3", revision=base["revision"], git="repo", keyring="key")
+        upstream_reports, submitted = [], []
+
+        def fake_discover(suite_plan, cache, work, fetch):
+            if suite_plan["suite"] == "bookworm-security":
+                return [dict(suite_plan, abi="6.1.0-57-amd64", version="6.1.192-3", revision=base["revision"])]
+            return [dict(suite_plan, abi="6.1.0-50-amd64", version="6.1.176-1", revision="9" * 40)]
+
+        def fake_request(path, payload=None):
+            if path == f"/api/builder/kernels/{track}/upstream":
+                upstream_reports.append(payload)
+                return {"result": "ok"}
+            if path.endswith("/discovered"):
+                submitted.append(payload)
+            raise AssertionError(path)
+
+        self._install_fake_git_fetch()
+        client = Mock()
+        client.request.side_effect = fake_request
+        with patch.dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}"), \
+                patch.object(nb, "discover", side_effect=fake_discover), \
+                patch.object(nb, "git", return_value=ni.SALSA), \
+                patch.object(nb, "prepare") as prep, \
+                patch.object(nb, "compile_module") as comp:
+            found = nb.auto_discover_and_collect(client, plan, base, self.root, self.root)
+        self.assertFalse(found)
+        self.assertEqual(upstream_reports, [{"latest_tag": "debian/6.1.192-3"}])
+        self.assertEqual(submitted, [])
+        prep.assert_not_called()
+        comp.assert_not_called()
+
+    def test_work_check_upstream_encodes_tilde_without_building(self):
+        track = "native__debian__12__amd64__6.1.0-55-amd64__6.1.192-1__" + "a" * 40
+        base = dict(track=track, revision="1" * 40)
+        plan = dict(distro="debian", release="12", suite="bookworm-security", abi="6.1.0-55-amd64",
+                    version="6.1.192-1", revision=base["revision"], git="repo", keyring="key")
+        for name, payload in (("up-base.json", plan), ("up-proof.json", base), ("up-worker.json", {"builder": "native"})):
+            (self.root / name).write_text(json.dumps(payload))
+        claims, upstream_reports, heartbeats = [], [], []
+
+        def fake_discover(suite_plan, cache, work, fetch):
+            if suite_plan["suite"] == "bookworm-security":
+                return [dict(suite_plan, abi="6.1.0-57-amd64", version="6.1.192-3~deb12u1", revision="4" * 40)]
+            return [dict(suite_plan, abi="6.1.0-50-amd64", version="6.1.176-1", revision="9" * 40)]
+
+        def fake_request(path, payload=None):
+            if path.endswith("/heartbeat"):
+                heartbeats.append(payload)
+                return
+            if path.endswith("/next"):
+                claims.append(payload)
+                return {"job": {}, "check_upstream": True}
+            if path == f"/api/builder/kernels/{track}/upstream":
+                upstream_reports.append(payload)
+                return {"result": "ok"}
+            raise AssertionError(path)
+
+        self._install_fake_git_fetch()
+        args = ["driver", "work", "--plan", str(self.root / "up-base.json"), "--proof", str(self.root / "up-proof.json"),
+                "--controller", str(self.root / "up-worker.json"), "--cache", str(self.root), "--work-dir", str(self.root), "--fetch"]
+        with patch.dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}"), \
+                patch.object(sys, "argv", args), \
+                patch.object(nb, "discover", side_effect=fake_discover), \
+                patch.object(nb, "git", return_value=ni.SALSA), \
+                patch.object(nb, "Controller") as client, \
+                patch.object(nb, "prepare") as prep, \
+                patch.object(nb, "compile_module") as comp:
+            client.return_value.request.side_effect = fake_request
+            nb.main()
+        self.assertTrue(claims[0]["can_check_upstream"])
+        self.assertEqual(upstream_reports, [{"latest_tag": "debian/6.1.192-3_deb12u1"}])
+        prep.assert_not_called()
+        comp.assert_not_called()
+        history = (self.root / "activity.log").read_text()
+        self.assertIn("최신 공식 서명 릴리스 확인 중", history)
+        self.assertIn("최신 릴리스 확인 완료", history)
+
+    def test_upstream_reporting_fails_closed_when_suite_fails(self):
+        from unittest.mock import Mock
+        track = "native__debian__12__amd64__6.1.0-55-amd64__6.1.192-1__" + "a" * 40
+        base = dict(track=track, revision="1" * 40)
+        plan = dict(distro="debian", release="12", suite="bookworm-security", abi="6.1.0-55-amd64",
+                    version="6.1.192-1", revision=base["revision"], git="repo", keyring="key")
+
+        def fake_discover_sync(suite_plan, cache, work, fetch):
+            if suite_plan["suite"] == "bookworm-security":
+                raise ValueError("signed Release expired")
+            return [dict(suite_plan, abi="6.1.0-50-amd64", version="6.1.176-1", revision="9" * 40)]
+
+        def fake_discover_gen(suite_plan, cache, work, fetch):
+            if suite_plan["suite"] == "bookworm-security":
+                raise ValueError("signed Release expired")
+            yield dict(suite_plan, abi="6.1.0-50-amd64", version="6.1.176-1", revision="9" * 40)
+
+        self._install_fake_git_fetch()
+        for label, fake_discover in (("sync", fake_discover_sync), ("generator", fake_discover_gen)):
+            with self.subTest(mode=label):
+                client = Mock()
+                with patch.dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}"), \
+                        patch.object(nb, "discover", side_effect=fake_discover), \
+                        patch.object(nb, "git", return_value=ni.SALSA):
+                    self.assertFalse(nb.check_upstream_release(client, plan, base, self.root, self.root))
+                    self.assertFalse(nb.auto_discover_and_collect(client, plan, base, self.root, self.root))
+                client.request.assert_not_called()
+
+    def test_auto_discover_continues_when_upstream_returns_http_400(self):
+        from unittest.mock import Mock
+        track = "native__debian__12__amd64__6.1.0-55-amd64__6.1.192-1__" + "a" * 40
+        base = dict(track=track, revision="1" * 40, signer="05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0",
+                    source_sha256="2" * 64, package_sha256="3" * 64)
+        fixed_rev = "4" * 40
+        fixed = dict(abi="6.1.0-56-amd64", version="6.1.192-2", revision=fixed_rev,
+                     signer=base["signer"], source_sha256="5" * 64, package_sha256="6" * 64)
+        plan = dict(distro="debian", release="12", suite="bookworm-security", abi="6.1.0-55-amd64",
+                    version="6.1.192-1", revision=base["revision"], git="repo", keyring="key")
+        old, new = self.root / "compat-old", self.root / "compat-new"
+        for tree, val in ((old, "int b = 0;\n"), (new, "int b = 1;\n")):
+            (tree / "fs").mkdir(parents=True)
+            (tree / "fs/ok.c").write_text(val)
+        module = self.root / "compat.ko"
+        module.write_bytes(b"fixture")
+        submitted = []
+        upstream_attempted = []
+
+        def fake_discover(suite_plan, cache, work, fetch):
+            if suite_plan["suite"] == "bookworm-security":
+                return [dict(suite_plan, abi=fixed["abi"], version=fixed["version"], revision=fixed_rev)]
+            return []
+
+        def fake_prepare(selected, work, cache, fetch, source_only=False):
+            if source_only:
+                return new, {k: fixed[k] for k in ("revision", "signer", "source_sha256", "package_sha256")}
+            return dict(source=old, proof=base)
+
+        def fake_request(path, payload=None):
+            if path.endswith("/upstream"):
+                upstream_attempted.append(payload)
+                raise urllib.error.HTTPError("https://controller" + path, 400, "Bad Request", {}, None)
+            if path.endswith("/known"):
+                return {"commits": [], "active_patches": []}
+            if path.endswith("/discovered"):
+                submitted.append(payload)
+                return {"added_patches": 1, "job_id": 2}
+            raise AssertionError(path)
+
+        self._install_fake_git_fetch()
+        client = Mock()
+        client.request.side_effect = fake_request
+        with patch.dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}"), \
+                patch.object(nb, "discover", side_effect=fake_discover), \
+                patch.object(nb, "prepare", side_effect=fake_prepare), \
+                patch.object(nb, "git", return_value=ni.SALSA), \
+                patch.object(nb, "compile_module", return_value=("compat", module)):
+            ok = nb.auto_discover_and_collect(client, plan, base, self.root, self.root)
+        self.assertTrue(ok)
+        self.assertEqual(upstream_attempted, [{"latest_tag": "debian/6.1.192-2"}])
+        self.assertEqual(len(submitted), 1)
+        self.assertEqual(submitted[0]["patches"][0]["title"], "6.1.192-2 (fs/ok.c)")
 
 
     def test_git_packaging_trials_and_job_transport(self):

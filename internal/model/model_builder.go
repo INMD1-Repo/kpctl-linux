@@ -7,6 +7,7 @@ import "time"
 type NextJobRequest struct {
 	CanCollectReviewed bool   `json:"can_collect_reviewed,omitempty"`
 	CanAutoDiscover    bool   `json:"can_auto_discover,omitempty"`
+	CanCheckUpstream   bool   `json:"can_check_upstream,omitempty"`
 	NativeTrack        string `json:"native_track,omitempty"`
 	CanPrerelease      bool   `json:"can_prerelease,omitempty"` // 음수 버전·출시 전 모듈 이름을 처리하는 빌더만 수신
 	Builder            string `json:"builder"`
@@ -71,6 +72,7 @@ type BuildKernelInfo struct {
 type BuildTask struct {
 	ReviewedCandidates []ReviewedCandidate `json:"reviewed_candidates,omitempty"`
 	AutoDiscover       bool                `json:"auto_discover,omitempty"`
+	CheckUpstream      bool                `json:"check_upstream,omitempty"`
 	Job                Job                 `json:"job"`
 	Patches            []TaskPatch         `json:"patches"` // 이 순서대로 적용
 	KernelInfo         *BuildKernelInfo    `json:"kernel_info,omitempty"`

@@ -19,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 
 from native_inputs import digest, discover, DEBIAN, KEYS, SALSA, NoRedirect, public_module_cert, git, native_environment, prepare, require, run
@@ -499,6 +500,7 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
     if can_collect:
         claim["can_collect_reviewed"] = True
         claim["can_auto_discover"] = True
+        claim["can_check_upstream"] = True
     monitor = NativeMonitor(client, claim, plan.get("jobs", 2), work, history)
     with monitor.running("polling", "컨트롤러 작업 조회 중"):
         task = client.request("/api/builder/next", claim)
@@ -506,14 +508,22 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
             monitor.note("대기 중인 빌드 작업·수집 요청 없음")
     if not task:
         return
-    if task.get("reviewed_candidates") or task.get("auto_discover"):
+    if task.get("reviewed_candidates") or task.get("auto_discover") or task.get("check_upstream"):
         require(can_collect and not task.get("job", {}).get("id"), "unexpected collection task")
-        items = task.get("reviewed_candidates") or {"auto_discover": True}
+        if task.get("reviewed_candidates"):
+            items = task["reviewed_candidates"]
+            activity, done = "배포판 릴리스와 후보 확인 중", "후보 확인 완료"
+        elif task.get("auto_discover"):
+            items = {"auto_discover": True}
+            activity, done = "배포판 릴리스와 후보 확인 중", "후보 확인 완료"
+        else:
+            items = {"check_upstream": True}
+            activity, done = "최신 공식 서명 릴리스 확인 중", "최신 릴리스 확인 완료"
         if collect is None:
             return items
-        with monitor.running("discovering", "배포판 릴리스와 후보 확인 중"):
+        with monitor.running("discovering", activity):
             collect(items, monitor)
-            monitor.note("후보 확인 완료")
+            monitor.note(done)
         return
     job = task["job"]
     result = {"builder": name, "job_started_at": job["started_at"]}
@@ -634,11 +644,14 @@ def reviewed_plan(base, fixed):
     return dict(base, suite=suite, **{k: fixed[k] for k in ("version", "abi", "revision")})
 
 
-def collect_reviewed(client, plan, base_proof, items, cache, work, monitor=None):
-    origin = SALSA
-    require(git(plan, "remote", "get-url", "origin") == origin, "wrong packaging Git origin")
+def _fetch_packaging_git(plan):
+    require(git(plan, "remote", "get-url", "origin") == SALSA, "wrong packaging Git origin")
     subprocess.run(["git", "-C", plan["git"], "fetch", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*"],
                    env={**os.environ, "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}, check=True)
+
+
+def collect_reviewed(client, plan, base_proof, items, cache, work, monitor=None):
+    _fetch_packaging_git(plan)
     failures = []
     for item in items:
         pin = item["pin"]
@@ -690,21 +703,26 @@ def _save_auto_tried(state_path, data):
     os.replace(tmp, state_path)
 
 
-def _discover_newer_releases(plan, cache, work, monitor=None):
+def _discover_signed_releases(plan, cache, work, monitor=None):
     distro = plan["distro"]
     found = {}
+    latest_version = ""
+    complete = True
     stable = DEBIAN[plan["release"]][0]
     for suite in (stable + "-security", stable):
         suite_plan = {k: plan[k] for k in ("distro", "release", "git", "keyring")}
         suite_plan["suite"] = suite
         try:
-            releases = discover(suite_plan, cache, work, True)
+            releases = list(discover(suite_plan, cache, work, True))
         except (OSError, ValueError, subprocess.SubprocessError) as err:
             say(monitor, f"[auto-discover] {suite} 조회 건너뜀: {err}")
+            complete = False
             continue
         for item in releases:
             rev = item.get("revision", "")
             ver = item.get("version", "")
+            if ver and (not latest_version or newer_version(distro, latest_version, ver)):
+                latest_version = ver
             if not rev or rev == plan["revision"]:
                 continue
             if not newer_version(distro, plan["version"], ver):
@@ -718,17 +736,44 @@ def _discover_newer_releases(plan, cache, work, monitor=None):
         if a["version"] == b["version"]:
             return 0
         return -1 if newer_version(distro, a["version"], b["version"]) else 1
-    return sorted(found.values(), key=cmp_to_key(cmp_rel))
+    return sorted(found.values(), key=cmp_to_key(cmp_rel)), (latest_version if complete else "")
+
+
+def _discover_newer_releases(plan, cache, work, monitor=None):
+    return _discover_signed_releases(plan, cache, work, monitor)[0]
+
+
+def _report_latest_release(client, track, latest_version, monitor=None):
+    if not latest_version:
+        return False
+    tag = "debian/" + latest_version.replace("~", "_")
+    try:
+        client.request("/api/builder/kernels/" + track + "/upstream", {"latest_tag": tag})
+    except (OSError, ValueError, urllib.error.URLError) as err:
+        say(monitor, f"[upstream] 최신 릴리스 보고 건너뜀: {short_error(err)}")
+        if isinstance(err, urllib.error.HTTPError):
+            err.close()
+        return False
+    say(monitor, f"[upstream] 최신 공식 서명 릴리스 보고: {latest_version}")
+    return True
+
+
+def check_upstream_release(client, plan, base_proof, cache, work, monitor=None):
+    """공식 서명 릴리스 메타데이터만 확인해 최신 버전을 컨트롤러에 보고합니다."""
+    _fetch_packaging_git(plan)
+    _, latest_version = _discover_signed_releases(plan, cache, work, monitor)
+    if latest_version:
+        return _report_latest_release(client, base_proof["track"], latest_version, monitor)
+    say(monitor, "[upstream] 공식 서명 릴리스 전체 확인 실패 — 최신 버전 보고 생략")
+    return False
 
 
 def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=None, monitor=None):
     """공식 서명 릴리스에서 새 커널 수정(.c)을 자동 탐색·시험 컴파일해 컨트롤러에 자동 핀 등록합니다."""
-    origin = SALSA
-    require(git(plan, "remote", "get-url", "origin") == origin, "wrong packaging Git origin")
-    subprocess.run(["git", "-C", plan["git"], "fetch", "--tags", "origin", "+refs/heads/*:refs/remotes/origin/*"],
-                   env={**os.environ, "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}, check=True)
+    _fetch_packaging_git(plan)
 
-    newer = _discover_newer_releases(plan, cache, work, monitor)
+    newer, latest_version = _discover_signed_releases(plan, cache, work, monitor)
+    _report_latest_release(client, base_proof["track"], latest_version, monitor)
     if not newer:
         say(monitor, "[auto-discover] 기준보다 새로운 공식 서명 릴리스 없음")
         return False
@@ -888,7 +933,9 @@ def main():
                 require(receipt["revision"] == plan["revision"], "wrong polling receipt for plan")
                 client = Controller(config)
                 def collect(items, monitor):
-                    if isinstance(items, dict) and items.get("auto_discover"):
+                    if isinstance(items, dict) and items.get("check_upstream"):
+                        check_upstream_release(client, plan, receipt, opts.cache.resolve(), work, monitor)
+                    elif isinstance(items, dict) and items.get("auto_discover"):
                         auto_discover_and_collect(client, plan, receipt, opts.cache.resolve(), work,
                                                   state_path=opts.proof.parent / "auto-tried.json", monitor=monitor)
                     else:

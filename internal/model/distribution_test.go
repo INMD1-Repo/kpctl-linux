@@ -79,3 +79,34 @@ func TestDistributionKernelNames(t *testing.T) {
 		t.Error("DistroLabel")
 	}
 }
+
+func TestNativeTagVersion(t *testing.T) {
+	for _, tc := range []struct {
+		distro, release, tag string
+		want                 string
+		ok                   bool
+	}{
+		{"debian", "12", "debian/6.1.192-3", "6.1.192-3", true},
+		{"debian", "12", "debian/6.1.192-3_deb12u1", "6.1.192-3~deb12u1", true},
+		{"debian", "12", "debian/6.1.192-3+deb12u1", "6.1.192-3+deb12u1", true},
+		{"debian", "13", "debian/6.12.118-1", "6.12.118-1", true},
+		{"debian", "13", "debian/6.12.118-1_deb13u1", "6.12.118-1~deb13u1", true},
+		{"debian", "12", "debian/", "", false},
+		{"debian", "12", "", "", false},
+		{"debian", "12", "6.1.192-3", "", false},
+		{"debian", "12", "Ubuntu-6.8.0-90.90", "", false},
+		{"debian", "12", "debian/6.1.192-3~deb12u1", "", false},
+		{"debian", "12", "debian/6.12.118-1", "", false},
+		{"debian", "13", "debian/6.1.192-3", "", false},
+		{"debian", "12", "debian/6.1.192-1_bpo12+1", "", false},
+		{"debian", "12", "debian/6.1.192-3_deb12u1_extra", "", false},
+		{"debian1", "2", "debian/6.1.192-3", "", false},
+		{"ubuntu", "24.04", "debian/6.1.192-3", "", false},
+		{"debian", "14", "debian/6.1.192-3", "", false},
+	} {
+		got, ok := NativeTagVersion(tc.distro, tc.release, tc.tag)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("NativeTagVersion(%q, %q, %q) = (%q, %v), want (%q, %v)", tc.distro, tc.release, tc.tag, got, ok, tc.want, tc.ok)
+		}
+	}
+}

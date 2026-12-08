@@ -159,7 +159,14 @@ func printHosts(st *model.StatusResponse) {
 		prepared := "준비 필요"
 		if h.Status.Distribution != nil {
 			prepared = "기준 커널 대기"
-			if k, ok := model.DistributionTrack(h.NativeJumpTrack); ok {
+			if h.NativeJumpTrack == "" && h.NativeLatestVersion != "" {
+				switch h.NativeKernelState {
+				case "latest":
+					prepared = "최신 커널 (" + h.NativeLatestVersion + ")"
+				case "behind":
+					prepared = h.NativeLatestVersion + " 출시됨"
+				}
+			} else if k, ok := model.DistributionTrack(h.NativeJumpTrack); ok {
 				prepared = k.ABI + " 준비 가능"
 			}
 		}

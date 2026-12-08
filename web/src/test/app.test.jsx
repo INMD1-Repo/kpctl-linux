@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import App from '../App.jsx';
 import { TOKEN_KEY } from '../api.js';
+import { tagVersion } from '../selectors.js';
 import { builderFixture, coverageFixture, response, settingsFixture, statusFixture } from './fixtures.js';
 
 function mount({ status = statusFixture(), coverage = coverageFixture(), route } = {}) {
@@ -342,6 +343,70 @@ describe('React 관리자 화면', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '빌드 요청' }));
     await waitFor(() => expect(app.mutations()).toHaveLength(1));
     expect(app.mutations()[0]).toMatchObject({ method: 'POST', path: `/api/kernels/${host.track_key}/refresh` });
+  });
+
+  it('Debian 12 최신 공식 커널 호스트는 정상과 설치 커널 최신을 표시하고 빌드 버튼을 숨긴다', async () => {
+    const status = statusFixture({ native_auto_pin: true, jobs: [], tracks: [] });
+    const host = status.hosts[0], abi = '6.1.0-57-amd64', version = '6.1.192-3';
+    host.track_key = `native__debian__12__amd64__${abi}__${version}__${'2'.repeat(40)}`;
+    host.native_latest_version = '6.1.192-3';
+    host.native_kernel_state = 'latest';
+    host.rollout_eligibility = { status: 'eligible', reason: '실행 커널이 확인된 최신 공식 Debian 릴리스입니다.' };
+    Object.assign(host.status, { version: 0, kernel: abi, boot_target: null, kernel_signature: '',
+      distribution: { distro: 'debian', release: '12', arch: 'amd64', abi, version } });
+    mount({ status }); await ready(); await page('호스트');
+    const row = screen.getByText('canary').closest('tr');
+    expect(within(row).getByText('정상')).toBeTruthy();
+    expect(within(row).getByText('6.1.192-3')).toBeTruthy();
+    expect(within(row).getByText('설치 커널 최신')).toBeTruthy();
+    expect(within(row).queryByText('패치 배포 대기')).toBeNull();
+    expect(within(row).queryByRole('button', { name: '확인·빌드' })).toBeNull();
+  });
+
+  it('Debian 12 프리릴리스 커널이 뒤처지면 버전 비교·사유와 최신까지 빌드 버튼을 표시한다', async () => {
+    const status = statusFixture({ native_auto_pin: true, jobs: [], tracks: [] });
+    const host = status.hosts[0], abi = '6.1.0-57-amd64', version = '6.1.192-3~deb12u1';
+    const reason = '실행 커널과 기준 영수증이 일치합니다.';
+    host.track_key = `native__debian__12__amd64__${abi}__${version}__${'2'.repeat(40)}`;
+    host.native_latest_version = '6.1.192-3';
+    host.native_kernel_state = 'behind';
+    host.rollout_eligibility = { status: 'pending_release', reason };
+    Object.assign(host.status, { version: 0, kernel: abi, boot_target: null, kernel_signature: '',
+      distribution: { distro: 'debian', release: '12', arch: 'amd64', abi, version } });
+    mount({ status }); await ready(); await page('호스트');
+    const row = screen.getByText('canary').closest('tr');
+    expect(within(row).getByText('패치 배포 대기')).toBeTruthy();
+    expect(within(row).getByText('6.1.192-3~deb12u1 → 6.1.192-3')).toBeTruthy();
+    expect(within(row).getByText('뒤처짐')).toBeTruthy();
+    expect(within(row).getByText(reason)).toBeTruthy();
+    expect(within(row).getByRole('button', { name: '최신까지 빌드' })).toBeTruthy();
+  });
+
+  it('Debian 12 커널 점프 대상 호스트는 뒤처짐·사유와 준비 버튼을 보이고 빌드 버튼은 숨긴다', async () => {
+    const status = statusFixture({ native_auto_pin: true, jobs: [], tracks: [] });
+    const host = status.hosts[0], abi = '6.1.0-52-amd64', version = '6.1.176-1', next = '6.1.0-57-amd64';
+    const prefix = 'native__debian__12__amd64__';
+    const reason = '검증된 최신 ABI로 커널 점프가 필요합니다.';
+    host.track_key = `${prefix}${abi}__${version}__${'1'.repeat(40)}`;
+    host.native_jump_track = `${prefix}${next}__6.1.192-3__${'2'.repeat(40)}`;
+    host.native_latest_version = '6.1.192-3';
+    host.native_kernel_state = 'behind';
+    host.rollout_eligibility = { status: 'pending_kernel_jump', reason };
+    Object.assign(host.status, { version: 0, kernel: abi, boot_target: null, kernel_signature: '', can_prepare_native: true,
+      distribution: { distro: 'debian', release: '12', arch: 'amd64', abi, version, build_id: '1'.repeat(40) } });
+    mount({ status }); await ready(); await page('호스트');
+    const row = screen.getByText('canary').closest('tr');
+    expect(within(row).getByText('커널 점프 가능')).toBeTruthy();
+    expect(within(row).getByText('6.1.176-1 → 6.1.192-3')).toBeTruthy();
+    expect(within(row).getByText('뒤처짐')).toBeTruthy();
+    expect(within(row).getByText(reason)).toBeTruthy();
+    expect(within(row).getByRole('button', { name: `새 커널 준비 → ${next}` })).toBeTruthy();
+    expect(within(row).queryByRole('button', { name: /빌드/ })).toBeNull();
+  });
+
+  it('tagVersion은 Debian과 Ubuntu 태그 접두사 및 Debian 틸드 인코딩을 변환한다', () => {
+    expect(tagVersion('debian/6.1.192-3_deb12u1')).toBe('6.1.192-3~deb12u1');
+    expect(tagVersion('Ubuntu-6.8.0-147.147')).toBe('6.8.0-147.147');
   });
 
   it('네이티브 빌더 상세는 컨트롤러의 보고 시각을 기준으로 연결을 표시한다', async () => {

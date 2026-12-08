@@ -23,6 +23,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, who string
 	var body []byte
 	validation := s.validationStatus()
 	prepared := s.preparedNativeKernels()
+	freshness := s.nativeFreshness()
 	s.store.View(func(st *State) {
 		resp := model.StatusResponse{
 			Now: time.Now(), Who: who, Rings: s.cfg.Rings, HostStaleMinutes: s.settings().HostStaleMinutes,
@@ -58,7 +59,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, who string
 		}
 
 		for _, h := range st.Hosts {
-			resp.Hosts = append(resp.Hosts, s.hostSummary(st, h, prepared))
+			resp.Hosts = append(resp.Hosts, s.hostSummary(st, h, prepared, freshness))
 		}
 		sort.Slice(resp.Hosts, func(i, j int) bool { return resp.Hosts[i].Hostname < resp.Hosts[j].Hostname })
 
@@ -67,8 +68,96 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, who string
 	writeRaw(w, http.StatusOK, body)
 }
 
+type nativeUpstreamSnapshot struct {
+	release   string
+	version   string
+	checkedAt time.Time
+}
+
+type nativeVersionKey struct {
+	release string
+	version string
+}
+
+type nativeHostFreshness struct {
+	latest string
+	state  string
+}
+
+// 잠금 밖에서 dpkg 비교를 수행해 상태 직렬화 락 경합과 데이터 레이스를 막습니다.
+func (s *Server) nativeFreshness() map[nativeVersionKey]nativeHostFreshness {
+	var snaps []nativeUpstreamSnapshot
+	hostVersions := map[nativeVersionKey]struct{}{}
+	s.store.View(func(st *State) {
+		for track, u := range st.Upstream {
+			if u == nil {
+				continue
+			}
+			k, ok := model.DistributionTrack(track)
+			if !ok || k.BuildBlock() != "" {
+				continue
+			}
+			version, ok := model.NativeTagVersion(k.Distro, k.Release, u.LatestTag)
+			if !ok {
+				continue
+			}
+			snaps = append(snaps, nativeUpstreamSnapshot{release: k.Distro + k.Release, version: version, checkedAt: u.CheckedAt})
+		}
+		if len(snaps) == 0 {
+			return
+		}
+		for _, h := range st.Hosts {
+			if k := h.Status.Distribution; k != nil && h.Status.ManagementBlock() == "" {
+				hostVersions[nativeVersionKey{release: k.Distro + k.Release, version: k.Version}] = struct{}{}
+			}
+		}
+	})
+	if len(snaps) == 0 || len(hostVersions) == 0 {
+		return nil
+	}
+	sort.Slice(snaps, func(i, j int) bool {
+		if snaps[i].release != snaps[j].release {
+			return snaps[i].release < snaps[j].release
+		}
+		if !snaps[i].checkedAt.Equal(snaps[j].checkedAt) {
+			return snaps[i].checkedAt.Before(snaps[j].checkedAt)
+		}
+		return snaps[i].version < snaps[j].version
+	})
+	latestByRelease := map[string]nativeUpstreamSnapshot{}
+	for _, snap := range snaps {
+		cur, exists := latestByRelease[snap.release]
+		if !exists || snap.checkedAt.After(cur.checkedAt) {
+			latestByRelease[snap.release] = snap
+			continue
+		}
+		if snap.checkedAt.Equal(cur.checkedAt) && snap.version != cur.version {
+			if order, err := debCompare(snap.version, cur.version); err == nil && order > 0 {
+				latestByRelease[snap.release] = snap
+			}
+		}
+	}
+	resolved := make(map[nativeVersionKey]nativeHostFreshness, len(hostVersions))
+	for vk := range hostVersions {
+		latest, ok := latestByRelease[vk.release]
+		if !ok {
+			continue
+		}
+		order, err := debCompare(vk.version, latest.version)
+		if err != nil {
+			continue
+		}
+		state := "behind"
+		if order >= 0 {
+			state = "latest"
+		}
+		resolved[vk] = nativeHostFreshness{latest: latest.version, state: state}
+	}
+	return resolved
+}
+
 // 호스트 원본의 토큰 해시를 숨기고 현재 트랙에서 가능한 다음 작업을 계산합니다.
-func (s *Server) hostSummary(st *State, host *model.Host, prepared []model.DistributionKernel) *model.Host {
+func (s *Server) hostSummary(st *State, host *model.Host, prepared []model.DistributionKernel, freshness map[nativeVersionKey]nativeHostFreshness) *model.Host {
 	summary := *host
 	summary.TrackKey = host.Status.TrackKey()
 	summary.NativeJumpTrack = nativeJumpTrack(host.Status, prepared)
@@ -98,6 +187,18 @@ func (s *Server) hostSummary(st *State, host *model.Host, prepared []model.Distr
 		job := st.releasedJob(host.Status.TrackKey(), track.TargetVersion(host.Ring))
 		eligibility := s.rolloutEligibility(host, job)
 		summary.RolloutEligibility = &eligibility
+	}
+	if k := host.Status.Distribution; k != nil && host.Status.ManagementBlock() == "" {
+		if f, ok := freshness[nativeVersionKey{release: k.Distro + k.Release, version: k.Version}]; ok {
+			summary.NativeLatestVersion = f.latest
+			summary.NativeKernelState = f.state
+			if f.state == "latest" && summary.RolloutEligibility != nil && summary.RolloutEligibility.Status == "pending_release" {
+				eligibility := *summary.RolloutEligibility
+				eligibility.Status = "eligible"
+				eligibility.Reason = "실행 커널이 확인된 최신 공식 Debian 릴리스입니다."
+				summary.RolloutEligibility = &eligibility
+			}
+		}
 	}
 
 	return &summary

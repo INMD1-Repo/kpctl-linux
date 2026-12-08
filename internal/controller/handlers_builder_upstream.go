@@ -58,11 +58,11 @@ func (s *Server) handleKnownCommits(w http.ResponseWriter, r *http.Request) {
 	writeRaw(w, http.StatusOK, body)
 }
 
-// POST /api/builder/kernels/{kernel}/upstream — 빌드 서버가 확인한 Ubuntu 최신 태그와 수집 기준 태그
+// POST /api/builder/kernels/{kernel}/upstream — 빌드 서버가 확인한 최신 태그와 수집 기준 태그
 func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 	kernel := r.PathValue("kernel")
-	if _, native := model.DistributionTrack(kernel); native {
-		writeErr(w, fail(http.StatusBadRequest, "배포판 패키징 변경에는 공식 서명 패키지의 fixed_release 증거가 필요합니다"))
+	if k, native := model.DistributionTrack(kernel); native {
+		s.handleNativeUpstream(w, r, kernel, k)
 		return
 	}
 	if !validKernel(kernel) {
@@ -98,6 +98,43 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 		if req.Problem != nil && *req.Problem != "" && u.Problem != "" {
 			upstreamHold(st.track(kernel), u)
 		}
+		return nil
+	})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeOK(w)
+}
+
+// 배포판 트랙은 공식 최신 태그 보고만 허용하며 릴리스 제한보다 입력 검증을 먼저 수행합니다.
+func (s *Server) handleNativeUpstream(w http.ResponseWriter, r *http.Request, kernel string, k model.DistributionKernel) {
+	var req model.UpstreamReport
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if req.CollectedTag != "" || req.Problem != nil || req.ProblemKind != "" || req.ProblemFailure != nil ||
+		req.Recovered || req.Outside != nil || req.Purged != nil {
+		writeErr(w, fail(http.StatusBadRequest, "배포판 패키징 변경에는 공식 서명 패키지의 fixed_release 증거가 필요합니다"))
+		return
+	}
+	if req.LatestTag == "" {
+		writeErr(w, fail(http.StatusBadRequest, "배포판 최신 태그가 필요합니다"))
+		return
+	}
+	if _, ok := model.NativeTagVersion(k.Distro, k.Release, req.LatestTag); !ok {
+		writeErr(w, fail(http.StatusBadRequest, "배포판 최신 태그 형식이 잘못됐습니다: %q", req.LatestTag))
+		return
+	}
+	if reason := k.BuildBlock(); reason != "" {
+		writeErr(w, fail(http.StatusConflict, "%s", reason))
+		return
+	}
+	err := s.store.Update(func(st *State) error {
+		u := st.upstream(kernel)
+		u.LatestTag = req.LatestTag
+		u.CheckedAt = time.Now()
 		return nil
 	})
 	if err != nil {

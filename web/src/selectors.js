@@ -21,7 +21,11 @@ export function ver(value) {
 }
 
 export const isSet = value => Boolean(value && !value.startsWith('0001'));
-export const tagVersion = tag => (tag || '').replace(/^Ubuntu-/, '');
+export function tagVersion(tag) {
+  const value = tag || '';
+  if (value.startsWith('debian/')) return value.slice('debian/'.length).replaceAll('_', '~');
+  return value.replace(/^Ubuntu-/, '');
+}
 export const localTime = value => isSet(value) ? new Date(value).toLocaleString('ko-KR') : '-';
 export const JOB_STATUS = { queued: ['대기', ''], running: ['빌드중', 'warn'], built: ['승인대기', 'warn'], failed: ['실패', 'bad'], released: ['배포됨', 'ok'], superseded: ['폐기', ''] };
 export const PATCH_STATE = { active: ['활성', 'ok'], rejected: ['제외 · 검토 필요', 'bad'], disabled: ['끔', ''] };

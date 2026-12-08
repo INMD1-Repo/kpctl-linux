@@ -113,6 +113,23 @@ func DistributionTrack(track string) (DistributionKernel, bool) {
 	return k, k.Track() == track
 }
 
+// NativeTagVersion은 공식 Debian 커널 Git 태그에서 패키지 버전을 복원하고 정규 형식을 검증합니다.
+func NativeTagVersion(distro, release, tag string) (string, bool) {
+	p, ok := profiles[distro+release]
+	if !ok || distro != "debian" || !strings.HasPrefix(tag, "debian/") || strings.Contains(tag, "~") {
+		return "", false
+	}
+	raw := strings.TrimPrefix(tag, "debian/")
+	if raw == "" {
+		return "", false
+	}
+	version := strings.ReplaceAll(raw, "_", "~")
+	if !p[1].MatchString(version) || "debian/"+strings.ReplaceAll(version, "~", "_") != tag {
+		return "", false
+	}
+	return version, true
+}
+
 const TrixieBlocked = "Debian 13 stock 6.12는 식별·공식 소스 조사 전용입니다. IBT 활성, CONFIG_KLP_BUILD 없음: trixie-security의 정식 linux-image-amd64 업데이트를 설치하고 계획된 재부팅 후 실행 커널을 확인하세요."
 
 // BuildBlock은 해당 배포판 릴리스의 빌드 제한 사유를 반환합니다.

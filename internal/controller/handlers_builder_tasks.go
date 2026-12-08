@@ -80,6 +80,9 @@ func (s *Server) nextCollectionTask(st *State, req model.NextJobRequest) (*model
 	if s.claimAutoDiscovery(st, req) {
 		return &model.BuildTask{AutoDiscover: true}, nil
 	}
+	if s.claimNativeUpstreamCheck(st, req) {
+		return &model.BuildTask{CheckUpstream: true}, nil
+	}
 	// 빌드할 작업이 없으면, 관리자가 바로 수집을 요청한 커널을 넘김
 	var refresh []string
 	for kernel, u := range st.Upstream {
@@ -119,14 +122,40 @@ func (s *Server) claimAutoDiscovery(st *State, req model.NextJobRequest) bool {
 		return false
 	}
 	upstream := st.upstream(req.NativeTrack)
-	if !upstream.CheckedAt.IsZero() && time.Since(upstream.CheckedAt) < nativeDiscoveryInterval && upstream.RefreshRequestedAt.IsZero() {
+	if !upstream.AutoDiscoverAt.IsZero() && time.Since(upstream.AutoDiscoverAt) < nativeDiscoveryInterval && upstream.RefreshRequestedAt.IsZero() {
 		return false
 	}
 	now := time.Now()
-	upstream.CheckedAt = now
+	upstream.AutoDiscoverAt = now
 	if !upstream.RefreshRequestedAt.IsZero() {
 		upstream.RefreshRequestedAt, upstream.RefreshTakenBy, upstream.RefreshTakenAt = time.Time{}, req.Builder, now
 	}
+	return true
+}
+
+// 자동 핀이 꺼졌거나 기준 영수증이 없는 네이티브 트랙의 최신 공식 태그 확인 주기를 관리합니다.
+func (s *Server) claimNativeUpstreamCheck(st *State, req model.NextJobRequest) bool {
+	if !req.CanCheckUpstream {
+		return false
+	}
+	kernel, ok := model.DistributionTrack(req.NativeTrack)
+	if !ok || kernel.BuildBlock() != "" {
+		return false
+	}
+	if s.settings().NativeAutoPin {
+		if _, hasBase := s.hasValidBaseProof(req.NativeTrack); hasBase {
+			return false
+		}
+	}
+	upstream := st.upstream(req.NativeTrack)
+	last := upstream.UpstreamCheckAt
+	if upstream.CheckedAt.After(last) {
+		last = upstream.CheckedAt
+	}
+	if !last.IsZero() && time.Since(last) < nativeDiscoveryInterval {
+		return false
+	}
+	upstream.UpstreamCheckAt = time.Now()
 	return true
 }
 

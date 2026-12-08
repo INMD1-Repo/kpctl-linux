@@ -6,8 +6,10 @@ import "time"
 // Upstream 은 커널 하나의 Ubuntu 최신 상황입니다 (빌드 서버가 알려 줌).
 type Upstream struct {
 	// LatestTag: 자동 모드는 정식 APT 배포 버전에 대응하는 태그, 직접 지정 모드는 설정한 Git 범위의 최신 태그.
-	LatestTag string    `json:"latest_tag,omitempty"`
-	CheckedAt time.Time `json:"checked_at"`
+	LatestTag       string    `json:"latest_tag,omitempty"`
+	CheckedAt       time.Time `json:"checked_at"`
+	AutoDiscoverAt  time.Time `json:"auto_discover_at,omitempty"`  // 네이티브 자동 수집 쿨다운 기준 시각 (최신 태그 확인과 분리)
+	UpstreamCheckAt time.Time `json:"upstream_check_at,omitempty"` // 네이티브 최신 태그 확인 요청 쿨다운 시각 (미보고 실패로 CheckedAt이 갱신되지 않게 분리)
 	// CollectedTag: CVE 수정을 이 태그까지 수집했음 (이 태그까지의 라이브패치 가능한 수정은 패치로 들어감)
 	CollectedTag string `json:"collected_tag,omitempty"`
 	// RefreshRequested*: 관리자가 "빌드"를 눌러 바로 수집을 요청함. 빌드 서버가 가져가면 지움

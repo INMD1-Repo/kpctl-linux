@@ -62,23 +62,25 @@ type KernelPrepareStatus struct {
 
 // Host 는 컨트롤러에 등록된 물리 노드입니다.
 type Host struct {
-	Info             *AgentInfo      `json:"info,omitempty"`
-	Addr             string          `json:"addr,omitempty"`
-	RegisteredFrom   string          `json:"registered_from,omitempty"`
-	NativeJumpTrack  string          `json:"native_jump_track,omitempty"`
-	TrackKey         string          `json:"track_key,omitempty"` // Controller-derived key in administrative status.
-	ID               string          `json:"id"`
-	Hostname         string          `json:"hostname"`
-	ConsoleURL       string          `json:"console_url,omitempty"` // 관리자에게 제공하는 펌웨어 웹 콘솔 주소
-	Ring             int             `json:"ring"`
-	RebootPolicy     string          `json:"reboot_policy"`
-	Cordoned         bool            `json:"cordoned"`          // 신규 VM 배치 차단 중
-	VMCount          int             `json:"vm_count"`          // -1 = 모름
-	RebootRequestID  int             `json:"reboot_request_id"` // 0 이 아니면 재부팅 승인됨
-	RebootApproval   *RebootApproval `json:"reboot_approval,omitempty"`
-	RebootResult     *RebootResult   `json:"reboot_result,omitempty"`
-	AutoKernelJump   *RebootApproval `json:"auto_kernel_jump,omitempty"` // 마지막 자동 점프 시도; 실패·취소 뒤 자동 반복 방지
-	VMCountCheckedAt time.Time       `json:"vm_count_checked_at,omitempty"`
+	Info                *AgentInfo      `json:"info,omitempty"`
+	Addr                string          `json:"addr,omitempty"`
+	RegisteredFrom      string          `json:"registered_from,omitempty"`
+	NativeJumpTrack     string          `json:"native_jump_track,omitempty"`
+	NativeLatestVersion string          `json:"native_latest_version,omitempty"` // 관리자 상태 응답용. 확인된 최신 공식 배포판 버전.
+	NativeKernelState   string          `json:"native_kernel_state,omitempty"`   // "latest" 또는 "behind"
+	TrackKey            string          `json:"track_key,omitempty"`             // Controller-derived key in administrative status.
+	ID                  string          `json:"id"`
+	Hostname            string          `json:"hostname"`
+	ConsoleURL          string          `json:"console_url,omitempty"` // 관리자에게 제공하는 펌웨어 웹 콘솔 주소
+	Ring                int             `json:"ring"`
+	RebootPolicy        string          `json:"reboot_policy"`
+	Cordoned            bool            `json:"cordoned"`          // 신규 VM 배치 차단 중
+	VMCount             int             `json:"vm_count"`          // -1 = 모름
+	RebootRequestID     int             `json:"reboot_request_id"` // 0 이 아니면 재부팅 승인됨
+	RebootApproval      *RebootApproval `json:"reboot_approval,omitempty"`
+	RebootResult        *RebootResult   `json:"reboot_result,omitempty"`
+	AutoKernelJump      *RebootApproval `json:"auto_kernel_jump,omitempty"` // 마지막 자동 점프 시도; 실패·취소 뒤 자동 반복 방지
+	VMCountCheckedAt    time.Time       `json:"vm_count_checked_at,omitempty"`
 	// KernelPrepareRequest: 관리자가 이 호스트에 다음 공식 GA 커널 디스크 설치(점프 1단계)를 요청함.
 	// 요청한 커널에서만 유효하며, 준비 기록이 생기거나 커널이 바뀌면 지웁니다. 재부팅은 별도 승인.
 	KernelPrepareRequest *KernelPrepareRequest `json:"kernel_prepare_request,omitempty"`
