@@ -46,7 +46,7 @@ flowchart TD
 
 관리자 키 저장소는 기본 `/etc/kpctl/ssh/keys`이며 `KPCTL_SSH_KEY_DIR`로 바꿀 수 있습니다. `kpctl ssh-key`는 공개키 복사와 저장소 추가·조회·제거를 제공합니다. 자동 설치는 후보 키·계정을 순서대로 점검하고 접속 가능한 조합을 고릅니다. 인증에 실패한 호스트를 이미 설치된 것으로 처리하지 않습니다.
 
-DHCP는 dnsmasq의 임대와 예약 파일을 읽고 쓰는 별도 기능입니다. `kpctl dhcp leases`로 임대를 확인하고 reserve·unreserve로 예약을 관리합니다. 예약 충돌과 MAC·IPv4·이름 형식을 검증합니다. 서비스 재시작은 `kpctl dhcp restart`로 수행합니다.
+DHCP는 dnsmasq의 임대와 예약 파일을 읽고 쓰는 별도 기능입니다. `kpctl dhcp leases`로 임대를 확인하고 reserve·unreserve로 예약을 관리합니다. 예약 충돌과 MAC·IPv4·이름 형식을 검증합니다. 자동 등록(`kpctl autoenroll`)으로 추가된 클라이언트는 같은 형식으로 자동 고정됩니다. 서비스 재시작은 `kpctl dhcp restart`로 수행합니다.
 
 `kpctl autoenroll`은 아직 등록되지 않은 유효한 DHCP 임대 중 설치 대상을 고르고, 필요한 키가 없으면 대기 상태를 남깁니다. 제공한 타이머는 부팅 후와 이전 실행 종료 뒤 약 1분 간격으로 실행합니다. 운영망·등록 그룹·무시 대상과 SSH 접근 권한을 먼저 준비해야 합니다.
 

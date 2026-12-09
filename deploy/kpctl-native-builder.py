@@ -706,7 +706,7 @@ def _save_auto_tried(state_path, data):
 def _discover_signed_releases(plan, cache, work, monitor=None):
     distro = plan["distro"]
     found = {}
-    latest_version = ""
+    latest_version, latest_abi = "", ""
     complete = True
     stable = DEBIAN[plan["release"]][0]
     for suite in (stable + "-security", stable):
@@ -722,7 +722,7 @@ def _discover_signed_releases(plan, cache, work, monitor=None):
             rev = item.get("revision", "")
             ver = item.get("version", "")
             if ver and (not latest_version or newer_version(distro, latest_version, ver)):
-                latest_version = ver
+                latest_version, latest_abi = ver, item.get("abi", "")
             if not rev or rev == plan["revision"]:
                 continue
             if not newer_version(distro, plan["version"], ver):
@@ -736,34 +736,38 @@ def _discover_signed_releases(plan, cache, work, monitor=None):
         if a["version"] == b["version"]:
             return 0
         return -1 if newer_version(distro, a["version"], b["version"]) else 1
-    return sorted(found.values(), key=cmp_to_key(cmp_rel)), (latest_version if complete else "")
+    latest = (latest_version, latest_abi) if complete else ("", "")
+    return sorted(found.values(), key=cmp_to_key(cmp_rel)), latest
 
 
 def _discover_newer_releases(plan, cache, work, monitor=None):
     return _discover_signed_releases(plan, cache, work, monitor)[0]
 
 
-def _report_latest_release(client, track, latest_version, monitor=None):
+def _report_latest_release(client, track, latest, monitor=None):
+    latest_version, latest_abi = latest
     if not latest_version:
         return False
-    tag = "debian/" + latest_version.replace("~", "_")
+    report = {"latest_tag": "debian/" + latest_version.replace("~", "_")}
+    if latest_abi:
+        report["latest_abi"] = latest_abi
     try:
-        client.request("/api/builder/kernels/" + track + "/upstream", {"latest_tag": tag})
+        client.request("/api/builder/kernels/" + track + "/upstream", report)
     except (OSError, ValueError, urllib.error.URLError) as err:
         say(monitor, f"[upstream] 최신 릴리스 보고 건너뜀: {short_error(err)}")
         if isinstance(err, urllib.error.HTTPError):
             err.close()
         return False
-    say(monitor, f"[upstream] 최신 공식 서명 릴리스 보고: {latest_version}")
+    say(monitor, f"[upstream] 최신 공식 서명 릴리스 보고: {latest_version}" + (f" ({latest_abi})" if latest_abi else ""))
     return True
 
 
 def check_upstream_release(client, plan, base_proof, cache, work, monitor=None):
     """공식 서명 릴리스 메타데이터만 확인해 최신 버전을 컨트롤러에 보고합니다."""
     _fetch_packaging_git(plan)
-    _, latest_version = _discover_signed_releases(plan, cache, work, monitor)
-    if latest_version:
-        return _report_latest_release(client, base_proof["track"], latest_version, monitor)
+    _, latest = _discover_signed_releases(plan, cache, work, monitor)
+    if latest[0]:
+        return _report_latest_release(client, base_proof["track"], latest, monitor)
     say(monitor, "[upstream] 공식 서명 릴리스 전체 확인 실패 — 최신 버전 보고 생략")
     return False
 
@@ -772,8 +776,8 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
     """공식 서명 릴리스에서 새 커널 수정(.c)을 자동 탐색·시험 컴파일해 컨트롤러에 자동 핀 등록합니다."""
     _fetch_packaging_git(plan)
 
-    newer, latest_version = _discover_signed_releases(plan, cache, work, monitor)
-    _report_latest_release(client, base_proof["track"], latest_version, monitor)
+    newer, latest = _discover_signed_releases(plan, cache, work, monitor)
+    _report_latest_release(client, base_proof["track"], latest, monitor)
     if not newer:
         say(monitor, "[auto-discover] 기준보다 새로운 공식 서명 릴리스 없음")
         return False

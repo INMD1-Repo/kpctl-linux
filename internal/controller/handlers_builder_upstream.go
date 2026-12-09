@@ -123,8 +123,13 @@ func (s *Server) handleNativeUpstream(w http.ResponseWriter, r *http.Request, ke
 		writeErr(w, fail(http.StatusBadRequest, "배포판 최신 태그가 필요합니다"))
 		return
 	}
-	if _, ok := model.NativeTagVersion(k.Distro, k.Release, req.LatestTag); !ok {
+	version, ok := model.NativeTagVersion(k.Distro, k.Release, req.LatestTag)
+	if !ok {
 		writeErr(w, fail(http.StatusBadRequest, "배포판 최신 태그 형식이 잘못됐습니다: %q", req.LatestTag))
+		return
+	}
+	if req.LatestABI != "" && !model.NativeReleaseABI(k.Distro, k.Release, req.LatestABI, version) {
+		writeErr(w, fail(http.StatusBadRequest, "배포판 최신 ABI 형식이 잘못됐습니다: %q", req.LatestABI))
 		return
 	}
 	if reason := k.BuildBlock(); reason != "" {
@@ -133,7 +138,7 @@ func (s *Server) handleNativeUpstream(w http.ResponseWriter, r *http.Request, ke
 	}
 	err := s.store.Update(func(st *State) error {
 		u := st.upstream(kernel)
-		u.LatestTag = req.LatestTag
+		u.LatestTag, u.LatestABI = req.LatestTag, req.LatestABI
 		u.CheckedAt = time.Now()
 		return nil
 	})

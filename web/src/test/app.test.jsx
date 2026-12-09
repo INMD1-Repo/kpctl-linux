@@ -357,7 +357,7 @@ describe('React 관리자 화면', () => {
     mount({ status }); await ready(); await page('호스트');
     const row = screen.getByText('canary').closest('tr');
     expect(within(row).getByText('정상')).toBeTruthy();
-    expect(within(row).getByText('6.1.192-3')).toBeTruthy();
+    expect(within(row).getByText('6.1.0-57-amd64 (6.1.192-3)')).toBeTruthy();
     expect(within(row).getByText('설치 커널 최신')).toBeTruthy();
     expect(within(row).queryByText('패치 배포 대기')).toBeNull();
     expect(within(row).queryByRole('button', { name: '확인·빌드' })).toBeNull();
@@ -376,7 +376,7 @@ describe('React 관리자 화면', () => {
     mount({ status }); await ready(); await page('호스트');
     const row = screen.getByText('canary').closest('tr');
     expect(within(row).getByText('패치 배포 대기')).toBeTruthy();
-    expect(within(row).getByText('6.1.192-3~deb12u1 → 6.1.192-3')).toBeTruthy();
+    expect(within(row).getByText('6.1.0-57-amd64 (6.1.192-3~deb12u1) → 6.1.192-3')).toBeTruthy();
     expect(within(row).getByText('뒤처짐')).toBeTruthy();
     expect(within(row).getByText(reason)).toBeTruthy();
     expect(within(row).getByRole('button', { name: '최신까지 빌드' })).toBeTruthy();
@@ -390,6 +390,7 @@ describe('React 관리자 화면', () => {
     host.track_key = `${prefix}${abi}__${version}__${'1'.repeat(40)}`;
     host.native_jump_track = `${prefix}${next}__6.1.192-3__${'2'.repeat(40)}`;
     host.native_latest_version = '6.1.192-3';
+    host.native_latest_abi = next;
     host.native_kernel_state = 'behind';
     host.rollout_eligibility = { status: 'pending_kernel_jump', reason };
     Object.assign(host.status, { version: 0, kernel: abi, boot_target: null, kernel_signature: '', can_prepare_native: true,
@@ -397,7 +398,7 @@ describe('React 관리자 화면', () => {
     mount({ status }); await ready(); await page('호스트');
     const row = screen.getByText('canary').closest('tr');
     expect(within(row).getByText('커널 점프 가능')).toBeTruthy();
-    expect(within(row).getByText('6.1.176-1 → 6.1.192-3')).toBeTruthy();
+    expect(within(row).getByText('6.1.0-52-amd64 (6.1.176-1) → 6.1.0-57-amd64 (6.1.192-3)')).toBeTruthy();
     expect(within(row).getByText('뒤처짐')).toBeTruthy();
     expect(within(row).getByText(reason)).toBeTruthy();
     expect(within(row).getByRole('button', { name: `새 커널 준비 → ${next}` })).toBeTruthy();

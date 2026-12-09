@@ -7,6 +7,7 @@ import "time"
 type Upstream struct {
 	// LatestTag: 자동 모드는 정식 APT 배포 버전에 대응하는 태그, 직접 지정 모드는 설정한 Git 범위의 최신 태그.
 	LatestTag       string    `json:"latest_tag,omitempty"`
+	LatestABI       string    `json:"latest_abi,omitempty"` // 네이티브 트랙 전용: LatestTag 릴리스의 커널 ABI 이름 (예: 6.1.0-58-amd64)
 	CheckedAt       time.Time `json:"checked_at"`
 	AutoDiscoverAt  time.Time `json:"auto_discover_at,omitempty"`  // 네이티브 자동 수집 쿨다운 기준 시각 (최신 태그 확인과 분리)
 	UpstreamCheckAt time.Time `json:"upstream_check_at,omitempty"` // 네이티브 최신 태그 확인 요청 쿨다운 시각 (미보고 실패로 CheckedAt이 갱신되지 않게 분리)
@@ -38,6 +39,7 @@ type Upstream struct {
 // UpstreamReport 는 POST /api/builder/kernels/{kernel}/upstream 본문입니다. 빈 값은 바꾸지 않습니다.
 type UpstreamReport struct {
 	LatestTag    string `json:"latest_tag"`
+	LatestABI    string `json:"latest_abi,omitempty"` // 네이티브 트랙 전용
 	CollectedTag string `json:"collected_tag"`
 	// Problem: nil 이면 그대로, "" 이면 문제 해결, 그 밖에는 수집·빌드할 수 없는 이유
 	Problem        *string       `json:"problem,omitempty"`

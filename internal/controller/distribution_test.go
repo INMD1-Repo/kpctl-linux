@@ -683,6 +683,8 @@ func TestNativeUpstreamReportValidation(t *testing.T) {
 		{"empty object", model.UpstreamReport{}},
 		{"raw tilde", model.UpstreamReport{LatestTag: "debian/6.1.192-3~deb12u1"}},
 		{"wrong release", model.UpstreamReport{LatestTag: "debian/6.12.118-1"}},
+		{"bad abi", model.UpstreamReport{LatestTag: "debian/6.1.192-3", LatestABI: "6.12.118+deb13-amd64"}},
+		{"abi injection", model.UpstreamReport{LatestTag: "debian/6.1.192-3", LatestABI: "6.1.0-57-amd64 <b>"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			postJSON(track12, tc.req, 400)
@@ -766,10 +768,13 @@ func TestNativeKernelFreshnessInStatus(t *testing.T) {
 	}
 
 	// 한 트랙에만 보고해도 같은 debian12 릴리스의 다른 트랙 호스트에 반영
-	body, _ := json.Marshal(model.UpstreamReport{LatestTag: "debian/6.1.192-3"})
+	body, _ := json.Marshal(model.UpstreamReport{LatestTag: "debian/6.1.192-3", LatestABI: "6.1.0-57-amd64"})
 	callBuilderAPI(t, s, "POST", "/api/builder/kernels/"+kLatest.Track()+"/upstream", string(body), 200)
 
 	hosts = fetchHosts()
+	if h := hosts["host-tilde"]; h.NativeLatestABI != "6.1.0-57-amd64" {
+		t.Fatalf("latest ABI not propagated: %+v", h)
+	}
 	if h := hosts["host-latest"]; h.NativeLatestVersion != "6.1.192-3" || h.NativeKernelState != "latest" ||
 		h.RolloutEligibility == nil || h.RolloutEligibility.Status != "eligible" ||
 		h.RolloutEligibility.Reason != "실행 커널이 확인된 최신 공식 Debian 릴리스입니다." {

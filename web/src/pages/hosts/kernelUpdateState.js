@@ -18,12 +18,21 @@ export function kernelUpdateState(status, host) {
     ? Boolean(latest && host.native_kernel_state === 'behind')
     : Boolean(effective && latest && cmpVer(effective, latest) < 0);
 
+  // Debian은 패키지 버전만으로 커널을 구분하기 어려워 ABI 이름(예: 6.1.0-58-amd64)을 함께 표시합니다.
+  const installedLabel = native ? kernelLabel(host.status.distribution.abi, installed) : installed;
+  const latestLabel = native ? kernelLabel(host.native_latest_abi, latest) : latest;
+
   return {
-    track, upstream, installed, covered, latest, patched, effective, behind,
+    track, upstream, installed, covered, latest, patched, effective, behind, installedLabel, latestLabel,
     excluded: status.unpatchable.filter(entry => entry.kernel === track).length,
     release: latestFor(status, host),
     target: hostTarget(status, host),
     ring: ringTarget(status, host),
     job: openJob(status, track),
   };
+}
+
+function kernelLabel(abi, version) {
+  if (!version) return '';
+  return abi ? `${abi} (${version})` : version;
 }

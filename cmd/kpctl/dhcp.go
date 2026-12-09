@@ -182,16 +182,7 @@ func (p dhcpPaths) installLeases(listed []string, now time.Time) ([]dhcp.Lease, 
 		}
 	}
 	// 같은 MAC의 이전 주소로 접속하지 않도록 현재 임대를 먼저 고릅니다.
-	newest := map[string]dhcp.Lease{}
-	for _, l := range leases {
-		if !l.Active(now) {
-			continue
-		}
-		old, seen := newest[l.MAC]
-		if !seen || l.Expires.IsZero() || (!old.Expires.IsZero() && l.Expires.After(old.Expires)) {
-			newest[l.MAC] = l
-		}
-	}
+	newest := currentLeases(leases, now)
 	explicit := map[string]bool{}
 	for _, host := range listed {
 		explicit[host] = true

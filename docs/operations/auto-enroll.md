@@ -8,7 +8,7 @@
 echo 192.0.2.21 | sudo tee -a /etc/kpctl/autoenroll-hosts   # DHCP 없이 대상 추가
 ```
 
-등록을 확인한 대상은 로그 디렉터리의 `enrolled` 기록에 남겨 매분 다시 접속하지 않습니다. 등록을 지운 호스트(`kpctl host delete`)는 다시 대상이 되므로, 일부러 에이전트를 뺀 호스트는 제외 파일에 적습니다.
+등록을 확인한 대상은 로그 디렉터리의 `enrolled` 기록에 남겨 매분 다시 접속하지 않습니다. 관리망 DHCP로 등록한 클라이언트는 매 실행 끝에 지금 받은 IP 그대로 무기한 고정합니다(`kpctl dhcp reserve`와 같은 `MAC,IP,이름,infinite` 예약, 이름은 SSH로 확인한 호스트 이름). 고정 뒤에는 컨트롤러가 멈춰 있어도 임대가 만료되지 않고 IP가 바뀌지 않습니다. 이름이 다른 예약과 겹치면 이름 없이 고정하고, IP가 다른 MAC에 이미 예약돼 있으면 건너뛴 뒤 다음 실행에서 다시 시도합니다(안내는 상태가 바뀔 때만 출력). 이 기능 전에 자동 등록한 클라이언트도 `enrolled` 기록에 있으면 다음 실행에서 함께 고정됩니다. 고정을 풀려면 `kpctl dhcp unreserve`를 씁니다. 등록을 지운 호스트(`kpctl host delete`)는 다시 대상이 되므로, 일부러 에이전트를 뺀 호스트는 제외 파일에 적습니다.
 
 ```sh
 sudo kpctl dhcp leases
@@ -47,4 +47,4 @@ sudo systemctl enable --now kpctl-autoenroll.timer
 
 기존 호스트의 명시적 업그레이드에는 `kpctl install`을 사용합니다. 이미 등록된 호스트를 자동 등록 타이머가 계속 재설치하지 않습니다. SSH가 없는 새 VM은 [에이전트 설치](../install/agent.md)의 bootstrap/cloud-init 경로를 사용할 수 있으며 출력 등록 토큰을 보호합니다. MOK 자동 예약은 별도 [선택 설정](secure-boot.md#mok-enrollment)입니다.
 
-근거: [대상 선택·설치 흐름](../../cmd/kpctl/autoenroll.go), [타이머](../../deploy/systemd/kpctl-autoenroll.timer), [설치 방어](../../deploy/install-agent.sh).
+근거: [대상 선택·설치 흐름](../../cmd/kpctl/autoenroll.go), [DHCP 고정](../../cmd/kpctl/autoenroll_dhcp.go), [타이머](../../deploy/systemd/kpctl-autoenroll.timer), [설치 방어](../../deploy/install-agent.sh).

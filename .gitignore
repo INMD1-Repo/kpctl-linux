@@ -20,6 +20,9 @@ kpctl-install-logs/
 .env.*
 !.env.example
 
+# 루트 시험 폴더 (Python·셸 시험)
+/test/
+
 # 편집기·OS 임시 파일
 *.swp
 *~

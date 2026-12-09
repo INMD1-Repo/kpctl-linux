@@ -162,9 +162,9 @@ func printHosts(st *model.StatusResponse) {
 			if h.NativeJumpTrack == "" && h.NativeLatestVersion != "" {
 				switch h.NativeKernelState {
 				case "latest":
-					prepared = "최신 커널 (" + h.NativeLatestVersion + ")"
+					prepared = "최신 커널 (" + nativeKernelName(h.Status.Distribution.ABI, h.Status.Distribution.Version) + ")"
 				case "behind":
-					prepared = h.NativeLatestVersion + " 출시됨"
+					prepared = nativeKernelName(h.NativeLatestABI, h.NativeLatestVersion) + " 출시됨"
 				}
 			} else if k, ok := model.DistributionTrack(h.NativeJumpTrack); ok {
 				prepared = k.ABI + " 준비 가능"
@@ -314,4 +314,12 @@ func ago(now, t time.Time) string {
 	default:
 		return fmt.Sprintf("%d시간 전", int(d.Hours()))
 	}
+}
+
+// nativeKernelName은 Debian 커널을 "ABI 이름 (패키지 버전)" 형태로 표시합니다. ABI를 모르면 버전만 씁니다.
+func nativeKernelName(abi, version string) string {
+	if abi == "" {
+		return version
+	}
+	return abi + " (" + version + ")"
 }

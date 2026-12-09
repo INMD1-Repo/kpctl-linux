@@ -45,8 +45,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Archive:
-    def __init__(self, cache, root, fetch):
-        self.cache, self.root, self.fetch = cache, root, fetch
+    def __init__(self, cache, root, fetch, refresh=False):
+        # refresh: 최신 릴리스 탐색용. 아직 유효한 캐시 서명 메타데이터도 다시 받아 새 릴리스를 놓치지 않습니다.
+        self.cache, self.root, self.fetch, self.refresh = cache, root, fetch, refresh and fetch
 
     def entry(self, name):
         require(re.fullmatch(r"[\w+~./-]+", name) and not name.startswith("/") and ".." not in name, "invalid archive path")
@@ -55,7 +56,7 @@ class Archive:
     def authenticated(self, name, verify):
         """Publish the initial download or its replacement only after authentication."""
         path = self.entry(name)
-        if path.exists():
+        if path.exists() and not self.refresh:
             try:
                 return path, verify(path)
             except (ValueError, OSError, subprocess.SubprocessError) as err:
@@ -250,7 +251,7 @@ def discover(plan, cache, work, fetch):
     stable, series = DEBIAN[rel]
     require(suite in (stable, stable + "-security"), "unsupported Debian archive")
     remote = "https://security.debian.org/debian-security" if suite.endswith("-security") else "https://deb.debian.org/debian"
-    _, (packages, sources) = signed_indices(plan, Archive(cache / suite, remote, fetch), suite, work)
+    _, (packages, sources) = signed_indices(plan, Archive(cache / suite, remote, fetch, refresh=True), suite, work)
     versions = {p["Version"] for p in paragraphs(sources) if p.get("Package") == "linux"}
     for entry in paragraphs(packages):
         ver = entry.get("Version", "")

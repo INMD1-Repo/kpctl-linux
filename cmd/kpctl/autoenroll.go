@@ -10,9 +10,11 @@
 // 키가 아직 없으면(Permission denied) 실패로 치지 않고 "키 대기" 로 건너뜁니다.
 // 그래서 키를 저장하거나 kpctl ssh-key copy·cloud-init 으로 키를 넣는 순간, 다음 실행(1분 안)에 자동으로 설치됩니다.
 // 같은 호스트에 대한 "키 대기" 안내는 상태가 바뀔 때만 출력합니다 (1분마다 로그가 쌓이지 않도록).
+// 등록을 확인한 클라이언트의 동적 DHCP 임대는 실행 끝에 지금 IP 그대로 무기한 고정합니다 (autoenroll_dhcp.go).
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -31,6 +33,7 @@ const autoenrollUsage = `사용법: kpctl autoenroll [옵션]
   호스트 목록 파일(기본 /etc/kpctl/autoenroll-hosts)에 직접 적은 IP 또는 이름도 대상에 포함합니다.
   클라이언트 키로 로그인되는 호스트에만 설치하고, 키가 없는 호스트는 키가 들어올 때까지 기다립니다.
   빌드 서버 전용 키(kpctl ssh-key add -role builder)로는 설치하지 않습니다.
+  등록한 클라이언트의 동적 DHCP 임대는 지금 IP 그대로 무기한 고정합니다 (kpctl dhcp reserve 와 같음).
   컨트롤러·빌드 서버(/etc/kpctl/{controller,builder}.json 이 있는 서버)는 건너뜁니다.
 
 옵션:`
@@ -61,7 +64,10 @@ func cmdAutoenroll(c *client.Client, args []string) error {
 	done := readDone(doneFile)
 	targets = skipDone(targets, done, status.Hosts)
 	if len(targets) == 0 {
-		return nil
+		if *dryRun {
+			return nil
+		}
+		return pinEnrolledLeases(getDHCPPaths(), options.logDir, done, registeredHostNames(status.Hosts))
 	}
 	// 무인 실행이라 처음 보는 호스트 키는 기록하고 진행합니다. 바뀐 호스트 키는 ssh 가 계속 거부합니다.
 	options.acceptNew = true
@@ -91,7 +97,8 @@ func cmdAutoenroll(c *client.Client, args []string) error {
 		group: *group, canary: *canary, groupToken: groupToken, canaryToken: canaryToken,
 		hasCanary: canaryKernels(status.Hosts), registered: registeredHostNames(status.Hosts),
 	}
-	return run.enrollAll(targets, doneFile)
+	enrollErr := run.enrollAll(targets, doneFile)
+	return errors.Join(enrollErr, pinEnrolledLeases(getDHCPPaths(), options.logDir, run.done, run.registered))
 }
 
 // 설치 전 키를 확인하고 대상별 접속 상태를 표시합니다.

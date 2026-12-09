@@ -71,6 +71,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request, who string
 type nativeUpstreamSnapshot struct {
 	release   string
 	version   string
+	abi       string
 	checkedAt time.Time
 }
 
@@ -80,8 +81,9 @@ type nativeVersionKey struct {
 }
 
 type nativeHostFreshness struct {
-	latest string
-	state  string
+	latest    string
+	latestABI string
+	state     string
 }
 
 // 잠금 밖에서 dpkg 비교를 수행해 상태 직렬화 락 경합과 데이터 레이스를 막습니다.
@@ -101,7 +103,11 @@ func (s *Server) nativeFreshness() map[nativeVersionKey]nativeHostFreshness {
 			if !ok {
 				continue
 			}
-			snaps = append(snaps, nativeUpstreamSnapshot{release: k.Distro + k.Release, version: version, checkedAt: u.CheckedAt})
+			abi := u.LatestABI
+			if !model.NativeReleaseABI(k.Distro, k.Release, abi, version) {
+				abi = ""
+			}
+			snaps = append(snaps, nativeUpstreamSnapshot{release: k.Distro + k.Release, version: version, abi: abi, checkedAt: u.CheckedAt})
 		}
 		if len(snaps) == 0 {
 			return
@@ -151,7 +157,7 @@ func (s *Server) nativeFreshness() map[nativeVersionKey]nativeHostFreshness {
 		if order >= 0 {
 			state = "latest"
 		}
-		resolved[vk] = nativeHostFreshness{latest: latest.version, state: state}
+		resolved[vk] = nativeHostFreshness{latest: latest.version, latestABI: latest.abi, state: state}
 	}
 	return resolved
 }
@@ -191,6 +197,7 @@ func (s *Server) hostSummary(st *State, host *model.Host, prepared []model.Distr
 	if k := host.Status.Distribution; k != nil && host.Status.ManagementBlock() == "" {
 		if f, ok := freshness[nativeVersionKey{release: k.Distro + k.Release, version: k.Version}]; ok {
 			summary.NativeLatestVersion = f.latest
+			summary.NativeLatestABI = f.latestABI
 			summary.NativeKernelState = f.state
 			if f.state == "latest" && summary.RolloutEligibility != nil && summary.RolloutEligibility.Status == "pending_release" {
 				eligibility := *summary.RolloutEligibility

@@ -110,3 +110,21 @@ func TestNativeTagVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeReleaseABI(t *testing.T) {
+	for _, tc := range []struct {
+		release, abi, version string
+		want                  bool
+	}{
+		{"12", "6.1.0-58-amd64", "6.1.194-1", true},
+		{"12", "6.1.0-58-amd64", "6.1.194-1~deb12u1", true},
+		{"12", "6.12.118+deb13-amd64", "6.1.194-1", false},
+		{"12", "", "6.1.194-1", false},
+		{"13", "6.12.118+deb13-amd64", "6.12.118-1", true},
+		{"13", "6.12.119+deb13-amd64", "6.12.118-1", false},
+	} {
+		if got := NativeReleaseABI("debian", tc.release, tc.abi, tc.version); got != tc.want {
+			t.Errorf("NativeReleaseABI(%q, %q, %q) = %v, want %v", tc.release, tc.abi, tc.version, got, tc.want)
+		}
+	}
+}

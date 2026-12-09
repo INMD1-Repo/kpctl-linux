@@ -67,6 +67,7 @@ type Host struct {
 	RegisteredFrom      string          `json:"registered_from,omitempty"`
 	NativeJumpTrack     string          `json:"native_jump_track,omitempty"`
 	NativeLatestVersion string          `json:"native_latest_version,omitempty"` // 관리자 상태 응답용. 확인된 최신 공식 배포판 버전.
+	NativeLatestABI     string          `json:"native_latest_abi,omitempty"`     // 관리자 상태 응답용. NativeLatestVersion의 커널 ABI 이름.
 	NativeKernelState   string          `json:"native_kernel_state,omitempty"`   // "latest" 또는 "behind"
 	TrackKey            string          `json:"track_key,omitempty"`             // Controller-derived key in administrative status.
 	ID                  string          `json:"id"`

@@ -8,7 +8,8 @@ import KernelUpdateAction from "./KernelUpdateAction.jsx";
 import { kernelUpdateState } from "./kernelUpdateState.js";
 
 function VersionSummary({ host, update }) {
-  const { installed, latest, behind, effective, patched, excluded } = update;
+  const { installed, latest, behind, effective, patched, excluded, installedLabel, latestLabel } = update;
+  const native = Boolean(host.status.distribution);
   if (!installed) return <span className="muted">버전 모름</span>;
   const eligibility = host.rollout_eligibility;
   const pendingNote = host.status.distribution && eligibility?.status?.startsWith("pending_") && eligibility.reason
@@ -16,18 +17,18 @@ function VersionSummary({ host, update }) {
     : null;
   if (!latest) {
     return <>
-      <span className="mono">{installed}</span>
+      <span className="mono">{installedLabel}</span>
       {!host.status.distribution && <span className="muted small-note">최신 확인 전</span>}
       {pendingNote}
     </>;
   }
   if (behind) return <>
-    <span className="mono">{effective} → {latest}</span>
+    <span className="mono">{native ? installedLabel : effective} → {latestLabel}</span>
     <Badge value={["뒤처짐", "warn"]} />
     {pendingNote}
   </>;
   return <>
-    <span className="mono">{host.status.distribution ? installed : latest}</span>
+    <span className="mono">{native ? installedLabel : latest}</span>
     <Badge value={[patched ? "선택 CVE 반영" : "설치 커널 최신", excluded ? "warn" : "ok"]} />
     {pendingNote}
   </>;

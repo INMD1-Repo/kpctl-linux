@@ -130,6 +130,15 @@ func NativeTagVersion(distro, release, tag string) (string, bool) {
 	return version, true
 }
 
+// NativeReleaseABI는 공식 최신 릴리스 보고의 ABI 이름이 릴리스 프로파일과 패키지 버전에 맞는지 확인합니다.
+func NativeReleaseABI(distro, release, abi, version string) bool {
+	p, ok := profiles[distro+release]
+	if !ok || distro != "debian" || !p[0].MatchString(abi) || !p[1].MatchString(version) {
+		return false
+	}
+	return release != "13" || strings.SplitN(abi, "+", 2)[0] == strings.SplitN(version, "-", 2)[0]
+}
+
 const TrixieBlocked = "Debian 13 stock 6.12는 식별·공식 소스 조사 전용입니다. IBT 활성, CONFIG_KLP_BUILD 없음: trixie-security의 정식 linux-image-amd64 업데이트를 설치하고 계획된 재부팅 후 실행 커널을 확인하세요."
 
 // BuildBlock은 해당 배포판 릴리스의 빌드 제한 사유를 반환합니다.
