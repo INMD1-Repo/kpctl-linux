@@ -19,9 +19,19 @@ export function diskSpaceLow(resources) {
   return resources?.disk_minimum > 0 && resources.disk_available <= resources.disk_minimum + DISK_RESERVE_BYTES;
 }
 
+// 상태 보고·작업 조회·접속 중 가장 최근 연락 시각 (없으면 null).
+function lastContact(builder) {
+  const times = [builder.heartbeat_at, builder.last_polled_at, builder.last_seen].filter(isSet).map((t) => new Date(t).getTime());
+  return times.length ? Math.max(...times) : null;
+}
+
 export function builderHealth(builder, now, native) {
   const phase = builder.activity?.phase;
   if (phase === "stopped") return ["종료됨", "warn"];
+  // Go 빌더는 5초마다, 네이티브 빌더는 1분마다 연락합니다. 5분 넘게 아무 연락이 없으면
+  // 보고가 늦는 것이 아니라 연결이 끊긴 것이므로 "상태 보고 지연"으로 남겨 두지 않습니다.
+  const contact = lastContact(builder);
+  if (contact !== null && new Date(now) - contact > LAST_SEEN_MAX_AGE_MS) return ["연결 끊김", "bad"];
   const waiting = native && ["idle", "failed"].includes(phase);
   const heartbeatAge = new Date(now) - new Date(builder.heartbeat_at);
   const pollAge = new Date(now) - new Date(builder.last_polled_at);
@@ -32,7 +42,6 @@ export function builderHealth(builder, now, native) {
     const limit = waiting ? WAITING_MAX_AGE_MS : HEARTBEAT_MAX_AGE_MS;
     return heartbeatAge > limit ? ["상태 보고 지연", "bad"] : ["연결됨", "ok"];
   }
-  if (new Date(now) - new Date(builder.last_seen) > LAST_SEEN_MAX_AGE_MS) return ["최근 연결 없음", "warn"];
   return native ? ["작업 조회 확인", "ok"] : ["실시간 보고 미지원", "warn"];
 }
 

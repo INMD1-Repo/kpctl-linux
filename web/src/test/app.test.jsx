@@ -46,6 +46,18 @@ describe('React 관리자 화면', () => {
     expect(screen.queryByText('빌더 업데이트 대기')).toBeNull();
     expect(screen.queryByText('실시간 보고 미지원')).toBeNull();
   });
+  it('잠깐 늦은 상태 보고와 연락이 끊긴 빌더를 구분한다', async () => {
+    const ago = (ms) => new Date(Date.now() - ms).toISOString();
+    const late = builderFixture({ name: 'late', heartbeat_at: ago(60_000), last_seen: ago(60_000) });
+    const gone = builderFixture({ name: 'gone', environment: 'distribution', kernels: ['native__debian__12__amd64__fixture'],
+      heartbeat_at: ago(17 * 3600_000), last_polled_at: ago(17 * 3600_000), last_seen: ago(17 * 3600_000), activity: { phase: 'idle' } });
+    mount({ status: statusFixture({ builders: { late, gone } }) });
+    await ready(); await page('빌드 작업');
+    const card = (name) => screen.getByRole('heading', { name }).closest('article');
+    expect(within(card('late')).getByText('상태 보고 지연')).toBeTruthy();
+    expect(within(card('gone')).getByText('연결 끊김')).toBeTruthy();
+    expect(within(card('gone')).queryByText('상태 보고 지연')).toBeNull();
+  });
   it('호스트 행에서 등록 주소와 OS·아키텍처·에이전트 버전을 확인한다', async () => {
     const status = statusFixture();
     Object.assign(status.hosts[0], { addr: '192.0.2.12', info: { os: 'debian', os_version: '12',
