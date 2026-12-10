@@ -13,6 +13,9 @@ import (
 
 var makeValue = regexp.MustCompile(`^[A-Za-z0-9_./+-]+$`)
 
+// digitsOnly 는 Ubuntu 커널 이름의 ABI 번호 칸(예: 6.8.0-85-generic 의 85)을 확인합니다.
+var digitsOnly = regexp.MustCompile(`^[0-9]+$`)
+
 // buildEnvironment 는 Ubuntu ABI·인라인·Rust 빌드 조건을 두 도구에 전달합니다.
 // upstream 버전과 공개 ABI 이름을 따로 유지합니다.
 func (b *Builder) buildEnvironment(ctx context.Context, k KernelConfig, src string) ([]string, error) {
@@ -21,7 +24,7 @@ func (b *Builder) buildEnvironment(ctx context.Context, k KernelConfig, src stri
 	}
 	vars := []string{"KERNELRELEASE=" + k.Kernel, "CONFIG_DEBUG_SECTION_MISMATCH=y"}
 	parts := strings.Split(k.Kernel, "-")
-	if len(parts) >= 3 && regexp.MustCompile(`^[0-9]+$`).MatchString(parts[1]) {
+	if len(parts) >= 3 && digitsOnly.MatchString(parts[1]) {
 		vars = append(vars, "CFLAGS_MODULE=-DPKG_ABI="+parts[1])
 	}
 	config, _ := os.ReadFile(filepath.Join(b.cfg.BootDir, "config-"+k.Kernel))

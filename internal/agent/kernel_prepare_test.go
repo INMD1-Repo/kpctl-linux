@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"kpctl/internal/client"
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -162,9 +163,9 @@ func TestKernelPreparationRefreshPreservesOldTargetUntilAtomicReplacement(t *tes
 	for _, prefix := range []string{"vmlinuz-", "initrd.img-", "config-"} {
 		writeTestFile(t, filepath.Join(a.cfg.BootDir, prefix+newTarget.Kernel), "new-"+prefix)
 	}
-	newTarget.ImageSHA256, _ = fileSHA256(filepath.Join(a.cfg.BootDir, "vmlinuz-"+newTarget.Kernel))
-	newTarget.InitrdSHA256, _ = fileSHA256(filepath.Join(a.cfg.BootDir, "initrd.img-"+newTarget.Kernel))
-	newTarget.ConfigSHA256, _ = fileSHA256(filepath.Join(a.cfg.BootDir, "config-"+newTarget.Kernel))
+	newTarget.ImageSHA256, _ = fsutil.SHA256File(filepath.Join(a.cfg.BootDir, "vmlinuz-"+newTarget.Kernel))
+	newTarget.InitrdSHA256, _ = fsutil.SHA256File(filepath.Join(a.cfg.BootDir, "initrd.img-"+newTarget.Kernel))
+	newTarget.ConfigSHA256, _ = fsutil.SHA256File(filepath.Join(a.cfg.BootDir, "config-"+newTarget.Kernel))
 	oldGrub, err := os.ReadFile(a.cfg.GrubConfig)
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +186,7 @@ func TestKernelPreparationRefreshPreservesOldTargetUntilAtomicReplacement(t *tes
 		if err := os.WriteFile(a.cfg.GrubConfig, newGrub, 0600); err != nil {
 			return err
 		}
-		newTarget.GrubSHA256, err = fileSHA256(a.cfg.GrubConfig)
+		newTarget.GrubSHA256, err = fsutil.SHA256File(a.cfg.GrubConfig)
 		if err != nil {
 			return err
 		}
@@ -417,6 +418,23 @@ func TestNewAdminRequestSkipsRetryDelayOnce(t *testing.T) {
 		t.Fatal("new admin request waited for retry delay")
 	}
 	collectKernelPrepare(t, a)
+}
+
+func TestKernelPrepareSaveFailureRestoresStatusBeforeLaunch(t *testing.T) {
+	a, _ := newTestAgent(t)
+	a.cfg.BootTargetPath = filepath.Join(a.cfg.StateDir, "boot-target.json")
+	previous := &model.KernelPrepareStatus{Kernel: testKernel, State: "failed"}
+	a.st.KernelPrepare = previous
+	// 저장용 임시 파일을 만들 수 없게 합니다. root로 실행해도 재현됩니다.
+	if err := os.Mkdir(a.statePath()+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.prepareRun = func(context.Context, string) error {
+		return errors.New("unexpected worker launch")
+	}
+	if a.maybePrepareKernel(model.ReportResponse{PrepareKernel: true}) || a.prepareDone != nil || a.st.KernelPrepare != previous {
+		t.Fatal("저장 실패 후 이전 상태를 복원하고 준비 작업을 시작하지 않아야 합니다")
+	}
 }
 
 func TestKernelPrepareRejectsIncompatibleTargetPath(t *testing.T) {

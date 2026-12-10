@@ -14,14 +14,22 @@ import (
 	"kpctl/internal/model"
 )
 
+// findHost 는 등록된 호스트를 id 로 찾습니다. 없으면 404 오류입니다.
+func (st *State) findHost(id string) (*model.Host, error) {
+	h := st.Hosts[id]
+	if h == nil {
+		return nil, fail(http.StatusNotFound, "호스트 %s 가 없습니다", id)
+	}
+	return h, nil
+}
+
 // POST /api/hosts/{id} — 링, 재부팅 정책, 웹 콘솔 주소 변경
 func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who string) {
 	s.rebootMu.Lock()
 	defer s.rebootMu.Unlock()
 	id := r.PathValue("id")
 	var req model.HostUpdateRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	if req.Ring != nil && !s.cfg.hasRing(*req.Ring) {
@@ -38,9 +46,9 @@ func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who st
 	}
 	var name string
 	err := s.store.Update(func(st *State) error {
-		h := st.Hosts[id]
-		if h == nil {
-			return fail(http.StatusNotFound, "호스트 %s 가 없습니다", id)
+		h, err := st.findHost(id)
+		if err != nil {
+			return err
 		}
 		name = h.Hostname
 		if req.ConsoleURL != nil {
@@ -121,9 +129,9 @@ func (s *Server) handleHostUpdateNow(w http.ResponseWriter, r *http.Request, who
 	var name, kernel, msg string
 	var version int
 	err := s.store.Update(func(st *State) error {
-		h := st.Hosts[id]
-		if h == nil {
-			return fail(http.StatusNotFound, "호스트 %s 가 없습니다", id)
+		h, err := st.findHost(id)
+		if err != nil {
+			return err
 		}
 		name, kernel = h.Hostname, h.Status.TrackKey()
 		if req.Cancel {
@@ -131,40 +139,10 @@ func (s *Server) handleHostUpdateNow(w http.ResponseWriter, r *http.Request, who
 			msg = name + ": 즉시 업데이트를 취소했습니다. 다시 링 목표를 따릅니다."
 			return nil
 		}
-		if model.HWEWithGAName(h.Status) {
-			return fail(http.StatusBadRequest, "%s 는 HWE 커널이라 패치를 줄 수 없습니다", name)
+		if version, err = updateNowTarget(st, h, kernel, req); err != nil {
+			return err
 		}
-		if req.Version < 0 {
-			return fail(http.StatusBadRequest, "버전은 0 이상이어야 합니다")
-		}
-		if t := st.Tracks[kernel]; t != nil && t.PrereleaseRingVersions[h.Ring] != 0 {
-			return fail(http.StatusConflict, "이 호스트는 출시 전 누적본 배포 중입니다. 정식 승인·링 승급 또는 명시적 롤백으로 전환하세요")
-		}
-		if req.Kernel != "" && req.Kernel != kernel {
-			return fail(http.StatusConflict, "호스트 커널이 바뀌었습니다. 현재 커널 %s 를 다시 확인하세요", kernel)
-		}
-		j := st.latestReleased(kernel)
-		if j == nil {
-			return fail(http.StatusBadRequest, "%s 커널(%s)에 배포된 패치가 아직 없습니다. 빌드를 승인하면 생깁니다", name, kernel)
-		}
-		version = j.Version
-		if req.Version > 0 && req.Version != version {
-			return fail(http.StatusConflict, "최신 승인 버전이 v%d 로 바뀌었습니다. 누적본을 다시 확인하세요", version)
-		}
-		if version < h.Status.Version {
-			return fail(http.StatusConflict, "현재 v%d 보다 낮은 버전으로는 업데이트할 수 없습니다. 롤백 기능을 사용하세요", h.Status.Version)
-		}
-		ringV := 0
-		if t := st.Tracks[kernel]; t != nil {
-			ringV = t.RingVersions[h.Ring]
-		}
-		if ringV >= version {
-			h.UpdateNowKernel, h.UpdateNowVersion = "", 0
-			msg = fmt.Sprintf("%s: 링 %d 목표가 이미 최신(v%d)입니다. 다음 보고 때 적용됩니다.", name, h.Ring, version)
-			return nil
-		}
-		h.UpdateNowKernel, h.UpdateNowVersion = kernel, version
-		msg = fmt.Sprintf("%s: v%d → 최신 누적 v%d 를 중간 버전 설치 없이 바로 적용합니다 (링 %d 목표 v%d 보다 앞섬). 에이전트 다음 보고 때 적용됩니다.", name, h.Status.Version, version, h.Ring, ringV)
+		msg = scheduleUpdateNow(st, h, kernel, version)
 		return nil
 	})
 	if err != nil {
@@ -179,14 +157,58 @@ func (s *Server) handleHostUpdateNow(w http.ResponseWriter, r *http.Request, who
 	writeJSON(w, http.StatusOK, map[string]any{"result": "ok", "message": msg, "version": version})
 }
 
+// updateNowTarget 은 호스트 h 에 바로 줄 최신 승인 버전을 고릅니다.
+// 줄 수 없는 이유(HWE 커널, 출시 전 배포 중, 요청과 다른 커널·버전, 버전 낮추기)가 있으면 오류입니다.
+func updateNowTarget(st *State, h *model.Host, kernel string, req model.UpdateNowRequest) (int, error) {
+	name := h.Hostname
+	if model.HWEWithGAName(h.Status) {
+		return 0, fail(http.StatusBadRequest, "%s 는 HWE 커널이라 패치를 줄 수 없습니다", name)
+	}
+	if req.Version < 0 {
+		return 0, fail(http.StatusBadRequest, "버전은 0 이상이어야 합니다")
+	}
+	if t := st.Tracks[kernel]; t != nil && t.PrereleaseRingVersions[h.Ring] != 0 {
+		return 0, fail(http.StatusConflict, "이 호스트는 출시 전 누적본 배포 중입니다. 정식 승인·링 승급 또는 명시적 롤백으로 전환하세요")
+	}
+	if req.Kernel != "" && req.Kernel != kernel {
+		return 0, fail(http.StatusConflict, "호스트 커널이 바뀌었습니다. 현재 커널 %s 를 다시 확인하세요", kernel)
+	}
+	j := st.latestReleased(kernel)
+	if j == nil {
+		return 0, fail(http.StatusBadRequest, "%s 커널(%s)에 배포된 패치가 아직 없습니다. 빌드를 승인하면 생깁니다", name, kernel)
+	}
+	if req.Version > 0 && req.Version != j.Version {
+		return 0, fail(http.StatusConflict, "최신 승인 버전이 v%d 로 바뀌었습니다. 누적본을 다시 확인하세요", j.Version)
+	}
+	if j.Version < h.Status.Version {
+		return 0, fail(http.StatusConflict, "현재 v%d 보다 낮은 버전으로는 업데이트할 수 없습니다. 롤백 기능을 사용하세요", h.Status.Version)
+	}
+	return j.Version, nil
+}
+
+// scheduleUpdateNow 는 호스트가 링 목표보다 앞서 version 을 받도록 예약하고 안내 문구를 돌려줍니다.
+// 링 목표가 이미 version 이상이면 예약을 지우고 링 목표를 따르게 합니다.
+func scheduleUpdateNow(st *State, h *model.Host, kernel string, version int) string {
+	ringV := 0
+	if t := st.Tracks[kernel]; t != nil {
+		ringV = t.RingVersions[h.Ring]
+	}
+	if ringV >= version {
+		h.UpdateNowKernel, h.UpdateNowVersion = "", 0
+		return fmt.Sprintf("%s: 링 %d 목표가 이미 최신(v%d)입니다. 다음 보고 때 적용됩니다.", h.Hostname, h.Ring, version)
+	}
+	h.UpdateNowKernel, h.UpdateNowVersion = kernel, version
+	return fmt.Sprintf("%s: v%d → 최신 누적 v%d 를 중간 버전 설치 없이 바로 적용합니다 (링 %d 목표 v%d 보다 앞섬). 에이전트 다음 보고 때 적용됩니다.", h.Hostname, h.Status.Version, version, h.Ring, ringV)
+}
+
 // DELETE /api/hosts/{id} — 호스트 등록 삭제 (서버 폐기 시)
 func (s *Server) handleHostDelete(w http.ResponseWriter, r *http.Request, who string) {
 	id := r.PathValue("id")
 	var name string
 	err := s.store.Update(func(st *State) error {
-		h := st.Hosts[id]
-		if h == nil {
-			return fail(http.StatusNotFound, "호스트 %s 가 없습니다", id)
+		h, err := st.findHost(id)
+		if err != nil {
+			return err
 		}
 		name = h.Hostname
 		st.deleteHost(id)
@@ -206,60 +228,23 @@ func (s *Server) handleHostCordon(w http.ResponseWriter, r *http.Request, who st
 	defer s.rebootMu.Unlock()
 	id := r.PathValue("id")
 	var req model.CordonRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
-	var hostname string
-	var dispatched bool
-	s.store.View(func(st *State) {
-		if h := st.Hosts[id]; h != nil {
-			hostname = h.Hostname
-			dispatched = h.RebootApproval != nil && h.RebootApproval.DispatchedAt != nil
-		}
-	})
+	hostname, dispatched := s.hostRebootState(id)
 	if hostname == "" {
 		writeErr(w, fail(http.StatusNotFound, "호스트 %s 가 없습니다", id))
 		return
 	}
-
 	if !req.On && dispatched {
 		writeErr(w, fail(http.StatusConflict, "재부팅 실행 전달 후에는 부팅 결과를 먼저 확인하세요"))
 		return
 	}
-	cmd := s.cfg.Scheduler.UncordonCommand
-	if req.On {
-		cmd = s.cfg.Scheduler.CordonCommand
+	if err := s.runSchedulerCordon(hostname, req.On); err != nil {
+		writeErr(w, err)
+		return
 	}
-	if len(cmd) > 0 {
-		if out, err := runCommand(cmd, map[string]string{"host": hostname}, time.Minute); err != nil {
-			writeErr(w, fail(http.StatusBadGateway, "스케줄러 명령 실패: %v\n%s", err, out))
-			return
-		}
-	}
-
-	err := s.store.Update(func(st *State) error {
-		h := st.Hosts[id]
-		if h == nil {
-			return fail(http.StatusNotFound, "호스트 %s 가 없습니다", id)
-		}
-		if !req.On && h.RebootApproval != nil && h.RebootApproval.DispatchedAt != nil {
-			return fail(http.StatusConflict, "재부팅 실행을 전달한 상태입니다. 실제 부팅 결과 확인 후 uncordon 하세요")
-		}
-		h.Cordoned = req.On
-		h.VMCount = -1 // 드레인 검사가 다시 셀 때까지 모름
-		if len(s.cfg.Scheduler.VMCountCommand) == 0 {
-			if h.Status.LocalVMCount != nil {
-				h.VMCount = *h.Status.LocalVMCount
-				h.VMCountCheckedAt = h.LastSeen
-			}
-		}
-		if !req.On {
-			finishReboot(h, "cancelled", "관리자가 cordon을 해제했습니다")
-		}
-		return nil
-	})
-	if err != nil {
+	if err := s.store.Update(func(st *State) error { return s.applyCordon(st, id, req.On) }); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -270,6 +255,61 @@ func (s *Server) handleHostCordon(w http.ResponseWriter, r *http.Request, who st
 	}()
 	s.audit(who, "호스트 %s(%s) cordon=%v", hostname, id, req.On)
 	writeOK(w)
+}
+
+// hostRebootState 는 호스트 이름과 재부팅 실행이 이미 에이전트에 전달됐는지를 읽습니다.
+// 호스트가 없으면 이름이 "" 입니다.
+func (s *Server) hostRebootState(id string) (hostname string, dispatched bool) {
+	s.store.View(func(st *State) {
+		if h := st.Hosts[id]; h != nil {
+			hostname = h.Hostname
+			dispatched = rebootDispatched(h)
+		}
+	})
+	return hostname, dispatched
+}
+
+// rebootDispatched 는 승인된 재부팅 실행을 에이전트에 이미 전달했는지 봅니다.
+func rebootDispatched(h *model.Host) bool {
+	return h.RebootApproval != nil && h.RebootApproval.DispatchedAt != nil
+}
+
+// runSchedulerCordon 은 설정된 스케줄러 cordon/uncordon 명령을 실행합니다 (없으면 아무것도 안 함).
+func (s *Server) runSchedulerCordon(hostname string, on bool) error {
+	cmd := s.cfg.Scheduler.UncordonCommand
+	if on {
+		cmd = s.cfg.Scheduler.CordonCommand
+	}
+	if len(cmd) == 0 {
+		return nil
+	}
+	if out, err := runCommand(cmd, map[string]string{"host": hostname}, time.Minute); err != nil {
+		return fail(http.StatusBadGateway, "스케줄러 명령 실패: %v\n%s", err, out)
+	}
+	return nil
+}
+
+// applyCordon 은 저장소 잠금 안에서 호스트의 cordon 상태를 바꿉니다.
+// VM 수는 드레인 검사가 다시 셀 때까지 모름(-1)으로 두되, 스케줄러 VM 수 명령이 없으면
+// 에이전트가 보고한 로컬 VM 수를 씁니다. uncordon 하면 대기 중인 재부팅 승인을 취소합니다.
+func (s *Server) applyCordon(st *State, id string, on bool) error {
+	h, err := st.findHost(id)
+	if err != nil {
+		return err
+	}
+	if !on && rebootDispatched(h) {
+		return fail(http.StatusConflict, "재부팅 실행을 전달한 상태입니다. 실제 부팅 결과 확인 후 uncordon 하세요")
+	}
+	h.Cordoned = on
+	h.VMCount = -1
+	if len(s.cfg.Scheduler.VMCountCommand) == 0 && h.Status.LocalVMCount != nil {
+		h.VMCount = *h.Status.LocalVMCount
+		h.VMCountCheckedAt = h.LastSeen
+	}
+	if !on {
+		finishReboot(h, "cancelled", "관리자가 cordon을 해제했습니다")
+	}
+	return nil
 }
 
 func deref(p *int) any {

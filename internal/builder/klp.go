@@ -126,16 +126,16 @@ func (b *Builder) runKLPBuild(k KernelConfig, name, outDir string, patchFiles []
 		if errors.Is(err, errPatchDependency) {
 			return out, err
 		}
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 	src, prepLog, err := b.kernelSource(ctx, k)
 	if err != nil {
 		out.Log = prepLog
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 	env, err := b.buildEnvironment(ctx, k, src)
 	if err != nil {
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 
 	args := klpBuildArgs(b.cfg.Jobs, modulePath, inputs)
@@ -145,7 +145,7 @@ func (b *Builder) runKLPBuild(k KernelConfig, name, outDir string, patchFiles []
 	killProcessGroup(cmd)
 	finish, err := b.trackSourceBuild(ctx, k, src)
 	if err != nil {
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 
 	start := time.Now()
@@ -164,7 +164,7 @@ func (b *Builder) runKLPBuild(k KernelConfig, name, outDir string, patchFiles []
 		out.Log = tools.describe() + "\n" + out.Log
 	}
 	if err := finish(runErr); err != nil {
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 	if runErr != nil {
 		return out, fmt.Errorf("klp-build 실패: %w", runErr)
@@ -179,6 +179,13 @@ func (b *Builder) runKLPBuild(k KernelConfig, name, outDir string, patchFiles []
 // errBuildEnv 는 패치 내용과 상관없는 빌드 환경 문제입니다 (소스 준비 실패 등).
 // 시험 빌드에서 이 오류가 나면 커밋을 "라이브패치 불가"로 기록하지 않고 수집을 멈춥니다.
 var errBuildEnv = errors.New("빌드 환경 오류")
+
+// buildEnvError 는 err 를 빌드 환경 오류(errBuildEnv)로 감쌉니다.
+// 안쪽 오류는 일부러 %w 가 아니라 %v 로 붙입니다. 그래야 환경 오류를 거쳐
+// errors.Is(err, errPatchDependency) 같은 패치 판정이 잘못 참이 되지 않습니다.
+func buildEnvError(err error) error {
+	return fmt.Errorf("%w: %v", errBuildEnv, err)
+}
 
 var errBuildDeferred = fmt.Errorf("%w: 빌드 보류", errBuildEnv)
 var errBuildBusy = fmt.Errorf("%w: 다른 커널 빌드가 실행 중입니다", errBuildDeferred)
@@ -240,9 +247,16 @@ func (b *Builder) kernelSource(ctx context.Context, k KernelConfig) (string, str
 	return src, lastLines(string(out), 100), err
 }
 
-// killProcessGroup 은 시간 초과 때 make 와 컴파일러까지 함께 끝냅니다.
+// killProcessGroup 은 시간 초과 때 make 와 컴파일러까지 함께 끝냅니다 (SIGKILL, 10초 대기).
 func killProcessGroup(cmd *exec.Cmd) {
+	signalProcessGroup(cmd, syscall.SIGKILL, 10*time.Second)
+}
+
+// signalProcessGroup 은 cmd 를 자기 프로세스 그룹에서 실행하게 하고, 컨텍스트가 취소되면
+// 그룹 전체(자식 컴파일러 포함)에 sig 를 보냅니다. wait 가 지나도 끝나지 않으면
+// exec 패키지가 프로세스를 강제로 끝내고 입출력 파이프를 닫습니다 (cmd.WaitDelay).
+func signalProcessGroup(cmd *exec.Cmd, sig syscall.Signal, wait time.Duration) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 10 * time.Second
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, sig) }
+	cmd.WaitDelay = wait
 }

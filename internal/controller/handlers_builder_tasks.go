@@ -14,8 +14,7 @@ import (
 // POST /api/builder/next — 빌드할 작업 하나를 가져감 (없으면 204)
 func (s *Server) handleBuilderNext(w http.ResponseWriter, r *http.Request) {
 	var req model.NextJobRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"kpctl/internal/client"
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -36,7 +37,7 @@ func fakeUpdateServer(t *testing.T, binary string, sum string) *httptest.Server 
 
 func TestSelfUpdate(t *testing.T) {
 	bin := "/bin/true"
-	sum := fileSHA256(bin)
+	sum, _ := fsutil.SHA256File(bin)
 	if sum == "" {
 		t.Skip("/bin/true 없음")
 	}
@@ -56,7 +57,7 @@ func TestSelfUpdate(t *testing.T) {
 	if !b.CheckUpdate() {
 		t.Fatal("새 버전을 받아야 함")
 	}
-	if fileSHA256(dest) != sum {
+	if got, _ := fsutil.SHA256File(dest); got != sum {
 		t.Fatal("받은 파일 sha256 이 다름")
 	}
 	if _, err := os.Stat(dest + ".tmp"); !os.IsNotExist(err) {

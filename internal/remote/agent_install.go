@@ -2,6 +2,7 @@
 package remote
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -20,19 +21,12 @@ type InstallOptions struct {
 // 등록 토큰은 명령줄에 넣지 않고(원격 ps 에 보이므로) 표준 입력으로 0600 파일에 쓴 뒤 경로만 넘깁니다.
 func (s *Session) Install(b *Bundle, o InstallOptions) (err error) {
 	s.step("임시 디렉터리 만들기")
-	out, err := s.run("mktemp -d /tmp/kpctl-install.XXXXXX", "")
+	dir, err := s.makeRemoteTempDir("/tmp/kpctl-install.")
 	if err != nil {
 		return err
 	}
-	dir := strings.TrimSpace(out)
-	if !strings.HasPrefix(dir, "/tmp/kpctl-install.") {
-		return fmt.Errorf("임시 디렉터리 이름이 이상합니다: %q", dir)
-	}
 	defer func() {
-		// 성공하든 실패하든 임시 파일(토큰 포함)은 지움
-		if _, cerr := s.run(s.sudo()+"rm -rf "+shq(dir), ""); cerr != nil && err == nil {
-			err = fmt.Errorf("임시 디렉터리 %s 삭제 실패 (토큰 파일이 남아 있을 수 있음): %w", dir, cerr)
-		}
+		err = errors.Join(err, s.removeRemoteTempDir(dir))
 	}()
 
 	s.step("파일 복사")
@@ -58,7 +52,7 @@ func (s *Session) Install(b *Bundle, o InstallOptions) (err error) {
 	}
 
 	s.step("등록 토큰 전달")
-	if _, err := s.run("umask 077; cat > "+shq(dir+"/enroll-token"), o.EnrollToken); err != nil {
+	if err := s.writeRemoteSecret(dir+"/enroll-token", o.EnrollToken); err != nil {
 		return err
 	}
 

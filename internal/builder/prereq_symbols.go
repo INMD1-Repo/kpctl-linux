@@ -111,11 +111,20 @@ var notTypeWords = map[string]bool{"return": true, "goto": true, "case": true, "
 // (자료형 뒤의 이름, #define, 레이블, enum 항목). 정확한 구문 분석이 아니라 보수적인 추정입니다:
 // 선언으로 보이면 "스스로 만든 이름"으로 치고 보완 커밋을 찾지 않습니다.
 func declaredInCode(code []string, word string) bool {
-	q := regexp.QuoteMeta(word)
-	decl := regexp.MustCompile(`(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\**\s+\**\s*` + q + `\s*(?:=[^=]|;|,|\)|\(|\[|$)`)
-	ptr := regexp.MustCompile(`(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\*+\s*` + q + `\s*(?:=[^=]|;|,|\)|\(|\[|$)`)
-	own := regexp.MustCompile(`^(?:#\s*define\s+` + q + `\b|` + q + `\s*(?::[^:]?|,|=[^=])|` + q + `\s*$)`)
+	// 아래 세 정규식은 모두 word 를 글자 그대로 포함해야 맞습니다. 그래서 word 가 없는 줄은
+	// 건너뛰고, 정규식은 word 가 처음 나온 줄에서야 만듭니다(컴파일). 대부분의 식별자는
+	// 어느 줄에도 없어서 정규식을 한 번도 만들지 않고 끝납니다.
+	var decl, ptr, own *regexp.Regexp
 	for _, l := range code {
+		if !strings.Contains(l, word) {
+			continue
+		}
+		if own == nil {
+			q := regexp.QuoteMeta(word)
+			decl = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\**\s+\**\s*` + q + `\s*(?:=[^=]|;|,|\)|\(|\[|$)`)
+			ptr = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\*+\s*` + q + `\s*(?:=[^=]|;|,|\)|\(|\[|$)`)
+			own = regexp.MustCompile(`^(?:#\s*define\s+` + q + `\b|` + q + `\s*(?::[^:]?|,|=[^=])|` + q + `\s*$)`)
+		}
 		if own.MatchString(l) {
 			return true
 		}

@@ -41,8 +41,8 @@ fi
 read_unit_ug() {
   local unit=$1 prefix=$2 u="" g=""
   if [ -r "$unit" ]; then
-    u=$(sed -n 's/^[[:space:]]*User=//p' "$unit" | head -n1 | tr -d '[:space:]')
-    g=$(sed -n 's/^[[:space:]]*Group=//p' "$unit" | head -n1 | tr -d '[:space:]')
+    u=$(sed -n 's/^[[:space:]]*User[[:space:]]*=[[:space:]]*//p' "$unit" | tail -n1)
+    g=$(sed -n 's/^[[:space:]]*Group[[:space:]]*=[[:space:]]*//p' "$unit" | tail -n1)
   fi
   echo "${prefix}_user=$u"
   echo "${prefix}_group=$g"

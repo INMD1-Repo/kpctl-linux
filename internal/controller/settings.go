@@ -14,9 +14,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -90,11 +92,7 @@ func (s Settings) validate(rings []int) error {
 		return fmt.Errorf("빌드 제한 시간은 10분 이상이어야 합니다")
 	}
 	for r, v := range s.MinSoakMinutes {
-		found := false
-		for _, x := range rings {
-			found = found || x == r
-		}
-		if !found {
+		if !slices.Contains(rings, r) {
 			return fmt.Errorf("링 %d 은 설정(rings)에 없습니다", r)
 		}
 		if v < 0 {
@@ -145,17 +143,48 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request, who s
 // POST /api/settings
 func (s *Server) handleSetSettings(w http.ResponseWriter, r *http.Request, who string) {
 	var req SettingsUpdate
-	if err := readJSON(r, &req); err != nil {
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	next, changes, err := s.commitSettings(req)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	s.rolloutSettingsMu.Lock()
-	s.setMu.Lock()
-	unlock := func() {
-		s.setMu.Unlock()
-		s.rolloutSettingsMu.Unlock()
+	if len(changes) > 0 {
+		s.audit(who, "설정 변경: %s", strings.Join(changes, ", "))
 	}
-	next := s.set.clone()
+	writeJSON(w, http.StatusOK, SettingsResponse{Current: next, File: settingsFromConfig(s.cfg), Rings: s.cfg.Rings, Signing: s.signingStatus()})
+}
+
+// commitSettings 는 요청을 지금 설정에 적용해 settings.json 에 저장한 뒤 메모리 값도 바꿉니다.
+// 저장에 실패하면 메모리 값은 그대로입니다. 돌려주는 설정은 사본이라 잠금 밖에서 써도 됩니다.
+//
+// 잠금 순서는 rolloutSettingsMu → setMu 입니다 (자동 배포 루프와 같은 순서라야 교착이 없음).
+func (s *Server) commitSettings(req SettingsUpdate) (Settings, []string, error) {
+	s.rolloutSettingsMu.Lock()
+	defer s.rolloutSettingsMu.Unlock()
+	s.setMu.Lock()
+	defer s.setMu.Unlock()
+
+	next, changes, err := applySettingsUpdate(s.set, req, s.cfg.Rings)
+	if err != nil {
+		return Settings{}, nil, fail(http.StatusBadRequest, "%v", err)
+	}
+	data, _ := json.MarshalIndent(next, "", "  ")
+	// 운영자가 umask 0077 로 띄웠으면 0600 으로 만들어지도록 umask 를 존중합니다 (권한을 넓히지 않음).
+	if err := fsutil.WriteFileAtomicWithUmask(s.settingsFile(), append(data, '\n'), 0o640); err != nil {
+		return Settings{}, nil, fmt.Errorf("설정 저장 실패: %w", err)
+	}
+	s.set = next
+	return next.clone(), changes, nil
+}
+
+// applySettingsUpdate 는 cur 에 req 의 값(비어 있지 않은 항목만)을 적용한 새 설정과
+// 감사 기록용 변경 목록("이름 이전→이후")을 돌려줍니다. 결과가 올바르지 않으면 오류입니다.
+// 잠금·저장을 하지 않는 순수 함수이고 cur 를 바꾸지 않습니다.
+func applySettingsUpdate(cur Settings, req SettingsUpdate, rings []int) (Settings, []string, error) {
+	next := cur.clone()
 	var changes []string
 	note := func(name string, old, now any) {
 		if fmt.Sprint(old) != fmt.Sprint(now) {
@@ -186,36 +215,18 @@ func (s *Server) handleSetSettings(w http.ResponseWriter, r *http.Request, who s
 		note("빌드제한분", next.JobTimeoutMinutes, *req.JobTimeoutMinutes)
 		next.JobTimeoutMinutes = *req.JobTimeoutMinutes
 	}
-	rings := make([]int, 0, len(req.MinSoakMinutes))
-	for r := range req.MinSoakMinutes {
-		rings = append(rings, r)
+	// 변경 목록 순서가 매번 같도록 링 번호 순으로 적용합니다.
+	updatedRings := make([]int, 0, len(req.MinSoakMinutes))
+	for ring := range req.MinSoakMinutes {
+		updatedRings = append(updatedRings, ring)
 	}
-	sort.Ints(rings)
-	for _, ring := range rings {
+	sort.Ints(updatedRings)
+	for _, ring := range updatedRings {
 		note(fmt.Sprintf("링%d관찰분", ring), next.MinSoakMinutes[ring], req.MinSoakMinutes[ring])
 		next.MinSoakMinutes[ring] = req.MinSoakMinutes[ring]
 	}
-	if err := next.validate(s.cfg.Rings); err != nil {
-		unlock()
-		writeErr(w, fail(http.StatusBadRequest, "%v", err))
-		return
+	if err := next.validate(rings); err != nil {
+		return Settings{}, nil, err
 	}
-	data, _ := json.MarshalIndent(next, "", "  ")
-	tmp := s.settingsFile() + ".tmp"
-	err := os.WriteFile(tmp, append(data, '\n'), 0o640)
-	if err == nil {
-		err = os.Rename(tmp, s.settingsFile())
-	}
-	if err != nil {
-		unlock()
-		writeErr(w, fmt.Errorf("설정 저장 실패: %w", err))
-		return
-	}
-	s.set = next
-	unlock()
-
-	if len(changes) > 0 {
-		s.audit(who, "설정 변경: %s", strings.Join(changes, ", "))
-	}
-	writeJSON(w, http.StatusOK, SettingsResponse{Current: next.clone(), File: settingsFromConfig(s.cfg), Rings: s.cfg.Rings, Signing: s.signingStatus()})
+	return next, changes, nil
 }

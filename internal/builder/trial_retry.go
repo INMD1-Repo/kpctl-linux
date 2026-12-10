@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -231,23 +232,7 @@ func (b *Builder) saveTrialFailure(kernel, commit, fingerprint string, failure e
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".trial-failure-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return fsutil.WriteFileAtomic(path, data, 0o600)
 }
 
 func (b *Builder) clearTrialFailure(kernel string, prerelease ...bool) {

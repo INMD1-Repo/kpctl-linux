@@ -17,8 +17,7 @@ import (
 // POST /api/auto — 자동 배포 전체 일시 중지/재개
 func (s *Server) handleAutoPause(w http.ResponseWriter, r *http.Request, who string) {
 	var req model.AutoPauseRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	err := s.store.UpdateAtomic(func(st *State) error {
@@ -41,8 +40,7 @@ func (s *Server) handleAutoPause(w http.ResponseWriter, r *http.Request, who str
 func (s *Server) handleAutoHold(w http.ResponseWriter, r *http.Request, who string) {
 	kernel := r.PathValue("kernel")
 	var req model.AutoHoldRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	err := s.store.UpdateAtomic(func(st *State) error {

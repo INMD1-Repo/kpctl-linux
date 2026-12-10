@@ -73,8 +73,7 @@ func main() {
 	}
 
 	var c *client.Client
-	local := os.Args[1] == "update" || (os.Args[1] == "signing" && len(os.Args) > 2 && os.Args[2] == "init-key")
-	if !local {
+	if !runsLocally(os.Args[1:]) {
 		c = adminClient()
 	}
 	if err := cmd.run(c, os.Args[2:]); err != nil {
@@ -84,6 +83,23 @@ func main() {
 		fmt.Fprintln(os.Stderr, "오류:", err)
 		os.Exit(1)
 	}
+}
+
+// runsLocally 는 컨트롤러 접속 정보(KPCTL_URL·KPCTL_TOKEN) 없이 실행하는 명령인지 봅니다.
+// commandLine 은 "kpctl" 뒤의 인자 전체입니다 (예: ["signing", "init-key", ...]).
+//   - update: 컨트롤러·빌더를 Git 에서 업데이트하므로 접속 정보가 필요 없음
+//   - signing init-key: 서명 키를 이 컴퓨터에서 만듦
+func runsLocally(commandLine []string) bool {
+	if len(commandLine) == 0 {
+		return false
+	}
+	switch commandLine[0] {
+	case "update":
+		return true
+	case "signing":
+		return len(commandLine) > 1 && commandLine[1] == "init-key"
+	}
+	return false
 }
 
 // 환경과 설정 파일에서 관리자 접속 정보를 읽고 인증 클라이언트를 만듭니다.

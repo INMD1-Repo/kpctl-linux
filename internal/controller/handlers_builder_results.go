@@ -2,7 +2,9 @@
 package controller
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,8 +28,7 @@ func (s *Server) handleBuilderResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var res model.BuildResult
-	if err := readJSON(r, &res); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &res) {
 		return
 	}
 
@@ -94,7 +95,7 @@ func (s *Server) applyBuildResult(st *State, job *model.Job, res *model.BuildRes
 		res.Success = false
 		res.Error = reason
 	}
-	if res.Success && strings.HasPrefix(job.Kernel, "native__") && (!res.DistributionProof.Valid(job.Kernel) || res.ModuleName != model.NativeModuleName(job.Kernel, job.Version)) {
+	if res.Success && model.IsNativeTrack(job.Kernel) && (!res.DistributionProof.Valid(job.Kernel) || res.ModuleName != model.NativeModuleName(job.Kernel, job.Version)) {
 		res.Success = false
 		res.Error = "공식 배포판 서명 패키지·Git revision·대상 모듈 일치 증거 필요"
 	}
@@ -121,7 +122,7 @@ func (s *Server) applyBuildResult(st *State, job *model.Job, res *model.BuildRes
 }
 
 func (s *Server) saveArtifact(kernel, module, b64 string) (string, error) {
-	if !validModule(module) {
+	if !model.ValidModuleName(module) {
 		return "", fmt.Errorf("모듈 이름이 잘못됐습니다: %q", module)
 	}
 	data, err := base64.StdEncoding.DecodeString(b64)
@@ -135,15 +136,15 @@ func (s *Server) saveArtifact(kernel, module, b64 string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return "", fmt.Errorf("모듈 저장 실패: %w", err)
 	}
+	// 모듈 검사(klpcheck)가 파일 경로를 받으므로 임시 파일에 먼저 쓰고, 통과하면 제자리로 옮깁니다.
 	tmp := path + ".tmp"
 	defer os.Remove(tmp)
 	if err := os.WriteFile(tmp, data, 0o640); err != nil {
 		return "", fmt.Errorf("모듈 저장 실패: %w", err)
 	}
-	checksum, err := fileSHA256(tmp)
-	if err != nil {
-		return "", fmt.Errorf("서명 전 모듈 SHA256 확인 실패: %w", err)
-	}
+	// 방금 쓴 바이트가 이미 메모리에 있으므로 디스크에서 다시 읽지 않고 해시합니다.
+	sum := sha256.Sum256(data)
+	checksum := hex.EncodeToString(sum[:])
 	if k, ok := model.DistributionTrack(kernel); ok {
 		if err := klpcheck.CheckTarget(tmp, k.ABI, module); err != nil {
 			return "", err

@@ -20,8 +20,7 @@ func (s *Server) handleExcludeCommit(w http.ResponseWriter, r *http.Request, who
 		return
 	}
 	var req model.ExcludeCommitRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	req.Reason = strings.TrimSpace(req.Reason)

@@ -227,12 +227,23 @@ def prepare(state_dir, replace_target_id=None, mirrors_file=MIRRORS_FILE):
         raise ValueError("prepared initrd could not be validated for the new kernel")
     if not Path("/lib/modules", target, "modules.dep").is_file():
         raise ValueError("new kernel modules were not prepared")
-    grub_path = Path("/boot/grub/grub.cfg")
-    grub = grub_path.read_text()
-    result = dict(kernel=target,package_version=versions["linux-image-"+target],entry=boot_entry(grub,target),fallback_entry=fallback,
-                  image_sha256=digest(Path("/boot/vmlinuz-"+target)),initrd_sha256=digest(Path("/boot/initrd.img-"+target)),
-                  config_sha256=digest(Path("/boot/config-"+target)),grub_sha256=digest(grub_path))
+    result = boot_record(target, versions["linux-image-"+target], fallback)
     publish_target(state_dir, current, result)
+
+
+def boot_record(target, version, fallback):
+    boot = Path("/boot")
+    grub = boot / "grub/grub.cfg"
+    return {
+        "kernel": target,
+        "package_version": version,
+        "entry": boot_entry(grub.read_text(), target),
+        "fallback_entry": fallback,
+        "image_sha256": digest(boot / ("vmlinuz-" + target)),
+        "initrd_sha256": digest(boot / ("initrd.img-" + target)),
+        "config_sha256": digest(boot / ("config-" + target)),
+        "grub_sha256": digest(grub),
+    }
 
 
 def publish_target(state_dir, current, result):
@@ -310,10 +321,8 @@ def prepare_native(state_dir, track, checksum):
         raise ValueError("installed initrd or module directory does not match target")
     if "saved_entry="+fallback not in command(editenv).splitlines():
         raise ValueError("running kernel fallback changed during install")
-    result = dict(kernel=target, package_version=version, track=track, fallback_entry=fallback,
-                  image_sha256=digest(boot/("vmlinuz-"+target)), initrd_sha256=digest(initrd),
-                  config_sha256=digest(boot/("config-"+target)), grub_sha256=digest(cfg))
-    result["entry"] = boot_entry(cfg.read_text(), target)
+    result = boot_record(target, version, fallback)
+    result["track"] = track
     publish_target(state_dir, current, result)
 
 

@@ -552,6 +552,18 @@ def newer_version(distro, previous, fixed):
     return subprocess.run(["dpkg", "--compare-versions", previous, "lt", fixed]).returncode == 0
 
 
+def verified_active_patches(rows):
+    # The controller compares expected_active in the same order used for compilation.
+    ids, patches = [], []
+    for row in rows:
+        content = row["content"].encode()
+        expected = row["commit"] + "/" + hashlib.sha256(content).hexdigest()
+        require(expected == row.get("candidate_id"), "active candidate hash mismatch or missing legacy receipt")
+        ids.append(expected)
+        patches.append(content)
+    return ids, patches
+
+
 def process_release(action, plan, base, fixed, *, work, cache, fetch, paths, cves, title,
                     prior=None, parent=None, client=None, reviewed=None, monitor=None):
     distro = plan["distro"]
@@ -612,17 +624,12 @@ def process_release(action, plan, base, fixed, *, work, cache, fetch, paths, cve
     require(title, "reviewed title required")
     path = "/api/builder/kernels/" + inputs["proof"]["track"]
     known = client.request(path + "/known")
-    active_rows=known.get("active_patches") or []
-    if candidate_id in (known.get("commits") or []) or fixed["revision"] in (known.get("commits") or []):
+    commits = known.get("commits") or []
+    if candidate_id in commits or fixed["revision"] in commits:
         return
-    active_ids=[]
-    for row in active_rows:
-        expected=row["commit"]+"/"+hashlib.sha256(row["content"].encode()).hexdigest()
-        require(expected==row.get("candidate_id"), "active candidate hash mismatch or missing legacy receipt")
-        active_ids.append(expected)
+    active_ids, active = verified_active_patches(known.get("active_patches") or [])
     if parent_id:
         require(parent_id in active_ids, "parent is no longer active")
-    active = [p["content"].encode() for p in active_rows]
     trial = work / "trial"
     with monitor.compiler(trial, title) if monitor else nullcontext():
         compile_module(plan, inputs, 1, active + [patch.encode()], trial)
@@ -772,6 +779,46 @@ def check_upstream_release(client, plan, base_proof, cache, work, monitor=None):
     return False
 
 
+def auto_candidate_patches(plan, base_tree, fixed, fixed_tree, latest_by_path, prev_trees, work, cache):
+    changed_c = [
+        str(rel) for status, rel in changed_sources(base_tree, fixed_tree)
+        if status in ("modified", "added") and rel.suffix == ".c"
+        and (not str(rel).startswith("arch/") or str(rel).startswith("arch/x86/"))
+    ]
+    for index, rel in enumerate(changed_c):
+        parent_id = ""
+        start_tree = base_tree
+        if rel in latest_by_path:
+            parent_id, prev_fixed = latest_by_path[rel]
+            if not prev_fixed or not newer_version(plan["distro"], prev_fixed["version"], fixed["version"]):
+                continue
+            try:
+                git(plan, "merge-base", "--is-ancestor", prev_fixed["revision"], fixed["revision"])
+            except subprocess.SubprocessError:
+                continue
+            prev_rev = prev_fixed["revision"]
+            if prev_rev not in prev_trees:
+                prev_plan = reviewed_plan(plan, prev_fixed)
+                prev_tree, _ = prepare(prev_plan, work / f"prev-{prev_rev[:12]}", cache, True, source_only=True)
+                prev_trees[prev_rev] = prev_tree
+            start_tree = prev_trees[prev_rev]
+        try:
+            patch = candidate(start_tree, fixed_tree, [rel])
+        except ValueError:
+            continue
+        yield index, rel, parent_id, patch
+
+
+def trial_auto_candidate(plan, inputs, patches, trial, version, rel, monitor):
+    try:
+        with monitor.compiler(trial, f"{version} {rel}") if monitor else nullcontext():
+            compile_module(plan, inputs, 1, patches, trial)
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        say(monitor, f"[auto-discover] {version} {rel} 시험 빌드 건너뜀: {short_error(err)}")
+        return str(err)[:400]
+    return None
+
+
 def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=None, monitor=None):
     """공식 서명 릴리스에서 새 커널 수정(.c)을 자동 탐색·시험 컴파일해 컨트롤러에 자동 핀 등록합니다."""
     _fetch_packaging_git(plan)
@@ -788,17 +835,11 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
     known = client.request(api_base + "/known") or {}
     known_commits = set(known.get("commits") or [])
     active_rows = known.get("active_patches") or []
-    active_ids = []
-    active_bytes = []
+    active_ids, active_bytes = verified_active_patches(active_rows)
     latest_by_path = {}
     for row in active_rows:
-        content = row["content"]
-        cid = row["commit"] + "/" + hashlib.sha256(content.encode()).hexdigest()
-        require(cid == row.get("candidate_id"), "active candidate hash mismatch")
-        active_ids.append(cid)
-        active_bytes.append(content.encode())
-        for rel in _patch_paths(content):
-            latest_by_path[rel] = (cid, row.get("fixed_release"))
+        for rel in _patch_paths(row["content"]):
+            latest_by_path[rel] = (row["candidate_id"], row.get("fixed_release"))
 
     tried = _load_auto_tried(state_path)
     base_inputs = None
@@ -818,43 +859,17 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
                 say(monitor, f"[auto-discover] {fixed['version']} 소스 준비 건너뜀: {err}")
                 continue
             fixed_receipt = {**fixed_proof, "abi": fixed["abi"], "version": fixed["version"]}
-            changed_c = [
-                str(rel) for status, rel in changed_sources(base_inputs["source"], fixed_tree)
-                if status in ("modified", "added") and rel.suffix == ".c"
-                and (not str(rel).startswith("arch/") or str(rel).startswith("arch/x86/"))
-            ]
-            for cidx, rel in enumerate(changed_c):
-                parent_id = ""
-                start_tree = base_inputs["source"]
-                if rel in latest_by_path:
-                    parent_id, prev_fixed = latest_by_path[rel]
-                    if not prev_fixed or not newer_version(plan["distro"], prev_fixed["version"], fixed["version"]):
-                        continue
-                    try:
-                        git(plan, "merge-base", "--is-ancestor", prev_fixed["revision"], fixed["revision"])
-                    except subprocess.SubprocessError:
-                        continue
-                    prev_rev = prev_fixed["revision"]
-                    if prev_rev not in prev_trees:
-                        prev_plan = reviewed_plan(plan, prev_fixed)
-                        prev_tree, _ = prepare(prev_plan, work / f"prev-{prev_rev[:12]}", cache, True, source_only=True)
-                        prev_trees[prev_rev] = prev_tree
-                    start_tree = prev_trees[prev_rev]
-                try:
-                    patch = candidate(start_tree, fixed_tree, [rel])
-                except ValueError:
-                    continue
+            candidates = auto_candidate_patches(plan, base_inputs["source"], fixed, fixed_tree,
+                                                latest_by_path, prev_trees, work, cache)
+            for index, rel, parent_id, patch in candidates:
                 checksum = hashlib.sha256(patch.encode()).hexdigest()
                 candidate_id = fixed["revision"] + "/" + checksum
                 if candidate_id in known_commits or candidate_id in tried:
                     continue
-                try:
-                    trial = scratch / f"trial-{cidx}"
-                    with monitor.compiler(trial, f"{fixed['version']} {rel}") if monitor else nullcontext():
-                        compile_module(plan, base_inputs, 1, active_bytes + [patch.encode()], trial)
-                except (OSError, ValueError, subprocess.SubprocessError) as err:
-                    say(monitor, f"[auto-discover] {fixed['version']} {rel} 시험 빌드 건너뜀: {short_error(err)}")
-                    tried[candidate_id] = str(err)[:400]
+                failure = trial_auto_candidate(plan, base_inputs, active_bytes + [patch.encode()],
+                                               scratch / f"trial-{index}", fixed["version"], rel, monitor)
+                if failure is not None:
+                    tried[candidate_id] = failure
                     _save_auto_tried(state_path, tried)
                     continue
                 added = dict(

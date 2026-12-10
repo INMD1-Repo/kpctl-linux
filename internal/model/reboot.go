@@ -43,16 +43,22 @@ func NewerNativeABI(current, target string) bool {
 	if d == "" || d != td || r != tr || d == "debian" && r == "13" {
 		return false
 	}
-	numeric := func(a, b string) int {
-		return slices.CompareFunc(abiDigits.FindAllString(a, -1), abiDigits.FindAllString(b, -1), func(x, y string) int {
-			x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
-			if len(x) != len(y) {
-				return cmp.Compare(len(x), len(y))
-			}
-			return strings.Compare(x, y)
-		})
+	return compareABINumbers(target, current) > 0
+}
+
+// compareABINumbers 는 두 ABI 이름의 숫자 묶음을 앞에서부터 차례로 비교합니다 (-1, 0, 1).
+// 예: 6.1.0-28-amd64 의 숫자 묶음은 [6 1 0 28 64] 입니다.
+func compareABINumbers(a, b string) int {
+	return slices.CompareFunc(abiDigits.FindAllString(a, -1), abiDigits.FindAllString(b, -1), compareDecimal)
+}
+
+// compareDecimal 은 길이 제한 없는 10진수 문자열을 숫자 크기로 비교합니다 (앞의 0 무시).
+func compareDecimal(x, y string) int {
+	x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
+	if len(x) != len(y) {
+		return cmp.Compare(len(x), len(y))
 	}
-	return numeric(target, current) > 0
+	return strings.Compare(x, y)
 }
 
 // MatchesBoot는 재부팅 후 보고된 커널이 승인된 패키지 또는 배포 트랙에 해당하는지 확인합니다.
@@ -84,5 +90,16 @@ func ValidBootTarget(current string, t *BootTarget) bool {
 	} else if !NewerGAKernel(current, t.Kernel) || !strings.HasPrefix(t.PackageVersion, KernelABI(t.Kernel)+".") {
 		return false
 	}
-	return t.EntrySHA256 == "" && t.FallbackSHA256 == "" && regexp.MustCompile(`^gnulinux-advanced-[a-fA-F0-9-]+>gnulinux-`+regexp.QuoteMeta(t.Kernel)+`-advanced-[a-fA-F0-9-]+$`).MatchString(t.Entry) && regexp.MustCompile(`^gnulinux-advanced-[a-fA-F0-9-]+>gnulinux-`+regexp.QuoteMeta(current)+`-advanced-[a-fA-F0-9-]+$`).MatchString(t.FallbackEntry)
+	if t.EntrySHA256 != "" || t.FallbackSHA256 != "" {
+		return false
+	}
+	// 새 커널로 부팅하고, 실패하면 지금 커널로 돌아갈 항목이어야 합니다.
+	return grubEntryMatches(t.Entry, t.Kernel) && grubEntryMatches(t.FallbackEntry, current)
+}
+
+// grubEntryMatches 는 GRUB 항목 ID 가 "고급 옵션" 메뉴 안의 해당 커널 항목인지 봅니다.
+// 예: gnulinux-advanced-<uuid>>gnulinux-6.8.0-50-generic-advanced-<uuid>
+func grubEntryMatches(entry, kernel string) bool {
+	pattern := `^gnulinux-advanced-[a-fA-F0-9-]+>gnulinux-` + regexp.QuoteMeta(kernel) + `-advanced-[a-fA-F0-9-]+$`
+	return regexp.MustCompile(pattern).MatchString(entry)
 }

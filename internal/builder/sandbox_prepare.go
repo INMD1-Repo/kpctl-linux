@@ -83,9 +83,7 @@ func (b *Builder) ensureSandboxProfile(k KernelConfig) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.Helper, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 30 * time.Second
+	signalProcessGroup(cmd, syscall.SIGTERM, 30*time.Second) // 도우미가 컨테이너를 정리할 시간을 줌
 	profilePath := s.Profile
 	if s.ProfilesDir != "" {
 		// Same deterministic path as the pure selector, including an absent file.

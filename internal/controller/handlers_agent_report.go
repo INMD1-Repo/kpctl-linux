@@ -18,8 +18,7 @@ type hostReportChanges struct {
 // POST /api/agent/report — 상태 보고. 응답으로 "있어야 할 패치 버전"과 재부팅 지시를 돌려줌
 func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID string) {
 	var req model.ReportRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	var changes hostReportChanges

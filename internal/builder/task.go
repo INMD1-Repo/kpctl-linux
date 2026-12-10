@@ -15,7 +15,7 @@ func (b *Builder) resolveTaskKernel(task model.BuildTask) (KernelConfig, error) 
 	info := task.KernelInfo
 	if info != nil {
 		if err := info.Validate(task.Job.Kernel); err != nil {
-			return KernelConfig{}, fmt.Errorf("%w: %v", errBuildEnv, err)
+			return KernelConfig{}, buildEnvError(err)
 		}
 	}
 	if err := b.checkTaskKernelWindow(task.Job.Kernel); err != nil {
@@ -95,7 +95,7 @@ func (b *Builder) prepareConfiguredInputs(k KernelConfig) error {
 		return fmt.Errorf("%w: 컨트롤러 입력 전달에는 정확한 Ubuntu 기준 태그가 필요합니다 (%s)", errBuildEnv, k.Kernel)
 	}
 	if err := b.installDebug(k.Kernel, version); err != nil {
-		return fmt.Errorf("%w: %v", errBuildEnv, err)
+		return buildEnvError(err)
 	}
 	return nil
 }

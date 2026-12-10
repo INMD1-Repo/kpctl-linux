@@ -11,41 +11,28 @@ package builder
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
 // ExitRestartForUpdate 는 새 실행 파일을 받아 두고 재시작을 요청할 때의 종료 코드입니다.
 const ExitRestartForUpdate = 75
 
-func fileSHA256(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return ""
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
+// selfSHA256 은 지금 실행 중인 파일의 sha256 입니다. 읽지 못하면 "" (자동 업데이트 끔).
 func selfSHA256() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return ""
 	}
-	return fileSHA256(exe)
+	sum, _ := fsutil.SHA256File(exe) // 실패하면 ""
+	return sum
 }
 
 // updatePath 는 새 실행 파일을 둘 곳입니다. 자동 업데이트를 할 수 없으면 "".
@@ -90,7 +77,7 @@ func (b *Builder) fetchUpdate(dest, want string) error {
 	if err := b.c.Download("/api/builder/binary", tmp); err != nil {
 		return fmt.Errorf("받기 실패: %w", err)
 	}
-	if got := fileSHA256(tmp); got != want {
+	if got, _ := fsutil.SHA256File(tmp); got != want {
 		return fmt.Errorf("sha256 불일치: 받은 파일 %s, 컨트롤러 %s", short(got), short(want))
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {

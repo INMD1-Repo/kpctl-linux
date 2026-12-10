@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"kpctl/internal/fsutil"
 )
 
 const hookMarker = "# kpctl-auto-update-hook"
@@ -90,7 +92,10 @@ func InstallHook(repoDir string) (string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return p, err
 	}
-	if err := atomicWriteFile(p, []byte(postMergeHookScript), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return p, err
+	}
+	if err := fsutil.WriteFileAtomic(p, []byte(postMergeHookScript), 0o755); err != nil {
 		return p, err
 	}
 	// 저장소가 일반 사용자 소유이면 훅 파일 소유권도 맞춤

@@ -37,6 +37,47 @@
 #   /etc/kpctl/controller.json    컨트롤러 설정
 #   /etc/kpctl/kpctl.env          kpctl 기본값 (sudo kpctl ... 만으로 동작)
 #   (-N 일 때) /etc/kpctl/dnsmasq.conf, /etc/kpctl/dhcp-hosts, kpctl-dnsmasq 서비스
+
+validate_dns_config() {
+  local diagnostic
+  command -v dnsmasq >/dev/null 2>&1 || return 0
+  # Some versions print "syntax check OK" to stderr. Show diagnostics only on failure.
+  if ! diagnostic=$(dnsmasq --test --conf-file="$1" 2>&1 >/dev/null); then
+    printf '%s\n' "$diagnostic" >&2
+    return 1
+  fi
+}
+
+update_dns_host_record() (
+  local live name=$2 ip=$3 backup staged
+  live=$(realpath -- "$1")
+  backup="$1.bak-$(date +%Y%m%d%H%M%S)"
+  cp -p -- "$live" "$backup"
+  staged=$(mktemp -- "${live}.XXXXXXXX.new")
+  trap 'rm -f -- "$staged"' EXIT
+  # 같은 이름의 host-record 가 있으면 그 줄을 바꾸고(여러 줄이면 하나로), 없으면 마지막 host-record 뒤(없으면 끝)에 넣음
+  awk -v key="host-record=$name" -v want="host-record=$name,$ip" '
+    { line[NR] = $0; split($0, f, ","); if (f[1] == key) { hit[NR] = 1; nhit++ } if ($0 ~ /^host-record=/) last = NR }
+    END {
+      found = nhit > 0; done = 0
+      for (i = 1; i <= NR; i++) {
+        if (hit[i]) { if (!done) print want; done = 1; continue }
+        print line[i]
+        if (!found && i == last) { print want; done = 1 }
+      }
+      if (!done) print want
+    }' "$backup" > "$staged"
+  if ! validate_dns_config "$staged"; then
+    echo "!! 관리망 DNS 에 $name 을 넣으니 dnsmasq 설정 오류가 나서 기존 설정을 유지합니다 ($backup)" >&2
+    exit 1
+  fi
+  chown --reference="$live" -- "$staged"
+  chmod --reference="$live" -- "$staged"
+  mv -fT -- "$staged" "$live"
+  echo "  관리망 DNS: host-record=$name,$ip 로 맞춤 (이전 파일: $backup)"
+)
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 set -euo pipefail
 
 NAME="" IP="" SSH_USER="root" PORT=8443 START=1
@@ -392,11 +433,6 @@ EOF
   else
     echo "  있음 (그대로 사용. 컨트롤러 이름 줄만 아래에서 맞춤. 다른 값은 직접 고친 뒤 systemctl restart kpctl-dnsmasq): $ETC/dnsmasq.conf"
   fi
-  dnsmasq --test --conf-file="$ETC/dnsmasq.conf" >/dev/null 2>&1 \
-    || { dnsmasq --test --conf-file="$ETC/dnsmasq.conf"; echo "!! dnsmasq 설정 오류"; exit 1; }
-  if [ -f "$HERE/kpctl-dnsmasq.service" ]; then
-    install -m 0644 "$HERE/kpctl-dnsmasq.service" /etc/systemd/system/
-  fi
 fi
 
 # 관리망 DNS 에 컨트롤러 이름 맞추기
@@ -406,28 +442,13 @@ fi
 # 옛 이름의 host-record 는 그 이름을 쓰는 빌드 서버가 있을 수 있어 지우지 않습니다.
 DNSMASQ_CHANGED=0
 if [ -n "$IP" ] && [ -s "$ETC/dnsmasq.conf" ] && ! grep -qxF "host-record=$NAME,$IP" "$ETC/dnsmasq.conf"; then
-  CONF_BAK="$ETC/dnsmasq.conf.bak-$(date +%Y%m%d%H%M%S)"
-  cp -p "$ETC/dnsmasq.conf" "$CONF_BAK"
-  # 같은 이름의 host-record 가 있으면 그 줄을 바꾸고(여러 줄이면 하나로), 없으면 마지막 host-record 뒤(없으면 끝)에 넣음
-  awk -v key="host-record=$NAME" -v want="host-record=$NAME,$IP" '
-    { line[NR] = $0; split($0, f, ","); if (f[1] == key) { hit[NR] = 1; nhit++ } if ($0 ~ /^host-record=/) last = NR }
-    END {
-      found = nhit > 0; done = 0
-      for (i = 1; i <= NR; i++) {
-        if (hit[i]) { if (!done) print want; done = 1; continue }
-        print line[i]
-        if (!found && i == last) { print want; done = 1 }
-      }
-      if (!done) print want
-    }' "$CONF_BAK" > "$ETC/dnsmasq.conf.new"
-  cat "$ETC/dnsmasq.conf.new" > "$ETC/dnsmasq.conf" && rm -f "$ETC/dnsmasq.conf.new"   # 덮어쓰기: 권한·소유자 유지
-  if command -v dnsmasq >/dev/null && ! dnsmasq --test --conf-file="$ETC/dnsmasq.conf" >/dev/null 2>&1; then
-    dnsmasq --test --conf-file="$ETC/dnsmasq.conf"
-    cat "$CONF_BAK" > "$ETC/dnsmasq.conf"
-    echo "!! 관리망 DNS 에 $NAME 을 넣으니 dnsmasq 설정 오류가 나서 되돌렸습니다 ($CONF_BAK)"; exit 1
-  fi
+  update_dns_host_record "$ETC/dnsmasq.conf" "$NAME" "$IP"
   DNSMASQ_CHANGED=1
-  echo "  관리망 DNS: host-record=$NAME,$IP 로 맞춤 (이전 파일: $CONF_BAK)"
+elif [ -n "$NIC" ]; then
+  validate_dns_config "$ETC/dnsmasq.conf" || { echo "!! dnsmasq 설정 오류" >&2; exit 1; }
+fi
+if [ -n "$NIC" ] && [ -f "$HERE/kpctl-dnsmasq.service" ]; then
+  install -m 0644 "$HERE/kpctl-dnsmasq.service" /etc/systemd/system/
 fi
 
 # 컨트롤러 자신은 관리망 dnsmasq 에 묻지 않으므로 이름을 /etc/hosts 에 고정합니다. cloud-init(manage_etc_hosts)이

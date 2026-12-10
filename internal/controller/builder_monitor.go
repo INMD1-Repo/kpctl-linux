@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -40,23 +41,9 @@ func (s *Server) liveLogFile(id int) string {
 	return filepath.Join(s.cfg.DataDir, "logs", fmt.Sprintf("job-%d.live.log", id))
 }
 
+// saveLiveLog 는 빌드 로그를 원자적으로 바꿔 씁니다. 하트비트마다 덮어쓰는 파일이라 fsync 는 생략합니다.
 func saveLiveLog(path, content string) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".live-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err = f.Chmod(0o640); err == nil {
-		_, err = f.WriteString(content)
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
+	return fsutil.WriteFileAtomicNoSync(path, []byte(content), 0o640)
 }
 
 func (s *Server) handleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) {
@@ -64,8 +51,7 @@ func (s *Server) handleBuilderHeartbeat(w http.ResponseWriter, r *http.Request) 
 	// decoded logs separately so a full valid tail still fits on the wire.
 	r.Body = http.MaxBytesReader(w, r.Body, 12*model.BuilderLogLimit+65536)
 	var req model.BuilderHeartbeatRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	if reason := model.KernelBuildBlock(req.NativeTrack); reason != "" {

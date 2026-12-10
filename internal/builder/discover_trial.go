@@ -42,7 +42,7 @@ func (b *Builder) trialBuildPatches(k KernelConfig, sha, content string, prerequ
 		}
 	}()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return "", fmt.Errorf("%w: %v", errBuildEnv, err)
+		return "", buildEnvError(err)
 	}
 	// 묶음을 커밋 단위로 풀고, 기존 패치와 겹치는 선행 커밋은 한 번만 남겨 이력 순서로 적용합니다 (patch_units.go).
 	var labels, contents []string
@@ -54,7 +54,7 @@ func (b *Builder) trialBuildPatches(k KernelConfig, sha, content string, prerequ
 	contents = append(contents, content)
 	files, werr := writePatchUnits(dir, flattenPatches(k.GitDir, labels, contents))
 	if werr != nil {
-		return "", fmt.Errorf("%w: %v", errBuildEnv, werr)
+		return "", buildEnvError(werr)
 	}
 	var out buildOutput
 	var err error

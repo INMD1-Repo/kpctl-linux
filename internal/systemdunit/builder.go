@@ -1,32 +1,13 @@
-// 이 파일: 기존 빌더 서비스 계정을 검증하고 갱신할 유닛 파일에 반영합니다.
-package remote
+// 이 파일: Ubuntu·Debian 빌더 서비스 템플릿에 설치된 계정을 반영합니다.
+package systemdunit
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 )
 
-var unitAccountName = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
-
-func validateUnitAccount(user, group string) (string, string, error) {
-	if user == "" {
-		user = "kpbuild"
-	}
-	if group == "" {
-		group = user
-	}
-	if !unitAccountName.MatchString(user) || user == "root" {
-		return "", "", fmt.Errorf("잘못된 서비스 사용자 %q", user)
-	}
-	if !unitAccountName.MatchString(group) || group == "root" {
-		return "", "", fmt.Errorf("잘못된 서비스 그룹 %q", group)
-	}
-	return user, group, nil
-}
-
-// renderRemoteUbuntuBuilderUnit은 기존 서비스 계정을 실행 사용자와 소유권 검사 양쪽에 반영합니다.
-func renderRemoteUbuntuBuilderUnit(tmpl []byte, user, group string) ([]byte, error) {
+// UbuntuBuilder는 기존 서비스 계정을 실행 사용자와 소유권 검사 양쪽에 반영합니다.
+func UbuntuBuilder(tmpl []byte, user, group string) ([]byte, error) {
 	lines := strings.Split(string(tmpl), "\n")
 	userOK, ownerOK := false, false
 	for i, line := range lines {
@@ -52,7 +33,8 @@ func renderRemoteUbuntuBuilderUnit(tmpl []byte, user, group string) ([]byte, err
 	return []byte(strings.Join(lines, "\n")), nil
 }
 
-func renderRemoteNativeBuilderUnit(tmpl []byte, user, group string) ([]byte, error) {
+// NativeBuilder는 네이티브 빌더 서비스의 사용자와 그룹을 지정합니다.
+func NativeBuilder(tmpl []byte, user, group string) ([]byte, error) {
 	lines := strings.Split(string(tmpl), "\n")
 	userOK := false
 	for i, line := range lines {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"kpctl/internal/client"
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -35,10 +36,10 @@ func rebootAgentFixture(t *testing.T) (*Agent, *model.RebootApproval, string, *i
 	for path, value := range map[string]string{filepath.Join(a.cfg.BootDir, "vmlinuz-"+target.Kernel): "new-image", filepath.Join(a.cfg.BootDir, "initrd.img-"+target.Kernel): "new-initrd", filepath.Join(a.cfg.BootDir, "config-"+target.Kernel): "config", a.cfg.GrubConfig: `set default="${saved_entry}" ${next_entry} 'gnulinux-advanced-abc' 'gnulinux-6.8.0-86-generic-advanced-abc'`} {
 		writeTestFile(t, path, value)
 	}
-	target.ImageSHA256, _ = fileSHA256(filepath.Join(a.cfg.BootDir, "vmlinuz-"+target.Kernel))
-	target.InitrdSHA256, _ = fileSHA256(filepath.Join(a.cfg.BootDir, "initrd.img-"+target.Kernel))
-	target.ConfigSHA256, _ = fileSHA256(filepath.Join(a.cfg.BootDir, "config-"+target.Kernel))
-	target.GrubSHA256, _ = fileSHA256(a.cfg.GrubConfig)
+	target.ImageSHA256, _ = fsutil.SHA256File(filepath.Join(a.cfg.BootDir, "vmlinuz-"+target.Kernel))
+	target.InitrdSHA256, _ = fsutil.SHA256File(filepath.Join(a.cfg.BootDir, "initrd.img-"+target.Kernel))
+	target.ConfigSHA256, _ = fsutil.SHA256File(filepath.Join(a.cfg.BootDir, "config-"+target.Kernel))
+	target.GrubSHA256, _ = fsutil.SHA256File(a.cfg.GrubConfig)
 	target.ID = model.BootTargetID(target)
 	data, _ := json.Marshal(target)
 	writeTestFile(t, a.cfg.BootTargetPath, string(data))

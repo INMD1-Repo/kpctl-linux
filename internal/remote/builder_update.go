@@ -9,11 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
-)
 
-var builderUpdateTempDir = regexp.MustCompile(`^/tmp/kpctl-builder-update\.[A-Za-z0-9]+$`)
+	"kpctl/internal/systemdunit"
+)
 
 // BuilderUpdateOptions 는 원격 빌드 서버 업데이트 옵션입니다.
 type BuilderUpdateOptions struct {
@@ -63,18 +62,12 @@ func (s *Session) UpdateBuilder(bundles *BuilderBundles, opts BuilderUpdateOptio
 	}
 
 	s.step("임시 디렉터리 준비")
-	out, err := s.run("mktemp -d /tmp/kpctl-builder-update.XXXXXX", "")
+	dir, err := s.makeRemoteTempDir("/tmp/kpctl-builder-update.")
 	if err != nil {
 		return nil, err
 	}
-	dir := strings.TrimSpace(out)
-	if !builderUpdateTempDir.MatchString(dir) {
-		return nil, fmt.Errorf("임시 디렉터리 이름이 이상합니다: %q", dir)
-	}
 	defer func() {
-		if _, cerr := s.run(s.sudo()+"rm -rf -- "+shq(dir), ""); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("임시 디렉터리 %s 삭제 실패: %w", dir, cerr))
-		}
+		err = errors.Join(err, s.removeRemoteTempDir(dir))
 	}()
 
 	var roles, flavors []string
@@ -128,17 +121,17 @@ type builderUpdateBundle struct {
 func prepareBuilderUpdateBundle(bundles *BuilderBundles, flavor, user, group string) (builderUpdateBundle, error) {
 	update := builderUpdateBundle{flavor: flavor, role: "builder"}
 	unitName := "kpctl-builder.service"
-	render := renderRemoteUbuntuBuilderUnit
+	render := systemdunit.UbuntuBuilder
 	if flavor == FlavorDebian {
 		update.role = "native-builder"
 		unitName = "kpctl-native-builder.service"
-		render = renderRemoteNativeBuilderUnit
+		render = systemdunit.NativeBuilder
 	}
 	bundle, err := bundles.Flavor(flavor)
 	if err != nil {
 		return update, err
 	}
-	user, group, err = validateUnitAccount(user, group)
+	user, group, err = systemdunit.ValidateUnitAccount(user, group)
 	if err != nil {
 		return update, fmt.Errorf("기존 %s 계정 확인 실패: %w", unitName, err)
 	}

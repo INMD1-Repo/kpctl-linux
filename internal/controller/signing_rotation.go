@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -55,7 +56,7 @@ func (s *Server) existingPreviousSigningArtifact(previous *model.Job, key string
 	} else {
 		return "", fmt.Errorf("이전 누적 v%d에 키 %s 사본이 없어 교체·롤백 시험을 할 수 없습니다. 기존 키를 유지한 채 새 키 등록 후 누적본을 먼저 준비하세요", previous.Version, key)
 	}
-	actual, err := fileSHA256(path)
+	actual, err := fsutil.SHA256File(path)
 	if err != nil || actual != sum {
 		return "", fmt.Errorf("이전 누적본 SHA256 검증 실패: %v", err)
 	}
@@ -140,7 +141,7 @@ func (s *Server) publishSigningRotationsLocked(st *State, id int, rotations []si
 	if current == nil || current.Status != model.JobBuilt {
 		return nil, fail(http.StatusConflict, "키 교체를 게시할 현재 작업 상태가 바뀌었습니다")
 	}
-	currentOriginal, err := fileSHA256(s.unsignedArtifactFile(current.Kernel, current.ModuleName))
+	currentOriginal, err := fsutil.SHA256File(s.unsignedArtifactFile(current.Kernel, current.ModuleName))
 	if current.UnsignedSHA256 == "" || err != nil || currentOriginal != current.UnsignedSHA256 {
 		return nil, fmt.Errorf("현재 서명 전 원본 SHA256이 최종 승인 전에 바뀌었습니다")
 	}
@@ -223,7 +224,7 @@ func (s *Server) validateSigningRotation(st *State, current *model.Job, rotation
 			}
 		}
 	}
-	actual, err := fileSHA256(s.unsignedArtifactFile(rotation.Kernel, rotation.Module))
+	actual, err := fsutil.SHA256File(s.unsignedArtifactFile(rotation.Kernel, rotation.Module))
 	if err != nil || actual != rotation.UnsignedSHA256 {
 		return nil, fmt.Errorf("키 교체 게시 전에 이전 원본 SHA256이 바뀌었습니다")
 	}

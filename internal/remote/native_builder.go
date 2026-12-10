@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -128,18 +127,12 @@ func (s *Session) InstallNativeBuilder(b *Bundle, o NativeBuilderInstallOptions)
 		return fmt.Errorf("빌더 설정을 보내려면 16자 이상의 토큰이 필요합니다")
 	}
 	s.step("임시 디렉터리 만들기")
-	out, err := s.run("mktemp -d /tmp/kpctl-native-builder.XXXXXX", "")
+	dir, err := s.makeRemoteTempDir("/tmp/kpctl-native-builder.")
 	if err != nil {
 		return err
 	}
-	dir := strings.TrimSpace(out)
-	if !nativeTempDir.MatchString(dir) {
-		return fmt.Errorf("임시 디렉터리 이름이 이상합니다: %q", dir)
-	}
 	defer func() {
-		if _, cleanup := s.run(s.sudo()+"rm -rf -- "+shq(dir), ""); cleanup != nil {
-			err = errors.Join(err, fmt.Errorf("임시 디렉터리 %s 삭제 실패 (토큰 파일이 남아 있을 수 있음): %w", dir, cleanup))
-		}
+		err = errors.Join(err, s.removeRemoteTempDir(dir))
 	}()
 
 	s.step("네이티브 빌더 묶음 복사")
@@ -162,14 +155,14 @@ func (s *Session) configureNativeBuilder(dir string, o NativeBuilderInstallOptio
 		if _, err := s.run("mkdir -m 0700 "+shq(private), ""); err != nil {
 			return err
 		}
-		worker, token := shq(private+"/worker.json"), shq(private+"/token")
-		if _, err := s.run("umask 077; cat > "+worker, string(o.Worker)); err != nil {
+		worker, token := private+"/worker.json", private+"/token"
+		if err := s.writeRemoteSecret(worker, string(o.Worker)); err != nil {
 			return err
 		}
-		if _, err := s.run("umask 077; cat > "+token, o.Token); err != nil {
+		if err := s.writeRemoteSecret(token, o.Token); err != nil {
 			return err
 		}
-		cmd += " --worker " + worker + " --token-file " + token
+		cmd += " --worker " + shq(worker) + " --token-file " + shq(token)
 	}
 	if o.CAFile != "" {
 		if _, err := s.run("mkdir -m 0700 "+shq(dir+"/ca"), ""); err != nil {
@@ -208,8 +201,6 @@ func (s *Session) configureNativeBuilder(dir string, o NativeBuilderInstallOptio
 	}
 	return nil
 }
-
-var nativeTempDir = regexp.MustCompile(`^/tmp/kpctl-native-builder\.[a-zA-Z0-9]{6}$`)
 
 const fetchNativeProofsScript = `python3 -I - <<'PY'
 import json

@@ -162,19 +162,12 @@ type BuilderInstallOptions struct {
 // 설치 스크립트의 "■" 단계 줄은 OnStep 으로 바로 보여 줍니다 (커널 git·이미지 준비로 오래 걸리므로).
 func (s *Session) InstallBuilder(b *Bundle, o BuilderInstallOptions) (err error) {
 	s.step("임시 디렉터리 만들기")
-	out, err := s.run("mktemp -d /tmp/kpctl-builder.XXXXXX", "")
+	dir, err := s.makeRemoteTempDir("/tmp/kpctl-builder.")
 	if err != nil {
 		return err
 	}
-	dir := strings.TrimSpace(out)
-	if !strings.HasPrefix(dir, "/tmp/kpctl-builder.") {
-		return fmt.Errorf("임시 디렉터리 이름이 이상합니다: %q", dir)
-	}
 	defer func() {
-		// 성공하든 실패하든 임시 파일(토큰이 든 설정 포함)은 지움
-		if _, cerr := s.run(s.sudo()+"rm -rf "+shq(dir), ""); cerr != nil {
-			err = errors.Join(err, fmt.Errorf("임시 디렉터리 %s 삭제 실패 (토큰이 든 설정이 남아 있을 수 있음): %w", dir, cerr))
-		}
+		err = errors.Join(err, s.removeRemoteTempDir(dir))
 	}()
 
 	s.step("빌더 묶음 복사")
@@ -210,7 +203,7 @@ func (s *Session) InstallBuilder(b *Bundle, o BuilderInstallOptions) (err error)
 	if len(o.Config) > 0 {
 		s.step("빌더 설정 전달 (컨트롤러 주소·빌더 토큰)")
 		config = dir + "/builder.json"
-		if _, err := s.run("umask 077; cat > "+shq(config), string(o.Config)); err != nil {
+		if err := s.writeRemoteSecret(config, string(o.Config)); err != nil {
 			return err
 		}
 	}

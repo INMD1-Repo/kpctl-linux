@@ -71,8 +71,7 @@ func (s *Server) builderBinarySHA() (string, int64) {
 // POST /api/builder/update
 func (s *Server) handleBuilderUpdate(w http.ResponseWriter, r *http.Request) {
 	var req model.BuilderUpdateRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	sum, size := s.builderBinarySHA()

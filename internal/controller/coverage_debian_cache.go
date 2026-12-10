@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"kpctl/internal/fsutil"
 )
 
 type debianCoverageCache struct {
@@ -134,27 +136,13 @@ func writeDebianCache(path string, feed *debianInventory) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".debian-linux-*.gz")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	z := gzip.NewWriter(f)
-	if err := json.NewEncoder(z).Encode(feed); err != nil {
-		return err
-	}
-	if err := z.Close(); err != nil {
-		return err
-	}
-	if err := f.Chmod(0o640); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	// 압축한 내용을 메모리에 모으지 않고 임시 파일에 바로 흘려 씁니다.
+	return fsutil.WriteStreamAtomic(path, 0o640, func(w io.Writer) error {
+		z := gzip.NewWriter(w)
+		if err := json.NewEncoder(z).Encode(feed); err != nil {
+			_ = z.Close()
+			return err
+		}
+		return z.Close() // gzip 꼬리(checksum)까지 써야 완전한 파일입니다.
+	})
 }

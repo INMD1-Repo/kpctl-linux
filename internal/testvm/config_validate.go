@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+var sshUserPattern = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*\$?$`)
+
 const (
 	minMemoryMiB = 128
 	maxTCPPort   = 65535
@@ -67,7 +69,7 @@ func (c *Config) validateRuntime() error {
 	if err1 != nil || err2 != nil || lo < 1 || hi > maxTCPPort || hi < lo {
 		return fmt.Errorf("test_vm.port_range must be within 1-65535")
 	}
-	if !regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_-]*\$?$`).MatchString(c.SSHUser) {
+	if !sshUserPattern.MatchString(c.SSHUser) {
 		return fmt.Errorf("test_vm.ssh_user is invalid")
 	}
 	return nil

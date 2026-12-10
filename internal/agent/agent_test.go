@@ -463,7 +463,7 @@ func TestFailedUnloadPreservesInstalledModule(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if err := a.removeOurModules(""); err == nil {
+	if err := a.removeOurModules("", a.ourLoadedModules()); err == nil {
 		t.Fatal("unload 실패를 보고해야 함")
 	}
 	if len(a.st.Installed) != 1 || !a.moduleLoaded(old) {

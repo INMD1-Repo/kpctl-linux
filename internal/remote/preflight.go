@@ -81,6 +81,7 @@ func preflightFacts(out string) Facts {
 		NativeBuilderConfig: kv["nativebuilderconfig"],
 		Virt:                kv["virt"],
 		NameResolves:        kv["nameresolves"],
+		NameIP:              kv["nameip"],
 		ControllerIP:        kv["controllerip"],
 		ViaIP:               kv["viaip"],
 		Container:           kv["container"],
@@ -117,7 +118,7 @@ func installationChecks(f Facts, o PreflightOptions) (problems, warnings []strin
 		case f.Controller == "nocurl":
 			warnings = append(warnings, "curl 이 없어 컨트롤러 접속을 미리 확인하지 못했습니다")
 		case f.HostsEntry(o.ControllerURL) != "":
-			warnings = append(warnings, fmt.Sprintf("호스트가 컨트롤러 이름을 찾지 못해 /etc/hosts 에 '%s' 를 추가합니다 (SSH 로 접속한 주소로 접속 확인함)", f.HostsEntry(o.ControllerURL)))
+			warnings = append(warnings, fmt.Sprintf("호스트가 컨트롤러 이름으로 접속하지 못해 /etc/hosts 에 '%s' 를 추가합니다 (SSH 로 접속한 주소로 접속 확인함)", f.HostsEntry(o.ControllerURL)))
 		default:
 			problems = append(problems, controllerProblem(o.ControllerURL, f))
 		}

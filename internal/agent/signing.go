@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -83,20 +84,10 @@ func (a *Agent) certFile(cert model.SigningCert) (string, error) {
 	if data, err := os.ReadFile(path); err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) == cert.SHA256 {
 		return path, nil
 	}
-	file, err := os.CreateTemp(dir, ".cert-*")
-	if err != nil {
+	if err := fsutil.WriteFileAtomic(path, cert.DER, 0o600); err != nil {
 		return "", err
 	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(cert.DER)
-	closeErr := file.Close()
-	if writeErr != nil {
-		return "", writeErr
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	return path, os.Rename(file.Name(), path)
+	return path, nil
 }
 
 // enrollmentStatus는 각 공개 인증서의 등록 결과를 모아 서명 정책에 필요한 상태를 보고합니다.

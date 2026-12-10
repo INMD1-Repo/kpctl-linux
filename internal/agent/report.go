@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -50,7 +51,7 @@ func (a *Agent) report() (model.ReportResponse, error) {
 	enrolled, pending, listEmpty, certWarning := a.enrollmentStatus(security)
 	var moduleSHA string
 	if a.st.Version != 0 && a.st.ModuleName != "" {
-		moduleSHA, _ = fileSHA256(a.installedModulePath(a.st.ModuleName))
+		moduleSHA, _ = fsutil.SHA256File(a.installedModulePath(a.st.ModuleName))
 	}
 	warnings := []string{security.warning(), certWarning, a.securityWarning}
 	var securityWarnings []string

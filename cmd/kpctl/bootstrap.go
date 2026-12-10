@@ -41,7 +41,7 @@ func cmdBootstrap(c *client.Client, args []string) error {
 	cloudInit := fs.Bool("cloud-init", false, "cloud-init 설정(#cloud-config) 으로 출력")
 	controllerURL := fs.String("controller-url", os.Getenv("KPCTL_URL"), "VM 이 접속할 컨트롤러 주소 (기본: KPCTL_URL)")
 	caFile := fs.String("ca", os.Getenv("KPCTL_CA"), "컨트롤러 CA 인증서 파일 (기본: KPCTL_CA)")
-	controllerIP := fs.String("controller-ip", os.Getenv("KPCTL_SSH_FROM"), "컨트롤러 이름이 VM 에서 안 풀릴 때 /etc/hosts 에 넣을 IP (기본: KPCTL_SSH_FROM)")
+	controllerIP := fs.String("controller-ip", os.Getenv("KPCTL_SSH_FROM"), "등록할 때 /etc/hosts 에 고정할 컨트롤러 IP (기본: KPCTL_SSH_FROM, 없으면 VM 에서 이름이 풀리는 주소)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -110,6 +110,11 @@ func bootstrapScript(controllerURL, token, ca, controllerIP string) (string, err
 	if err != nil {
 		return "", err
 	}
+	// URL 이 IP 면 /etc/hosts 에 고정할 이름이 없습니다.
+	pinName := u.Hostname()
+	if net.ParseIP(pinName) != nil {
+		pinName = ""
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, `#!/bin/bash
 # kpctl 자동 등록 (kpctl bootstrap 이 생성). 등록 토큰이 들어 있으니 비밀번호처럼 다루세요.
@@ -138,7 +143,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 cat > "$W/token" <<'KPCTL_EOF'
 %s
 KPCTL_EOF
-`, controllerURL, u.Hostname(), controllerIP, token)
+`, controllerURL, pinName, controllerIP, token)
 
 	if ca != "" {
 		fmt.Fprintf(&b, "cat > \"$W/ca.crt\" <<'KPCTL_EOF'\n%s\nKPCTL_EOF\nCURL_CA=(--cacert \"$W/ca.crt\")\nINSTALL_CA=(\"$W/ca.crt\")\n",
@@ -149,10 +154,19 @@ KPCTL_EOF
 
 	b.WriteString(remote.PinHostsFunc)
 	b.WriteString(`
-# 관리망 DNS 를 쓰지 않는 VM 도 컨트롤러를 찾을 수 있도록 (cloud-init 이 /etc/hosts 를 다시 써도 남게)
-if [ -n "$IP" ] && ! getent hosts "$HOST" >/dev/null; then
-  kpctl_pin_host "$IP" "$HOST"
-  echo "  /etc/hosts 에 $HOST → $IP 고정"
+# 등록할 때 컨트롤러 이름을 항상 /etc/hosts 에 고정합니다 (cloud-init 이 /etc/hosts 를 다시 써도 남게).
+# 관리망 DNS 가 resolv.conf 의 첫 DNS 가 아니면 DHCP 갱신·재부팅 뒤 DNS 순서가 바뀔 때 이름을 잃기 때문입니다.
+# 주소: -controller-ip(기본 KPCTL_SSH_FROM), 없으면 지금 이름이 풀리는 주소(IPv4 우선). URL 이 IP 면 고정할 이름이 없음.
+if [ -n "$HOST" ]; then
+  PIN=$IP
+  if [ -z "$PIN" ] && addrs=$(getent ahosts "$HOST" 2>/dev/null); then
+    PIN=$(printf '%s\n' "$addrs" | awk '$1 ~ /^[0-9.]+$/ {print $1; exit}')
+    [ -n "$PIN" ] || PIN=$(printf '%s\n' "$addrs" | awk '{print $1; exit}')
+  fi
+  if [ -n "$PIN" ]; then
+    kpctl_pin_host "$PIN" "$HOST"
+    echo "  /etc/hosts 에 $HOST → $PIN 고정"
+  fi
 fi
 
 # 부팅 직후에는 네트워크가 아직 없을 수 있어 5분간 다시 시도합니다.

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 	"kpctl/internal/testvm"
 )
@@ -112,7 +113,7 @@ func (s *Server) testModule(id int, kernel, path, sum string, modes []string, in
 		if input == "" {
 			continue
 		}
-		checksum, err := fileSHA256(input)
+		checksum, err := fsutil.SHA256File(input)
 		if err != nil {
 			return fmt.Errorf("VM 시험 입력 읽기 실패: %w", err)
 		}
@@ -131,7 +132,7 @@ func (s *Server) testModule(id int, kernel, path, sum string, modes []string, in
 	}
 	steps, errs := s.testFirmwareModes(id, kernel, modes, artifacts)
 	for input, before := range inputSHA {
-		if after, err := fileSHA256(input); err != nil || after != before {
+		if after, err := fsutil.SHA256File(input); err != nil || after != before {
 			errs = append(errs, fmt.Errorf("module changed during VM tests: %v", err))
 		}
 	}

@@ -96,7 +96,7 @@ func (b *Builder) tagCheckResult(kernel string, err error) {
 	}
 	if err != nil {
 		b.tagFailures[kernel]++
-		log.Printf("[%s] fetch·태그 확인 실패 %d/%d회: %v", kernel, b.tagFailures[kernel], tagFailureLimit, err)
+		log.Printf("[%s] fetch·태그 확인 실패 (연속 %d회, %d회부터 문제로 보고): %v", kernel, b.tagFailures[kernel], tagFailureLimit, err)
 		if b.tagFailures[kernel] >= tagFailureLimit {
 			b.reportProblemKind(kernel, fmt.Sprintf("fetch·태그 확인이 %d회 연속 실패: %v", b.tagFailures[kernel], err), problemTagFetch, false)
 		}

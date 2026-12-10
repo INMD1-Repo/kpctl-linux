@@ -82,7 +82,7 @@ func (s *Server) handleArtifact(w http.ResponseWriter, r *http.Request) {
 	kernel := r.PathValue("kernel")
 	file := r.PathValue("file")
 	module := strings.TrimSuffix(file, ".ko")
-	if !validKernel(kernel) || !strings.HasSuffix(file, ".ko") || !validModule(module) {
+	if !validKernel(kernel) || !strings.HasSuffix(file, ".ko") || !model.ValidModuleName(module) {
 		writeErr(w, fail(http.StatusBadRequest, "잘못된 경로입니다"))
 		return
 	}

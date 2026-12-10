@@ -270,6 +270,35 @@ func TestStoreUpdateAtomicFirstSaveFsyncFailureRestoresMissingFile(t *testing.T)
 	}
 }
 
+// 기존 상태 파일이 있을 때 백업 하드 링크 직후의 첫 directory fsync 가 실패하면,
+// 저장은 실패하고 .state-previous-* 백업 이름도 남지 않아야 합니다.
+func TestStoreUpdateAtomicBackupFsyncFailureRemovesBackup(t *testing.T) {
+	store, disk := atomicStateFixture(t)
+	original := store.st
+	ops := defaultAtomicStateIO()
+	calls := 0
+	failure := errors.New("backup directory sync failed")
+	ops.syncDir = func(dir *os.File) error {
+		calls++
+		if calls == 1 {
+			return failure
+		}
+		return dir.Sync()
+	}
+	err := store.updateAtomic(mutateAtomicState, nil, ops)
+	if !errors.Is(err, failure) || calls != 1 {
+		t.Fatalf("백업 fsync 실패를 그대로 돌려주지 않음: %v, calls=%d", err, calls)
+	}
+	requireAtomicStateUnchanged(t, store, original, disk)
+	dir := filepath.Dir(store.path)
+	for _, pattern := range []string{".state-previous-*", ".state-stage-*"} {
+		left, err := filepath.Glob(filepath.Join(dir, pattern))
+		if err != nil || len(left) != 0 {
+			t.Fatalf("실패 뒤 %s 파일이 남음: %v %v", pattern, left, err)
+		}
+	}
+}
+
 func TestStoreUpdateAtomicStoredJSONMatchesLiveState(t *testing.T) {
 	store, _ := atomicStateFixture(t)
 	if err := store.UpdateAtomic(mutateAtomicState); err != nil {

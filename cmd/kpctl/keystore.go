@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"kpctl/internal/fsutil"
 )
 
 const keyStoreUsage = `사용법:
@@ -180,10 +182,11 @@ func keyStoreAdd(src, name, user, role string) error {
 		}
 	}
 
-	if err := writeFileAtomic(dst, data, 0o600); err != nil {
+	// fsutil 의 임시 파일(.tmp-*)은 점으로 시작하므로, 쓰는 도중에도 storedKeys 가 키로 오인하지 않습니다.
+	if err := fsutil.WriteFileAtomic(dst, data, 0o600); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(dst+".pub", []byte(pub+"\n"), 0o644); err != nil {
+	if err := fsutil.WriteFileAtomic(dst+".pub", []byte(pub+"\n"), 0o644); err != nil {
 		return err
 	}
 	if err := setKeyUser(dst, user); err != nil {

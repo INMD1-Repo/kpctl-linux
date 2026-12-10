@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"kpctl/internal/fsutil"
 )
 
 var (
@@ -30,7 +32,7 @@ func setKeyUser(keyPath, user string) error {
 	if user == "" {
 		return nil
 	}
-	return writeFileAtomic(keyPath+".user", []byte(user+"\n"), 0o644)
+	return fsutil.WriteFileAtomic(keyPath+".user", []byte(user+"\n"), 0o644)
 }
 
 // 저장한 키의 용도 (<키>.role). 파일이 없으면 client.
@@ -54,7 +56,7 @@ func setKeyRole(keyPath, role string) error {
 	case "":
 		return nil
 	case keyRoleBuilder:
-		return writeFileAtomic(keyPath+".role", []byte(role+"\n"), 0o644)
+		return fsutil.WriteFileAtomic(keyPath+".role", []byte(role+"\n"), 0o644)
 	default:
 		if err := os.Remove(keyPath + ".role"); err != nil && !os.IsNotExist(err) {
 			return err
@@ -144,17 +146,6 @@ func fingerprint(pubFile string) string {
 		return "-"
 	}
 	return f[1]
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp") // 점으로 시작: storedKeys 가 무시
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 // showUser 는 접속 계정을 보여 줄 문자열입니다 ("" → KPCTL_SSH_USER 값).

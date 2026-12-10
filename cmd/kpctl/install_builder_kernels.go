@@ -136,7 +136,7 @@ func flavorMismatch(kernels []string, flavor, osLabel string) string {
 var kernelReleasePrefix = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]|\+)`)
 
 func kernelArgFamily(arg string) string {
-	if !strings.HasPrefix(arg, "native__") && !kernelReleasePrefix.MatchString(arg) {
+	if !model.IsNativeTrack(arg) && !kernelReleasePrefix.MatchString(arg) {
 		return model.KernelFamilyUnknown
 	}
 	return model.KernelFamily(arg)

@@ -18,3 +18,22 @@ func TestMain(m *testing.M) {
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
+
+func TestRunsLocally(t *testing.T) {
+	cases := map[string]struct {
+		args []string
+		want bool
+	}{
+		"update":           {[]string{"update", "-check"}, true},
+		"signing init-key": {[]string{"signing", "init-key", "prod"}, true},
+		"signing list":     {[]string{"signing", "list"}, false},
+		"signing 만":        {[]string{"signing"}, false},
+		"status":           {[]string{"status"}, false},
+		"없음":               {nil, false},
+	}
+	for name, c := range cases {
+		if got := runsLocally(c.args); got != c.want {
+			t.Errorf("%s: runsLocally(%q) = %v, want %v", name, c.args, got, c.want)
+		}
+	}
+}

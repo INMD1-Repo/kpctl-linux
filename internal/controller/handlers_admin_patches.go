@@ -40,8 +40,7 @@ func (s *Server) handleSubmitPatch(w http.ResponseWriter, r *http.Request, who s
 		return
 	}
 	var req model.SubmitPatchRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	if !looksLikePatch(req.Content) {
@@ -96,8 +95,7 @@ func (s *Server) handleSubmitPatch(w http.ResponseWriter, r *http.Request, who s
 func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request, who string) {
 	kernel := r.PathValue("kernel")
 	var req model.BuildRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	var job *model.Job
@@ -119,8 +117,7 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request, who string)
 func (s *Server) handlePatchState(w http.ResponseWriter, r *http.Request, who string) {
 	id := r.PathValue("id")
 	var req model.PatchStateRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	if req.State != model.PatchActive && req.State != model.PatchDisabled {

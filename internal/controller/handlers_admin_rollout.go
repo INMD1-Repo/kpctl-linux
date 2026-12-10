@@ -14,8 +14,7 @@ import (
 func (s *Server) handlePromote(w http.ResponseWriter, r *http.Request, who string) {
 	kernel := r.PathValue("kernel")
 	var req model.PromoteRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 
@@ -104,8 +103,7 @@ func (s *Server) promoteKernel(kernel, who string, req model.PromoteRequest, aut
 func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request, who string) {
 	kernel := r.PathValue("kernel")
 	var req model.RollbackRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	err := s.store.UpdateAtomic(func(st *State) error {

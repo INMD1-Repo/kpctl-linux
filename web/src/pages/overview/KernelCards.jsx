@@ -31,9 +31,8 @@ function TrackNotes({ track, notes, resolutionLabel }) {
   return <ul className="notes"><li className="stopped">멈춘 이유: {track.auto_hold}</li></ul>;
 }
 
-function KernelCard({ track }) {
+function KernelCard({ track, hosts }) {
   const { status } = useApp();
-  const hosts = status.hosts.filter(host => hostTrack(host) === track.kernel && !isHWE(host));
   const upstream = status.upstream?.[track.kernel];
   const excluded = upstream?.problem_resolution === "admin_exclusion";
   const resolutionLabel = excluded ? "관리자 결정" : "원인 해결됨";
@@ -54,16 +53,20 @@ function KernelCard({ track }) {
 
 export default function KernelCards() {
   const { status } = useApp();
-  const used = new Set(
-    status.hosts.filter((h) => !isHWE(h)).map(hostTrack),
-  );
+  const hostsByTrack = new Map();
+  for (const host of status.hosts) {
+    if (isHWE(host)) continue;
+    const key = hostTrack(host);
+    if (!hostsByTrack.has(key)) hostsByTrack.set(key, []);
+    hostsByTrack.get(key).push(host);
+  }
   const sorted = [...status.tracks].sort((a, b) => cmpVer(b.kernel, a.kernel));
-  const current = sorted.filter((t) => used.has(t.kernel));
-  const old = sorted.filter((t) => !used.has(t.kernel));
+  const current = sorted.filter((t) => hostsByTrack.has(t.kernel));
+  const old = sorted.filter((t) => !hostsByTrack.has(t.kernel));
   return (
     <>
       {current.length ? (
-        current.map((track) => <KernelCard key={track.kernel} track={track} />)
+        current.map((track) => <KernelCard key={track.kernel} track={track} hosts={hostsByTrack.get(track.kernel)} />)
       ) : (
         <Empty>지금 이 커널을 쓰는 호스트가 없습니다.</Empty>
       )}
@@ -73,7 +76,7 @@ export default function KernelCards() {
             이전 커널 {old.length}개 (사용 중인 호스트 없음)
           </summary>
           {old.map((track) => (
-            <KernelCard key={track.kernel} track={track} />
+            <KernelCard key={track.kernel} track={track} hosts={[]} />
           ))}
         </details>
       )}

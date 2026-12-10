@@ -16,6 +16,8 @@ import (
 	"kpctl/internal/model"
 )
 
+var hostPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
+
 // AllModes는 펌웨어 상태를 특정할 수 없을 때 실행할 시험 모드의 순서입니다.
 var AllModes = []string{"sb_on", "sb_off", "bios"}
 
@@ -111,7 +113,7 @@ func validMode(mode string) bool {
 }
 
 func validHost(host string) bool {
-	return net.ParseIP(host) != nil || regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`).MatchString(host)
+	return net.ParseIP(host) != nil || hostPattern.MatchString(host)
 }
 
 func regularFile(path string) error {

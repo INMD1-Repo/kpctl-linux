@@ -15,6 +15,8 @@ import (
 	"kpctl/internal/model"
 )
 
+var signingKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
 // ArtifactSet은 실제 배포 사본, 서명 전 원본과 같은 키의 이전 누적본입니다.
 // KeyID는 모드별 로그 이름에도 넣어 여러 서명 키의 시험 증거를 덮어쓰지 않습니다.
 type ArtifactSet struct {
@@ -75,7 +77,7 @@ func (m *Manager) Run(ctx context.Context, jobID int, kernel, mode, modulePath s
 // RunWithArtifacts는 모드·키별 증거와 정리까지 끝난 결과를 반환합니다.
 func (m *Manager) RunWithArtifacts(ctx context.Context, jobID int, kernel, mode string, artifacts ArtifactSet) ([]model.VMTestStep, error) {
 	run := &testRun{mode: mode, key: artifacts.KeyID}
-	if jobID < 1 || !validMode(mode) || (artifacts.KeyID != "" && !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`).MatchString(artifacts.KeyID)) {
+	if jobID < 1 || !validMode(mode) || (artifacts.KeyID != "" && !signingKeyPattern.MatchString(artifacts.KeyID)) {
 		return nil, fmt.Errorf("invalid test VM job, firmware mode, or signing key")
 	}
 	name := fmt.Sprintf("kpctl-test-%d-%s", jobID, mode)
@@ -84,18 +86,18 @@ func (m *Manager) RunWithArtifacts(ctx context.Context, jobID int, kernel, mode 
 	}
 	var err error
 	if fixed, ok := m.cfg.Fixed[kernel][mode]; ok {
-		err = m.runFixed(ctx, kernel, mode, name, artifacts, fixed, run)
+		err = m.runFixed(ctx, kernel, name, artifacts, fixed, run)
 	} else {
-		err = m.runDisposable(ctx, jobID, kernel, mode, name, artifacts, run)
+		err = m.runDisposable(ctx, jobID, kernel, name, artifacts, run)
 	}
 	return run.steps, err
 }
 
 // runDisposable는 생성 전에 시험 VM을 등록하고 시험 결과와 무관하게 별도 문맥에서 정리합니다.
-func (m *Manager) runDisposable(ctx context.Context, jobID int, kernel, mode, name string, artifacts ArtifactSet, run *testRun) (resultErr error) {
-	image, ok := m.cfg.Images[kernel][mode]
+func (m *Manager) runDisposable(ctx context.Context, jobID int, kernel, name string, artifacts ArtifactSet, run *testRun) (resultErr error) {
+	image, ok := m.cfg.Images[kernel][run.mode]
 	if !ok {
-		return fmt.Errorf("test_vm has no fixed VM or image for %s/%s", kernel, mode)
+		return fmt.Errorf("test_vm has no fixed VM or image for %s/%s", kernel, run.mode)
 	}
 	select {
 	case m.slots <- struct{}{}:
@@ -103,39 +105,15 @@ func (m *Manager) runDisposable(ctx context.Context, jobID int, kernel, mode, na
 		return ctx.Err()
 	}
 	defer func() { <-m.slots }()
-	vm := Instance{ID: name, Name: name, JobID: jobID, Firmware: mode}
+	vm := Instance{ID: name, Name: name, JobID: jobID, Firmware: run.mode}
 	if err := m.registry.Remember(vm); err != nil {
 		return err
 	}
 	var externalTimeout bool
 	defer func() {
-		// 요청이 취소돼도 콘솔 증거와 VM 삭제는 독립된 수명으로 끝냅니다.
-		cleanupCtx := context.Background()
-		console, err := m.command(cleanupCtx, m.cfg.ConsoleLogCmd, Variables{ID: vm.ID})
-		if err != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("console_log_cmd: %w", err))
-			console += "\nconsole_log_cmd: " + err.Error() + "\n"
-			if errors.Is(err, context.DeadlineExceeded) {
-				externalTimeout = true
-			}
-		}
-		if logErr := os.WriteFile(filepath.Join(m.logDir, name+".console.log"), []byte(console), 0o640); logErr != nil {
-			resultErr = errors.Join(resultErr, logErr)
-		}
-		if hasPanic(console) {
-			resultErr = errors.Join(resultErr, fmt.Errorf("kernel panic/oops in VM console (see testlogs/%s.console.log)", name))
-			run.step("kernel_log", "failed", "kernel panic/oops in VM console")
-		}
-		deleteErr := m.Delete(cleanupCtx, vm.ID)
-		if externalTimeout {
-			deleteErr = errors.Join(deleteErr, m.Delete(cleanupCtx, vm.ID))
-		}
-		if deleteErr != nil {
-			run.step("cleanup", "failed", deleteErr.Error())
-		}
-		resultErr = errors.Join(resultErr, deleteErr)
+		resultErr = errors.Join(resultErr, m.cleanupDisposable(vm.ID, name, externalTimeout, run))
 	}()
-	out, err := m.command(ctx, m.cfg.CreateCmd, Variables{Name: name, Disk: image.Disk, Vars: image.Vars, Firmware: mode, Memory: m.cfg.Memory, CPUs: m.cfg.CPUs})
+	out, err := m.command(ctx, m.cfg.CreateCmd, Variables{Name: name, Disk: image.Disk, Vars: image.Vars, Firmware: run.mode, Memory: m.cfg.Memory, CPUs: m.cfg.CPUs})
 	if err != nil {
 		externalTimeout = errors.Is(err, context.DeadlineExceeded)
 		return fmt.Errorf("create_cmd: %w", err)
@@ -156,7 +134,36 @@ func (m *Manager) runDisposable(ctx context.Context, jobID int, kernel, mode, na
 			return err
 		}
 	}
-	return m.runGuest(ctx, e, kernel, mode, name, artifacts, run, false)
+	return m.runGuest(ctx, e, kernel, name, artifacts, run, false)
+}
+
+func (m *Manager) cleanupDisposable(vmID, name string, externalTimeout bool, run *testRun) error {
+	var cleanupErr error
+	// 요청이 취소돼도 콘솔 증거와 VM 삭제는 독립된 수명으로 끝냅니다.
+	cleanupCtx := context.Background()
+	console, err := m.command(cleanupCtx, m.cfg.ConsoleLogCmd, Variables{ID: vmID})
+	if err != nil {
+		cleanupErr = fmt.Errorf("console_log_cmd: %w", err)
+		console += "\nconsole_log_cmd: " + err.Error() + "\n"
+		if errors.Is(err, context.DeadlineExceeded) {
+			externalTimeout = true
+		}
+	}
+	if logErr := os.WriteFile(filepath.Join(m.logDir, name+".console.log"), []byte(console), 0o640); logErr != nil {
+		cleanupErr = errors.Join(cleanupErr, logErr)
+	}
+	if hasPanic(console) {
+		cleanupErr = errors.Join(cleanupErr, fmt.Errorf("kernel panic/oops in VM console (see testlogs/%s.console.log)", name))
+		run.step("kernel_log", "failed", "kernel panic/oops in VM console")
+	}
+	deleteErr := m.Delete(cleanupCtx, vmID)
+	if externalTimeout {
+		deleteErr = errors.Join(deleteErr, m.Delete(cleanupCtx, vmID))
+	}
+	if deleteErr != nil {
+		run.step("cleanup", "failed", deleteErr.Error())
+	}
+	return errors.Join(cleanupErr, deleteErr)
 }
 
 func fixedEndpoint(vm FixedVM) Endpoint {
@@ -173,7 +180,7 @@ func hasPanic(log string) bool {
 	return strings.Contains(log, "Kernel panic") || strings.Contains(log, "Oops:")
 }
 
-func (m *Manager) runFixed(ctx context.Context, kernel, mode, name string, artifacts ArtifactSet, vm FixedVM, run *testRun) error {
+func (m *Manager) runFixed(ctx context.Context, kernel, name string, artifacts ArtifactSet, vm FixedVM, run *testRun) error {
 	e := fixedEndpoint(vm)
 	for _, wait := range []chan struct{}{m.slots, m.fixedBusy[e.address()]} {
 		select {
@@ -183,5 +190,5 @@ func (m *Manager) runFixed(ctx context.Context, kernel, mode, name string, artif
 			return ctx.Err()
 		}
 	}
-	return m.runGuest(ctx, e, kernel, mode, name, artifacts, run, true)
+	return m.runGuest(ctx, e, kernel, name, artifacts, run, true)
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -72,27 +73,7 @@ func writeSigningBytes(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".signing-bytes-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if err := file.Chmod(0o640); err != nil {
-		file.Close()
-		return err
-	}
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), path)
+	return fsutil.WriteFileAtomic(path, data, 0o640)
 }
 
 // pinnedUnsignedArtifact는 built 작업만 최초 pin을 허용합니다. 기존 released 작업의
@@ -144,7 +125,7 @@ func (s *Server) pinnedUnsignedArtifact(id int, kernel, module string) ([]byte, 
 		if job.UnsignedSHA256 != "" && job.UnsignedSHA256 != checksum {
 			return fmt.Errorf("서명 전 원본 pin이 현재 바이트와 다릅니다")
 		}
-		actual, err := fileSHA256(original)
+		actual, err := fsutil.SHA256File(original)
 		if err != nil || actual != checksum {
 			return fmt.Errorf("서명 전 원본이 pin 기록 중 바뀌었습니다")
 		}

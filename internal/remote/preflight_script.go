@@ -16,15 +16,23 @@ if [ -n "$1" ]; then
   if command -v curl >/dev/null 2>&1; then
     # 접속 가능 여부만 보는 것이라 인증서 검증은 생략(-k). 실제 통신은 에이전트가 CA 로 검증함.
     echo "controller=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "$1/healthz" 2>/dev/null)"
-    # $2 = 컨트롤러 이름, $3 = 포트. 이름을 못 찾으면 SSH 로 접속해 온 주소(= 컨트롤러)로 다시 시도
+    # $2 = 컨트롤러 이름, $3 = 포트. SSH 로 접속해 온 주소(= 컨트롤러)로도 접속해 봅니다.
+    # 설치(등록) 때 이 결과로 컨트롤러 이름을 /etc/hosts 에 항상 고정합니다 (Facts.HostsEntry).
     if [ -z "$2" ]; then
       echo "nameresolves=ip"
-    elif getent ahosts "$2" >/dev/null 2>&1; then
-      echo "nameresolves=yes"
     else
-      echo "nameresolves=no"
       ip=${SSH_CONNECTION%% *}
-      if [ -n "$ip" ] && [ "$ip" != "$SSH_CONNECTION" ]; then
+      [ "$ip" = "$SSH_CONNECTION" ] && ip=
+      if addrs=$(getent ahosts "$2" 2>/dev/null); then
+        echo "nameresolves=yes"
+        # 고정할 때 쓸 주소: IPv4 를 먼저, 없으면 첫 주소
+        nameip=$(printf '%s\n' "$addrs" | awk '$1 ~ /^[0-9.]+$/ {print $1; exit}')
+        [ -n "$nameip" ] || nameip=$(printf '%s\n' "$addrs" | awk '{print $1; exit}')
+        echo "nameip=$nameip"
+      else
+        echo "nameresolves=no"
+      fi
+      if [ -n "$ip" ]; then
         echo "controllerip=$ip"
         case "$ip" in *:*) rip="[$ip]" ;; *) rip=$ip ;; esac
         echo "viaip=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 --resolve "$2:$3:$rip" "$1/healthz" 2>/dev/null)"

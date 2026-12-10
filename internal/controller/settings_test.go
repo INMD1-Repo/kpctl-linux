@@ -241,3 +241,62 @@ func TestDropEnvUnpatchable(t *testing.T) {
 		}
 	})
 }
+
+func TestApplySettingsUpdate(t *testing.T) {
+	base := Settings{AutoSoakMinutes: 60, MinSoakMinutes: map[int]int{0: 10, 1: 30}, HostStaleMinutes: 10, JobTimeoutMinutes: 180}
+	yes, zero, five, negative, nine := true, 0, 5, -1, 9
+	cases := []struct {
+		name    string
+		req     SettingsUpdate
+		check   func(Settings) bool
+		changes []string
+		wantErr string
+	}{
+		{name: "빈 요청은 그대로", req: SettingsUpdate{}, check: func(s Settings) bool { return s.AutoSoakMinutes == 60 }},
+		{
+			name:    "값 바꾸기와 변경 목록",
+			req:     SettingsUpdate{AutoEnabled: &yes, AutoSoakMinutes: &zero, HostStaleMinutes: &five},
+			check:   func(s Settings) bool { return s.AutoEnabled && s.AutoSoakMinutes == 0 && s.HostStaleMinutes == 5 },
+			changes: []string{"자동배포 false→true", "자동관찰분 60→0", "연락끊김분 10→5"},
+		},
+		{
+			name:    "같은 값은 변경 목록에 없음",
+			req:     SettingsUpdate{HostStaleMinutes: &base.HostStaleMinutes},
+			check:   func(s Settings) bool { return s.HostStaleMinutes == 10 },
+			changes: nil,
+		},
+		{
+			name:    "링 관찰 시간은 링 번호 순",
+			req:     SettingsUpdate{MinSoakMinutes: map[int]int{1: 45, 0: 20}},
+			check:   func(s Settings) bool { return s.MinSoakMinutes[0] == 20 && s.MinSoakMinutes[1] == 45 },
+			changes: []string{"링0관찰분 10→20", "링1관찰분 30→45"},
+		},
+		{name: "없는 링 거부", req: SettingsUpdate{MinSoakMinutes: map[int]int{7: 1}}, wantErr: "링 7 은 설정(rings)에 없습니다"},
+		{name: "음수 관찰 시간 거부", req: SettingsUpdate{AutoSoakMinutes: &negative}, wantErr: "0 이상"},
+		{name: "짧은 빌드 제한 거부", req: SettingsUpdate{JobTimeoutMinutes: &nine}, wantErr: "10분 이상"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			next, changes, err := applySettingsUpdate(base, c.req, []int{0, 1})
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("오류 = %v, 기대 %q", err, c.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !c.check(next) {
+				t.Fatalf("적용 결과가 다릅니다: %+v", next)
+			}
+			if strings.Join(changes, "|") != strings.Join(c.changes, "|") {
+				t.Fatalf("변경 목록 = %q, 기대 %q", changes, c.changes)
+			}
+		})
+	}
+	// 입력 설정(특히 map)은 바뀌지 않아야 합니다.
+	if base.MinSoakMinutes[0] != 10 || base.MinSoakMinutes[1] != 30 || base.AutoEnabled {
+		t.Fatalf("applySettingsUpdate 가 입력을 바꿨습니다: %+v", base)
+	}
+}

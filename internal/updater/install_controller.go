@@ -5,46 +5,41 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"kpctl/internal/fsutil"
 )
 
 // installController은 컨트롤러와 원격 배포에 쓰는 묶음을 갱신하며 설치한 경로를 순서대로 기록합니다.
 func installController(sysRoot, repoDir, binDir string) ([]string, error) {
-	var items []string
+	installed := installLog{sysRoot: sysRoot}
 
 	// 1) 실행 파일 (/usr/local/bin/kpctl-controller, kpctl)
 	for _, name := range []string{"kpctl-controller", "kpctl"} {
-		dst := sysPath(sysRoot, "usr/local/bin", name)
-		if err := atomicCopyFile(filepath.Join(binDir, name), dst, 0o755); err != nil {
-			return items, err
+		if err := installed.copy(filepath.Join(binDir, name), "/usr/local/bin/"+name, 0o755); err != nil {
+			return installed.items, err
 		}
-		items = append(items, "/usr/local/bin/"+name)
 	}
 
 	// 2) 에이전트 설치 묶음 (/usr/local/share/kpctl/agent)
-	agentDir := sysPath(sysRoot, "usr/local/share/kpctl/agent")
-	if err := replaceDir(agentDir, func(tmp string) error {
+	if err := installed.replaceDir("/usr/local/share/kpctl/agent", func(tmp string) error {
 		return populateAgentBundle(tmp, repoDir, binDir)
 	}); err != nil {
-		return items, fmt.Errorf("에이전트 묶음 갱신 실패: %w", err)
+		return installed.items, fmt.Errorf("에이전트 묶음 갱신 실패: %w", err)
 	}
-	items = append(items, "/usr/local/share/kpctl/agent")
 
 	// 3) 빌더 설치 묶음 + 자동 업데이트용 kpctl-builder (/usr/local/share/kpctl/builder)
-	builderDir := sysPath(sysRoot, "usr/local/share/kpctl/builder")
-	if err := replaceDir(builderDir, func(tmp string) error {
+	if err := installed.replaceDir("/usr/local/share/kpctl/builder", func(tmp string) error {
 		return populateBuilderBundle(tmp, repoDir, binDir)
 	}); err != nil {
-		return items, fmt.Errorf("빌더 묶음 갱신 실패: %w", err)
+		return installed.items, fmt.Errorf("빌더 묶음 갱신 실패: %w", err)
 	}
-	items = append(items, "/usr/local/share/kpctl/builder")
 
 	// 4) CVE 인벤토리 도우미
 	cveSrc := filepath.Join(repoDir, "deploy/kpctl-cve-inventory.py")
 	if pathExists(cveSrc) {
-		if err := atomicCopyFile(cveSrc, sysPath(sysRoot, "usr/local/libexec/kpctl-cve-inventory"), 0o755); err != nil {
-			return items, err
+		if err := installed.copy(cveSrc, "/usr/local/libexec/kpctl-cve-inventory", 0o755); err != nil {
+			return installed.items, err
 		}
-		items = append(items, "/usr/local/libexec/kpctl-cve-inventory")
 	}
 
 	// 5) systemd 유닛
@@ -64,12 +59,11 @@ func installController(sysRoot, repoDir, binDir string) ([]string, error) {
 		if !pathExists(src) {
 			continue
 		}
-		if err := atomicCopyFile(src, sysPath(sysRoot, "etc/systemd/system", u), 0o644); err != nil {
-			return items, err
+		if err := installed.copy(src, "/etc/systemd/system/"+u, 0o644); err != nil {
+			return installed.items, err
 		}
-		items = append(items, "/etc/systemd/system/"+u)
 	}
-	return items, nil
+	return installed.items, nil
 }
 
 type bundleFile struct {
@@ -78,8 +72,11 @@ type bundleFile struct {
 }
 
 func copyBundleFiles(dir string, files []bundleFile) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
 	for _, file := range files {
-		if err := atomicCopyFile(file.src, filepath.Join(dir, file.dst), file.mode); err != nil {
+		if err := fsutil.CopyFileAtomic(file.src, filepath.Join(dir, file.dst), file.mode); err != nil {
 			return err
 		}
 	}
@@ -104,7 +101,7 @@ func populateAgentBundle(dir, repoDir, binDir string) error {
 // populateBuilderBundle은 자체 업데이트용 바이너리와 배포판별 설치 묶음을 함께 준비합니다.
 func populateBuilderBundle(dir, repoDir, binDir string) error {
 	// 최상위 kpctl-builder (빌드 서버 self_update 대상)
-	if err := atomicCopyFile(filepath.Join(binDir, "kpctl-builder"), filepath.Join(dir, "kpctl-builder"), 0o755); err != nil {
+	if err := fsutil.CopyFileAtomic(filepath.Join(binDir, "kpctl-builder"), filepath.Join(dir, "kpctl-builder"), 0o755); err != nil {
 		return err
 	}
 	if err := populateUbuntuBundle(filepath.Join(dir, "ubuntu"), repoDir, binDir); err != nil {
@@ -136,7 +133,7 @@ func populateUbuntuBundle(dir, repoDir, binDir string) error {
 	if err := copyDirTree(filepath.Join(repoDir, "deploy/build-environment"), filepath.Join(dir, "build-environment")); err != nil {
 		return err
 	}
-	return atomicWriteFile(filepath.Join(dir, "builder-flavor"), []byte("ubuntu\n"), 0o644)
+	return fsutil.WriteFileAtomic(filepath.Join(dir, "builder-flavor"), []byte("ubuntu\n"), 0o644)
 }
 
 // populateNativeBundle은 네이티브 빌더의 실행 파일·서비스 유닛과 패치 도구를 묶습니다.
@@ -158,5 +155,5 @@ func populateNativeBundle(dir, repoDir, binDir string) error {
 	if err := copyDirTree(filepath.Join(repoDir, "deploy/kpatch-fixes"), filepath.Join(dir, "kpatch-fixes")); err != nil {
 		return err
 	}
-	return atomicWriteFile(filepath.Join(dir, "builder-flavor"), []byte("debian\n"), 0o644)
+	return fsutil.WriteFileAtomic(filepath.Join(dir, "builder-flavor"), []byte("debian\n"), 0o644)
 }

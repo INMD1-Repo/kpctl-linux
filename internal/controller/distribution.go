@@ -106,7 +106,7 @@ func (s *Server) hasValidBaseProof(track string) (model.DistributionProof, bool)
 
 // Read the same receipts for API-installed, manually pinned and existing builders.
 func (s *Server) preparedNativeKernels() []model.DistributionKernel {
-	files, _ := filepath.Glob(filepath.Join(s.cfg.DataDir, "distribution-proofs", "native__*.json"))
+	files, _ := filepath.Glob(filepath.Join(s.cfg.DataDir, "distribution-proofs", model.NativeTrackPrefix+"*.json"))
 	var out []model.DistributionKernel
 	for _, path := range files {
 		track := strings.TrimSuffix(filepath.Base(path), ".json")

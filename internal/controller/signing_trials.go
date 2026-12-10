@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 	"kpctl/internal/testvm"
 )
@@ -136,7 +137,7 @@ func (s *Server) testSigningCandidate(trial signingTrial, key SigningKey, signed
 	}
 	if rotation != nil {
 		// 원본도 전후 검사합니다. 현재 원본과 이전 원본의 경로는 서로 다릅니다.
-		if actual, err := fileSHA256(s.unsignedArtifactFile(trial.kernel, rotation.Module)); err != nil || actual != rotation.UnsignedSHA256 {
+		if actual, err := fsutil.SHA256File(s.unsignedArtifactFile(trial.kernel, rotation.Module)); err != nil || actual != rotation.UnsignedSHA256 {
 			return nil, nil, fmt.Errorf("이전 누적본의 원본이 VM 시험 전에 바뀌었습니다")
 		}
 	}
@@ -152,7 +153,7 @@ func (s *Server) testSigningCandidate(trial signingTrial, key SigningKey, signed
 		}
 	})
 	if rotation != nil {
-		if actual, err := fileSHA256(s.unsignedArtifactFile(trial.kernel, rotation.Module)); err != nil || actual != rotation.UnsignedSHA256 {
+		if actual, err := fsutil.SHA256File(s.unsignedArtifactFile(trial.kernel, rotation.Module)); err != nil || actual != rotation.UnsignedSHA256 {
 			return nil, nil, fmt.Errorf("이전 누적본의 원본이 VM 시험 중 바뀌었습니다")
 		}
 		previousBytes, err := os.ReadFile(previous)

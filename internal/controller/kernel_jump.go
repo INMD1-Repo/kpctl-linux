@@ -127,9 +127,9 @@ func (s *Server) handleHostPrepareKernel(w http.ResponseWriter, r *http.Request,
 	}
 	var name, kernel, latest, msg string
 	err := s.store.Update(func(st *State) error {
-		h := st.Hosts[id]
-		if h == nil {
-			return fail(http.StatusNotFound, "호스트 %s 가 없습니다", id)
+		h, err := st.findHost(id)
+		if err != nil {
+			return err
 		}
 		name, kernel = h.Hostname, h.Status.Kernel
 		if req.Cancel {

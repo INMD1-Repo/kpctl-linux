@@ -293,6 +293,23 @@ func TestReleaseUpdateControllerAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestReadUnitUserGroup(t *testing.T) {
+	unit := filepath.Join(t.TempDir(), "builder.service")
+	user, group, err := readUnitUserGroup(unit)
+	if err != nil || user != "kpbuild" || group != "kpbuild" {
+		t.Fatalf("missing unit: user=%q group=%q err=%v", user, group, err)
+	}
+	writeTestFile(t, unit, "[Service]\nUser=builder\n", 0o644)
+	user, group, err = readUnitUserGroup(unit)
+	if err != nil || user != "builder" || group != "builder" {
+		t.Fatalf("missing group: user=%q group=%q err=%v", user, group, err)
+	}
+	writeTestFile(t, unit, "[Service]\nUser=builder\nUser=root\n", 0o644)
+	if _, _, err := readUnitUserGroup(unit); err == nil {
+		t.Fatal("accepted User=root")
+	}
+}
+
 func TestDevChannelUpdatesUbuntuBuilderAndPreservesUser(t *testing.T) {
 	_, workDir := makeRepoFixture(t)
 	sysRoot := t.TempDir()

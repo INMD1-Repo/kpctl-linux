@@ -1,6 +1,6 @@
 // 현재 커널과 라이브패치가 반영한 버전을 비교해 업데이트 판단에 쓰는 값을 구합니다.
 import {
-  cmpVer, coveredTag, hostTarget, hostTrack, latestFor, openJob, pkgVersion, ringTarget, tagVersion,
+  cmpVer, coveredTag, hostTarget, hostTrack, isSet, latestFor, openJob, pkgVersion, ringTarget, tagVersion,
 } from "../../selectors.js";
 
 export function kernelUpdateState(status, host) {
@@ -35,4 +35,25 @@ export function kernelUpdateState(status, host) {
 function kernelLabel(abi, version) {
   if (!version) return '';
   return abi ? `${abi} (${version})` : version;
+}
+
+const COLLECTION_ACTIVE_MS = 15 * 60 * 1000;
+
+export function nextKernelAction(version, { target, job, release, upstream, behind, latest }, now) {
+  if (target < 0) return "prerelease";
+  if (job?.status === "built" && job.version > Math.max(release, target, version)) return "review";
+  if (release > Math.max(target, version)) return "apply";
+  if (version < target) return "await-apply";
+  if (upstream?.outside) return "purge";
+  if (job) return "await-job";
+  if (upstream?.problem) return "retry";
+  if (isSet(upstream?.refresh_requested_at)) return "requested";
+  if (isSet(upstream?.refresh_taken_at) && new Date(now) - new Date(upstream.refresh_taken_at) < COLLECTION_ACTIVE_MS) {
+    return "collecting";
+  }
+  if (behind && upstream?.collected_tag && cmpVer(tagVersion(upstream.collected_tag), latest) >= 0) {
+    return "rebuild";
+  }
+  if (behind || !latest) return "build";
+  return null;
 }

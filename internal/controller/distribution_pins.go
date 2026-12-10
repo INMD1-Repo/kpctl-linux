@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -22,44 +23,13 @@ func writeProofAtomic(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".proof-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Chmod(0o640); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return fsutil.WriteFileAtomic(path, data, 0o640)
 }
 
 // POST /api/distribution-proofs/base — 관리자가 배포판 기준 승인 핀(base-proof.json)을 등록합니다.
 func (s *Server) handleInstallBaseProof(w http.ResponseWriter, r *http.Request, who string) {
 	var proof model.DistributionProof
-	if err := readJSON(r, &proof); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &proof) {
 		return
 	}
 	if reason := model.KernelBuildBlock(proof.Track); reason != "" {

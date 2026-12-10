@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"os/exec"
 	"regexp"
 	"sort"
@@ -48,6 +47,16 @@ const maxSmallBody = 64 << 10 // 64KB
 
 func readJSON(r *http.Request, v any) error {
 	return readJSONLimit(r, v, maxBody)
+}
+
+// decodeRequest 는 요청 본문 JSON 을 v 에 읽습니다.
+// 실패하면 400 응답을 이미 보냈으므로, false 를 받은 핸들러는 바로 return 하면 됩니다.
+func decodeRequest(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := readJSON(r, v); err != nil {
+		writeErr(w, err)
+		return false
+	}
+	return true
 }
 
 // readOptionalJSON은 본문 길이가 명시적으로 0인 요청에만 기본값을 유지합니다.
@@ -113,18 +122,16 @@ func mustJSON(v any) []byte {
 
 var (
 	kernelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
-	moduleRe = regexp.MustCompile(`^[a-z0-9_]{1,55}$`)
 	cveRe    = regexp.MustCompile(`(?i)CVE-\d{4}-\d{4,}`)
 )
 
 func validKernel(k string) bool {
-	if strings.HasPrefix(k, "native__") {
+	if model.IsNativeTrack(k) {
 		_, ok := model.DistributionTrack(k)
 		return ok
 	}
 	return kernelRe.MatchString(k) && !strings.Contains(k, "..")
 }
-func validModule(m string) bool { return moduleRe.MatchString(m) }
 
 // normalizeCVEs 는 CVE 목록을 대문자로 맞추고 중복을 없앱니다.
 func normalizeCVEs(in []string) []string {
@@ -185,19 +192,6 @@ func hashToken(token string) string {
 // sameSecret 은 시간 차이로 토큰이 새지 않도록 비교합니다.
 func sameSecret(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // ── 외부 명령 실행 ──

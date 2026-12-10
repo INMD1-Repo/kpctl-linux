@@ -3,6 +3,7 @@ package remote
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -44,7 +45,7 @@ type Facts struct {
 	NativeBuilderConfig string // yes | no — /etc/kpctl/native-builder/worker.json 이 이미 있는지
 	Virt                string // systemd-detect-virt --vm (none = 물리 서버)
 
-	// 호스트가 컨트롤러 이름을 DNS 로 찾지 못할 때만 채워집니다.
+	// ControllerIP·ViaIP 는 SSH 로 접속했고 URL 이 이름일 때 채워집니다.
 	// ViaIP 는 SSH 로 접속해 온 주소($SSH_CONNECTION 의 첫 칸 = 호스트에서 본 컨트롤러 IP)로 접속한 /healthz 응답 코드.
 	// 에이전트 설치용 (hostChecks 가 판정)
 	Container    string // none | lxc | docker ... (systemd-detect-virt --container)
@@ -62,6 +63,7 @@ type Facts struct {
 	Now          string // 호스트 시각 (유닉스 초)
 
 	NameResolves string // yes | no | ip(URL 이 IP 라 확인 불필요)
+	NameIP       string // 이름이 지금 풀리는 주소 (IPv4 우선). 못 찾으면 ""
 	ControllerIP string
 	ViaIP        string
 }
@@ -78,17 +80,23 @@ func (f Facts) OSLabel() string {
 	return label
 }
 
-// HostsEntry 는 설치할 때 호스트의 /etc/hosts 에 넣을 "IP 이름" 입니다. 필요 없으면 빈 문자열.
-// 이름을 못 찾지만 SSH 로 접속해 온 컨트롤러 IP 로는 /healthz 가 200 일 때만 씁니다.
+// HostsEntry 는 설치(등록)할 때 호스트의 /etc/hosts 에 넣을 "IP 이름" 입니다. 고정할 수 없으면 빈 문자열.
+// 등록할 때는 DNS 가 풀리더라도 항상 고정합니다. 관리망 DNS(dnsmasq)가 resolv.conf 의 첫 DNS 가 아니면
+// 외부 DNS 가 먼저 "없는 이름"이라 답해, DHCP 갱신·재부팅 뒤 DNS 순서가 바뀌는 순간 컨트롤러를 잃기 때문입니다.
+// 주소는 접속을 확인한 것만 씁니다: SSH 로 접속해 온 컨트롤러 IP 로 /healthz 가 200 이면 그 IP,
+// 아니면 이름으로 접속(200)된 경우 지금 이름이 풀리는 주소. URL 이 IP 면 고정할 이름이 없습니다.
 func (f Facts) HostsEntry(controllerURL string) string {
-	if f.NameResolves != "no" || f.ViaIP != "200" || f.ControllerIP == "" {
-		return ""
-	}
 	name, _ := urlHostPort(controllerURL)
-	if name == "" {
+	if name == "" || f.NameResolves == "ip" || net.ParseIP(name) != nil {
 		return ""
 	}
-	return f.ControllerIP + " " + name
+	switch {
+	case f.ViaIP == "200" && f.ControllerIP != "":
+		return f.ControllerIP + " " + name
+	case f.Controller == "200" && f.NameResolves == "yes" && net.ParseIP(f.NameIP) != nil:
+		return f.NameIP + " " + name
+	}
+	return ""
 }
 
 func (s *Session) step(format string, args ...any) {

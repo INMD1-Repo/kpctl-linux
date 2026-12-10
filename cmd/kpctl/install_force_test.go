@@ -73,12 +73,23 @@ func TestAgentForceInstallRespectsSupportedOS(t *testing.T) {
 				if err == nil || len(results) != 1 || results[0].result != "점검 실패" || !strings.Contains(results[0].note, "alpine") {
 					t.Fatalf("unsupported force install: %+v, %v", results, err)
 				}
-				if strings.Contains(string(commands), "mktemp -d /tmp/kpctl-install.") {
+				if reachedInstallStaging(string(commands)) {
 					t.Fatalf("unsupported host reached the staging step: %s", commands)
 				}
-			} else if !strings.Contains(string(commands), "mktemp -d /tmp/kpctl-install.") {
+			} else if !reachedInstallStaging(string(commands)) {
 				t.Fatalf("supported force install stopped before staging: %+v, %v, %s", results, err, commands)
 			}
 		})
 	}
+}
+
+// reachedInstallStaging 은 원격 명령 기록에 설치 임시 디렉터리 생성(mktemp)이 있는지 봅니다.
+// 경로 인자를 따옴표로 감싸든(mktemp -d '/tmp/kpctl-install.XXXXXX') 아니든 같게 봅니다.
+func reachedInstallStaging(commands string) bool {
+	for _, line := range strings.Split(commands, "\n") {
+		if strings.HasPrefix(line, "mktemp -d ") && strings.Contains(line, "/tmp/kpctl-install.") {
+			return true
+		}
+	}
+	return false
 }

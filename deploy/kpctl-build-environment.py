@@ -1999,6 +1999,64 @@ def cache_room(
     return used + reserve <= budget and not pressure()
 
 
+def reuse_sealed_cache(entry, profile, inputs, active, started):
+    key = entry.name
+    caches = entry.parent
+    maximum = profile["cache"]["max_gib"]
+    sealed = verify_cache(entry, maximum * 1024**3)
+    if sealed["inputs"] != inputs:
+        raise ValueError("sealed baseline cache identity mismatch")
+    if not cache_room(caches, profile, active, keep=key, wanted=inputs):
+        remove_worktree(entry)
+        cache_room(caches, profile, active)
+        return None, {
+            "enabled": False,
+            "warning": "활성 커널의 기준 캐시가 전체 용량 한도를 초과했습니다. cache.total_gib를 늘리세요.",
+        }
+    print("검증한 기준 ccache를 읽기 전용으로 사용: " + key[:16], flush=True)
+    return entry / "ccache", {
+        "key": key,
+        "warmup": False,
+        "files": len(sealed["files"]),
+        "baseline_stats": sealed.get("baseline_stats", {}),
+        "baseline_timings": sealed.get("baseline_timings", {}),
+        "baseline_seconds": sealed.get("baseline_stats", {}).get(
+            "build_seconds", 0
+        ),
+        "verification_seconds": round(time.monotonic() - started, 3),
+    }
+
+
+def publish_baseline(entry, inputs, req, profile, worker, response, max_bytes):
+    cache = entry / "ccache"
+    files = cache_manifest(cache, max_bytes)
+    if not any(name.endswith("R") for name in files):
+        raise ValueError("baseline compiler did not populate ccache")
+    seal_cache(cache)
+    sealed_files = cache_manifest(cache, max_bytes, hash_content=False)
+    for name, record in sealed_files.items():
+        record["sha256"] = files[name]["sha256"]
+    atomic(
+        entry / "sealed.json",
+        {
+            "inputs": inputs,
+            "files": sealed_files,
+            "origin": {
+                "base_commit": req["base_commit"],
+                "worker_sha256": sha(Path(worker).read_bytes()),
+                "recipe_sha256": profile["recipe_sha256"],
+            },
+            "baseline_stats": response.get("cache", {}),
+            "baseline_timings": response.get("timings", {}),
+        },
+    )
+    atomic(
+        entry / "state.json",
+        {"last_used_at": time.time(), "verified_at": time.time()},
+    )
+    return len(files)
+
+
 def prepare_cache(args, path, profile, req, state, deadline, logs):
     maximum = profile.get("cache", {}).get("max_gib", 0)
     if not maximum:
@@ -2015,28 +2073,7 @@ def prepare_cache(args, path, profile, req, state, deadline, logs):
     active = set(getattr(args, "active_kernel", [])) | {req["kernel"]["kernel"]}
     started = time.monotonic()
     if entry.is_dir() and (entry / "sealed.json").is_file():
-        sealed = verify_cache(entry, maximum * 1024**3)
-        if sealed["inputs"] != inputs:
-            raise ValueError("sealed baseline cache identity mismatch")
-        if not cache_room(caches, profile, active, keep=key, wanted=inputs):
-            remove_worktree(entry)
-            cache_room(caches, profile, active)
-            return None, {
-                "enabled": False,
-                "warning": "활성 커널의 기준 캐시가 전체 용량 한도를 초과했습니다. cache.total_gib를 늘리세요.",
-            }
-        print("검증한 기준 ccache를 읽기 전용으로 사용: " + key[:16], flush=True)
-        return entry / "ccache", {
-            "key": key,
-            "warmup": False,
-            "files": len(sealed["files"]),
-            "baseline_stats": sealed.get("baseline_stats", {}),
-            "baseline_timings": sealed.get("baseline_timings", {}),
-            "baseline_seconds": sealed.get("baseline_stats", {}).get(
-                "build_seconds", 0
-            ),
-            "verification_seconds": round(time.monotonic() - started, 3),
-        }
+        return reuse_sealed_cache(entry, profile, inputs, active, started)
     if not cache_room(
         caches, profile, active, reserve=maximum * 1024**3, wanted=inputs
     ):
@@ -2078,36 +2115,12 @@ def prepare_cache(args, path, profile, req, state, deadline, logs):
             raise ValueError(
                 "baseline cache build failed: " + response.get("error", "unknown error")
             )
-        files = cache_manifest(cache, maximum * 1024**3)
-        if not any(name.endswith("R") for name in files):
-            raise ValueError("baseline compiler did not populate ccache")
-        seal_cache(cache)
-        sealed_files = cache_manifest(cache, maximum * 1024**3, hash_content=False)
-        for name, record in sealed_files.items():
-            record["sha256"] = files[name]["sha256"]
-        atomic(
-            entry / "sealed.json",
-            {
-                "inputs": inputs,
-                "files": sealed_files,
-                "origin": {
-                    "base_commit": req["base_commit"],
-                    "worker_sha256": sha(Path(args.worker).read_bytes()),
-                    "recipe_sha256": profile["recipe_sha256"],
-                },
-                "baseline_stats": response.get("cache", {}),
-                "baseline_timings": response.get("timings", {}),
-            },
-        )
-        atomic(
-            entry / "state.json",
-            {"last_used_at": time.time(), "verified_at": time.time()},
-        )
+        file_count = publish_baseline(entry, inputs, req, profile, args.worker, response, maximum * 1024**3)
         published = True
         return cache, {
             "key": key,
             "warmup": True,
-            "files": len(files),
+            "files": file_count,
             "baseline_seconds": response.get("cache", {}).get(
                 "build_seconds", round(time.monotonic() - started, 3)
             ),
@@ -2117,8 +2130,8 @@ def prepare_cache(args, path, profile, req, state, deadline, logs):
     finally:
         if not (root / "container-name").exists():
             remove_worktree(root)
-        if not published and not (root / "container-name").exists():
-            remove_worktree(entry)
+            if not published:
+                remove_worktree(entry)
 
 
 def run_build(args):
@@ -2187,8 +2200,99 @@ def manage_cache(args):
             print(json.dumps({"verified": count, "full_audit": args.full}))
 
 
+@contextlib.contextmanager
+def build_attempt_directory(state):
+    root = Path(tempfile.mkdtemp(prefix="attempt-", dir=state))
+    try:
+        yield root
+    finally:
+        if not (root / "container-name").exists():
+            remove_worktree(root)
+
+
+def build_error_response(error):
+    return {
+        "success": False,
+        "kind": "disk_space" if disk_space_error(error) else "environment",
+        "error": str(error),
+        "log": "",
+    }
+
+
+def run_build_attempt(req, profile, worker, root, deadline, cache, number):
+    print(f"격리 빌드 시도 {number}: {req['kernel']['kernel']} · 이미지 {profile['image']}", flush=True)
+    record = {
+        "attempt": number,
+        "image": profile["image"],
+        "kind": "interrupted",
+        "success": False,
+        "clean_retry": number > 1,
+    }
+    try:
+        response, artifact = attempt(
+            req, profile, worker, root, max(1, deadline - time.monotonic()), cache=cache
+        )
+    except (Exception, KeyboardInterrupt) as error:
+        # Keep the interrupted attempt in provenance. Only worker responses can trigger a clean retry.
+        return build_error_response(error), record, "", None
+    record.update(
+        kind=response.get("kind"),
+        success=response.get("success"),
+        cache=response.get("cache", {}),
+        timings=response.get("timings", {}),
+    )
+    return response, record, response.get("log", ""), artifact
+
+
+def build_provenance(req, profile, worker, actual_limits, records, cache_info):
+    return {
+        "schema": 1,
+        "kernel": req["kernel"]["kernel"],
+        "base_commit": req["base_commit"],
+        "worker_sha256": sha(Path(worker).read_bytes()),
+        "packages_sha256": profile["packages_sha256"],
+        "recipe_sha256": profile["recipe_sha256"],
+        "build_tool": req["build_tool"],
+        "jobs": req["jobs"],
+        "effective_limits": actual_limits,
+        "attempts": records,
+        "cache": cache_info,
+    }
+
+
+def write_build_result(profile_dir, out, response, logs, provenance):
+    cache_info = provenance["cache"]
+    metrics = response.setdefault(
+        "cache", {"enabled": False, "hits": 0, "misses": 0, "hit_rate": None}
+    )
+    metrics.update(kernel=provenance["kernel"])
+    baseline = cache_info.get("baseline_stats", {})
+    expected_calls = baseline.get("hits", 0) + baseline.get("misses", 0)
+    calls = metrics.get("hits", 0) + metrics.get("misses", 0)
+    if metrics.get("enabled") and expected_calls >= 100 and calls < expected_calls // 2:
+        metrics["warning"] = (
+            "ccache 적용 컴파일 수가 기준 빌드보다 크게 줄었습니다. 컴파일러 경로를 확인하세요."
+        )
+    for field in ("key", "baseline_seconds", "verification_seconds", "warning"):
+        if field in cache_info:
+            metrics[field] = cache_info[field]
+    evidence = profile_dir / "evidence"
+    evidence.mkdir(mode=0o700, exist_ok=True)
+    atomic(evidence / (uuid.uuid4().hex + ".json"), provenance)
+    response["log"] = (
+        "\n".join(logs)
+        + "\n격리 환경: "
+        + json.dumps(provenance, ensure_ascii=False)
+        + "\nccache 측정: "
+        + json.dumps(metrics, ensure_ascii=False)
+        + "\n"
+    )
+    atomic(out / "environment-result.json", response)
+
+
 def run_locked(args, path, profile, req, out, actual_limits):
     touch_profile(path.parent)
+    response = None
     records = []
     logs = []
     # The one-time unpatched baseline (ccache warm-up) and the real build each
@@ -2205,122 +2309,41 @@ def run_locked(args, path, profile, req, out, actual_limits):
             raise ValueError("invalid old attempt directory")
         cleanup_container(stale)
         remove_worktree(stale)
-    response = {
-        "success": False,
-        "kind": "environment",
-        "error": "build did not start",
-        "log": "",
-    }
     cache_info = {"enabled": False}
+    minimum = profile.get("limits", {}).get("disk_free_mib", 61440)
     try:
-        require_space(
-            path.parent, profile.get("limits", {}).get("disk_free_mib", 61440)
-        )
+        require_space(path.parent, minimum)
         cache, cache_info = prepare_cache(
             args, path, profile, req, state, deadline, logs
         )
         if cache_info.get("warmup"):
             deadline = time.monotonic() + budget
         for index in range(2 if args.retry_clean else 1):
-            require_space(
-                path.parent, profile.get("limits", {}).get("disk_free_mib", 61440)
-            )
+            require_space(path.parent, minimum)
             if index:
                 print(
                     "환경 오류: 같은 고정 이미지와 새 빈 작업 공간으로 1회 재시도 (ccache 비활성)",
                     flush=True,
                 )
-            root = Path(tempfile.mkdtemp(prefix="attempt-", dir=state))
-            print(
-                "격리 빌드 시도 "
-                + str(index + 1)
-                + ": "
-                + req["kernel"]["kernel"]
-                + " · 이미지 "
-                + profile["image"],
-                flush=True,
-            )
-            record = {
-                "attempt": index + 1,
-                "image": profile["image"],
-                "kind": "interrupted",
-                "success": False,
-                "clean_retry": bool(index),
-            }
-            records.append(record)
-            try:
-                options = {"cache": cache} if cache is not None and not index else {}
-                response, artifact = attempt(
-                    req,
-                    profile,
-                    args.worker,
-                    root,
-                    max(1, deadline - time.monotonic()),
-                    **options
+                cache = None
+            with build_attempt_directory(state) as root:
+                response, record, log, artifact = run_build_attempt(
+                    req, profile, args.worker, root, deadline, cache, number=index + 1
                 )
-                record.update(
-                    kind=response.get("kind"), success=response.get("success")
-                )
-                record["cache"] = response.get("cache", {})
-                record["timings"] = response.get("timings", {})
-                logs.append(response.get("log", ""))
+                records.append(record)
+                logs.append(log)
                 if response.get("success"):
                     target = out / (req["name"] + ".ko")
                     temporary = target.with_suffix(".ko.tmp")
                     temporary.write_bytes(artifact)
                     os.replace(temporary, target)
                     break
-                if not retryable(response):
-                    break
-            finally:
-                if not (root / "container-name").exists():
-                    remove_worktree(root)
+            if record["kind"] == "interrupted" or not retryable(response):
+                break
     except (Exception, KeyboardInterrupt) as error:
-        response = {
-            "success": False,
-            "kind": "disk_space" if disk_space_error(error) else "environment",
-            "error": str(error),
-            "log": "",
-        }
-    metrics = response.setdefault(
-        "cache", {"enabled": False, "hits": 0, "misses": 0, "hit_rate": None}
-    )
-    metrics.update(kernel=req["kernel"]["kernel"])
-    baseline = cache_info.get("baseline_stats", {})
-    expected_calls = baseline.get("hits", 0) + baseline.get("misses", 0)
-    calls = metrics.get("hits", 0) + metrics.get("misses", 0)
-    if metrics.get("enabled") and expected_calls >= 100 and calls < expected_calls // 2:
-        metrics["warning"] = (
-            "ccache 적용 컴파일 수가 기준 빌드보다 크게 줄었습니다. 컴파일러 경로를 확인하세요."
-        )
-    for field in ("key", "baseline_seconds", "verification_seconds", "warning"):
-        if field in cache_info:
-            metrics[field] = cache_info[field]
-    provenance = {
-        "schema": 1,
-        "kernel": req["kernel"]["kernel"],
-        "base_commit": req["base_commit"],
-        "worker_sha256": sha(Path(args.worker).read_bytes()),
-        "packages_sha256": profile["packages_sha256"],
-        "recipe_sha256": profile["recipe_sha256"],
-        "build_tool": req["build_tool"],
-        "jobs": req["jobs"],
-        "effective_limits": actual_limits,
-        "attempts": records,
-        "cache": cache_info,
-    }
-    evidence = path.parent / "evidence"
-    evidence.mkdir(mode=0o700, exist_ok=True)
-    atomic(evidence / (uuid.uuid4().hex + ".json"), provenance)
-    response["log"] = (
-        "\n".join(logs)
-        + "\n격리 환경: "
-        + json.dumps(provenance, ensure_ascii=False)
-        + "\nccache 측정: "
-        + json.dumps(metrics, ensure_ascii=False)
-        + "\n"
-    )
-    atomic(out / "environment-result.json", response)
+        response = build_error_response(error)
+    provenance = build_provenance(req, profile, args.worker, actual_limits, records, cache_info)
+    write_build_result(path.parent, out, response, logs, provenance)
     return 0 if response.get("success") else 1
 
 

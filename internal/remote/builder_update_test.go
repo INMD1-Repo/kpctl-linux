@@ -218,6 +218,35 @@ func TestUpdateBuilderUbuntuSandboxPreservesAccountAndClearsStaleSelfUpdate(t *t
 	}
 }
 
+func TestUpdateBuilderValidatesInstalledAccount(t *testing.T) {
+	sysRoot := t.TempDir()
+	unit := filepath.Join(sysRoot, "etc/systemd/system/kpctl-builder.service")
+	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sshBin, scpBin := fakeTools(t)
+	s := &Session{SSH: &SSH{SSHBin: sshBin, SCPBin: scpBin}, Target: "test"}
+	bundles := makeTestBuilderBundles(t, hostArch(t))
+	opts := BuilderUpdateOptions{SysRoot: sysRoot, NoRestart: true}
+
+	if err := os.WriteFile(unit, []byte("[Service]\nUser=builder\nUser=root\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateBuilder(bundles, opts); err == nil || !strings.Contains(err.Error(), `사용자 "root"`) {
+		t.Fatalf("expected User=root rejection, got %v", err)
+	}
+	if err := os.WriteFile(unit, []byte("[Service]\nUser=builder\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateBuilder(bundles, opts); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(unit)
+	if err != nil || !strings.Contains(string(got), "\nGroup=builder\n") {
+		t.Fatalf("missing Group= fallback: %q, %v", got, err)
+	}
+}
+
 func TestUpdateBuilderRejectsMissingRoleAndArchMismatch(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash 없음")

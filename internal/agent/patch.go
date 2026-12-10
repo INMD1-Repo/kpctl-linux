@@ -2,10 +2,7 @@
 package agent
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -13,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/klpcheck"
 	"kpctl/internal/model"
 )
@@ -22,67 +20,107 @@ const retryAfterFailure = 10 * time.Minute
 
 // apply 는 컨트롤러가 원하는 버전에 맞춥니다. 무언가 바꿨으면 true.
 func (a *Agent) apply(d model.DesiredPatch) bool {
+	if !a.acceptsDesired(d) {
+		return false
+	}
+	action, loaded := a.planPatchAction(d)
+	if action == patchUpToDate {
+		if a.st.FailedAt.IsZero() {
+			return false
+		}
+		// 전환이 뒤늦게 끝났으면 이전 실패를 지우고 새 상태를 보고합니다.
+		a.recordApplyResult(d.Version, nil)
+		return true
+	}
+	if (action == patchLoad || action == patchRemoveAll) && a.inFailureBackoff(d.Version) {
+		return false
+	}
+	err := a.performApply(action, d, loaded)
+	a.recordApplyResult(d.Version, err)
+	return true
+}
+
+func (a *Agent) acceptsDesired(d model.DesiredPatch) bool {
 	// 제외는 보호 유지 요청입니다. v0 롤백처럼 기존 모듈을 내리지 않습니다.
-	if a.identityError != "" || a.distribution.BuildBlock() != "" || d.Blocked || (a.distribution != nil && (d.Track != a.distribution.Track() || (d.Version != 0 && d.ModuleName != model.NativeModuleName(d.Track, d.Version)))) || (a.distribution == nil && strings.HasPrefix(d.Track, "native__")) {
+	if a.identityError != "" || a.distribution.BuildBlock() != "" || d.Blocked {
 		return false
 	}
-	// 이미 맞으면 할 일 없음 (기록만 보지 않고 커널에 실제로 올라가 있는지까지 확인)
-	var upToDate bool
-	var cleanupOnly bool
+	if a.distribution == nil {
+		return !model.IsNativeTrack(d.Track)
+	}
+	if d.Track != a.distribution.Track() {
+		return false
+	}
+	return d.Version == 0 || d.ModuleName == model.NativeModuleName(d.Track, d.Version)
+}
+
+type patchAction int
+
+const (
+	patchUpToDate patchAction = iota
+	patchLoad
+	patchRemoveAll
+	patchCleanupOld
+)
+
+// 기존 모듈 정리가 필요하면 검사에 사용한 목록을 그대로 넘깁니다.
+// 새 모듈을 올릴 때는 전환이 끝난 뒤 activateVersion에서만 목록을 읽습니다.
+func (a *Agent) planPatchAction(d model.DesiredPatch) (patchAction, []string) {
 	if d.Version == 0 {
-		upToDate = a.st.Version == 0 && len(a.ourLoadedModules()) == 0 && len(a.st.Installed) == 0
-	} else {
-		if a.st.Version == d.Version && a.waitTransition(d.ModuleName, 0) {
-			sum, err := fileSHA256(a.installedModulePath(d.ModuleName))
-			cleanupOnly = err == nil && sum == d.SHA256
+		loaded := a.ourLoadedModules()
+		if a.st.Version == 0 && len(loaded) == 0 && len(a.st.Installed) == 0 {
+			return patchUpToDate, nil
 		}
-		upToDate = cleanupOnly && len(a.st.Installed) == 1 && a.st.Installed[0] == d.ModuleName
-		// 정리에 실패한 예전 부팅용 설치본이나 모듈이 있으면 다음 시도에서 정리합니다.
-		for _, names := range [][]string{a.st.Installed, a.ourLoadedModules()} {
-			for _, name := range names {
-				if name != d.ModuleName {
-					upToDate = false
-				}
-			}
+		return patchRemoveAll, loaded
+	}
+	if a.st.Version != d.Version || !a.waitTransition(d.ModuleName, 0) {
+		return patchLoad, nil
+	}
+	sum, err := fsutil.SHA256File(a.installedModulePath(d.ModuleName))
+	if err != nil || sum != d.SHA256 {
+		return patchLoad, nil
+	}
+	loaded := a.ourLoadedModules()
+	if len(a.st.Installed) != 1 || a.st.Installed[0] != d.ModuleName {
+		return patchCleanupOld, loaded
+	}
+	for _, name := range loaded {
+		if name != d.ModuleName {
+			return patchCleanupOld, loaded
 		}
 	}
-	if upToDate {
-		// 커널 전환이 뒤늦게 끝난 경우에도 예전 실패 기록을 계속 보고하지 않습니다.
-		if !a.st.FailedAt.IsZero() {
-			a.lastErr = ""
-			a.st.FailedVersion, a.st.FailedAt = 0, time.Time{}
-			if err := a.saveState(); err != nil {
-				log.Printf("상태 저장 실패: %v", err)
-			}
-			return true
-		}
-		return false
-	}
+	return patchUpToDate, nil
+}
 
-	// 직전에 실패한 버전은 잠시 쉬었다가 다시 시도
-	if !cleanupOnly && !a.st.FailedAt.IsZero() && d.Version == a.st.FailedVersion && time.Since(a.st.FailedAt) < retryAfterFailure {
-		return false
-	}
+func (a *Agent) inFailureBackoff(version int) bool {
+	return !a.st.FailedAt.IsZero() && version == a.st.FailedVersion && time.Since(a.st.FailedAt) < retryAfterFailure
+}
 
-	var err error
-	if cleanupOnly {
+func (a *Agent) performApply(action patchAction, d model.DesiredPatch, loaded []string) error {
+	switch action {
+	case patchCleanupOld:
 		a.st.Installed = appendUnique(a.st.Installed, d.ModuleName)
-		err = a.removeOurModules(d.ModuleName)
-	} else if d.Version == 0 {
+		return a.removeOurModules(d.ModuleName, loaded)
+	case patchRemoveAll:
 		log.Printf("컨트롤러 지시: 패치 모두 내림")
-		err = a.removeOurModules("")
-		if err == nil {
-			a.st.Version, a.st.ModuleName = 0, ""
+		if err := a.removeOurModules("", loaded); err != nil {
+			return err
 		}
-	} else {
+		a.st.Version, a.st.ModuleName = 0, ""
+		return nil
+	case patchLoad:
 		log.Printf("컨트롤러 지시: v%d (%s) 적용", d.Version, d.ModuleName)
-		err = a.loadVersion(d)
+		return a.loadVersion(d)
+	default:
+		return fmt.Errorf("알 수 없는 패치 작업: %d", action)
 	}
+}
 
+func (a *Agent) recordApplyResult(version int, err error) {
 	if err != nil {
 		log.Printf("적용 실패: %v", err)
 		a.lastErr = err.Error()
-		a.st.FailedVersion, a.st.FailedAt = d.Version, time.Now()
+		a.st.FailedVersion, a.st.FailedAt = version, time.Now()
 	} else {
 		a.lastErr = ""
 		a.st.FailedVersion, a.st.FailedAt = 0, time.Time{}
@@ -90,7 +128,6 @@ func (a *Agent) apply(d model.DesiredPatch) bool {
 	if serr := a.saveState(); serr != nil {
 		log.Printf("상태 저장 실패: %v", serr)
 	}
-	return true
 }
 
 // loadVersion 은 모듈을 받아 검증하고 적용·설치한 뒤, 이전 버전 모듈을 정리합니다.
@@ -98,7 +135,7 @@ func (a *Agent) loadVersion(d model.DesiredPatch) error {
 	if !strings.HasPrefix(d.ModuleName, a.cfg.ModulePrefix) {
 		return fmt.Errorf("모듈 이름 %q 가 접두사 %q 로 시작하지 않습니다", d.ModuleName, a.cfg.ModulePrefix)
 	}
-	if d.ModuleName == "" || len(d.ModuleName) > 55 || strings.Trim(d.ModuleName, "abcdefghijklmnopqrstuvwxyz0123456789_") != "" {
+	if !model.ValidModuleName(d.ModuleName) {
 		return fmt.Errorf("잘못된 모듈 이름: %q", d.ModuleName)
 	}
 	if err := a.checkCanLoad(d.ModuleName); err != nil {
@@ -116,7 +153,7 @@ func (a *Agent) loadVersion(d model.DesiredPatch) error {
 	if err := a.c.Download(d.URL, part); err != nil {
 		return err
 	}
-	sum, err := fileSHA256(part)
+	sum, err := fsutil.SHA256File(part)
 	if err != nil {
 		return err
 	}
@@ -164,7 +201,7 @@ func (a *Agent) activateVersion(d model.DesiredPatch, path string, timeout time.
 	a.st.Version, a.st.ModuleName = d.Version, d.ModuleName
 
 	// 이전 설치본이 남으면 부팅 시 예전 버전이 다시 올라갈 수 있으므로 정리 실패도 보고합니다.
-	if err := a.removeOurModules(d.ModuleName); err != nil {
+	if err := a.removeOurModules(d.ModuleName, a.ourLoadedModules()); err != nil {
 		return fmt.Errorf("v%d 전환 뒤 이전 모듈 정리 실패: %w", d.Version, err)
 	}
 	log.Printf("v%d 적용 완료", d.Version)
@@ -173,7 +210,7 @@ func (a *Agent) activateVersion(d model.DesiredPatch, path string, timeout time.
 
 // installVersion 은 설치 직후 중단된 작업도 파일 해시로 확인하여 이어갑니다.
 func (a *Agent) installVersion(d model.DesiredPatch, path string) error {
-	sum, err := fileSHA256(a.installedModulePath(d.ModuleName))
+	sum, err := fsutil.SHA256File(a.installedModulePath(d.ModuleName))
 	switch {
 	case os.IsNotExist(err):
 		if err := a.kpatch("install", path); err != nil {
@@ -197,10 +234,10 @@ func (a *Agent) installedModulePath(name string) string {
 
 // removeOurModules 는 keep 을 제외한 우리 모듈을 모두 내리고 설치본도 지웁니다.
 // keep 이 "" 이면 전부 지웁니다. 접두사가 다른 모듈은 절대 건드리지 않습니다.
-func (a *Agent) removeOurModules(keep string) error {
+func (a *Agent) removeOurModules(keep string, loaded []string) error {
 	var errs []string
 	failedUnload := map[string]bool{}
-	for _, name := range a.ourLoadedModules() {
+	for _, name := range loaded {
 		if name == keep {
 			continue
 		}
@@ -240,19 +277,6 @@ func (a *Agent) removeOurModules(keep string) error {
 		return fmt.Errorf("%s", strings.Join(errs, "; "))
 	}
 	return nil
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func shortHash(h string) string {

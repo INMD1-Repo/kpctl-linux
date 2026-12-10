@@ -39,7 +39,7 @@ func builderKindLabel(b *model.BuilderInfo) string {
 		return "Debian 네이티브"
 	}
 	for _, k := range b.Kernels {
-		if strings.HasPrefix(k, "native__") {
+		if model.IsNativeTrack(k) {
 			return "Debian 네이티브"
 		}
 	}

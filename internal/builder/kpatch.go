@@ -48,7 +48,7 @@ func (b *Builder) runKpatchMode(k KernelConfig, name, outDir string, patchFiles 
 		src, prepLog, err := b.kernelSource(ctx, k)
 		if err != nil {
 			out.Log = prepLog
-			return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+			return out, buildEnvError(err)
 		}
 		source = src
 		args = []string{"-s", src, "-c", filepath.Join(b.cfg.BootDir, "config-"+k.Kernel), "-v", k.Vmlinux, "-n", name, "-o", outDir}
@@ -61,7 +61,7 @@ func (b *Builder) runKpatchMode(k KernelConfig, name, outDir string, patchFiles 
 	args = append(args, patchFiles...)
 	env, err := b.buildEnvironment(ctx, k, source)
 	if err != nil {
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 	cmd := exec.CommandContext(ctx, b.cfg.KpatchBuild, args...)
 	cmd.Env = env
@@ -71,7 +71,7 @@ func (b *Builder) runKpatchMode(k KernelConfig, name, outDir string, patchFiles 
 	killProcessGroup(cmd)
 	finish, err := b.trackSourceBuild(ctx, k, source)
 	if err != nil {
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 
 	start := time.Now()
@@ -85,7 +85,7 @@ func (b *Builder) runKpatchMode(k KernelConfig, name, outDir string, patchFiles 
 	finishMeasurement()
 	out.Log = fmt.Sprintf("$ %s %s\n\n%s\n(소요 %s)\n", b.cfg.KpatchBuild, strings.Join(args, " "), string(output), time.Since(start).Round(time.Second))
 	if err := finish(runErr); err != nil {
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 
 	if runErr != nil {

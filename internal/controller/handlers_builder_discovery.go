@@ -26,8 +26,7 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req model.DiscoveredRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 
@@ -116,7 +115,7 @@ func (s *Server) storeDiscovered(kernel string, req model.DiscoveredRequest) (mo
 			u.ProblemFailure, u.ProblemResolution = nil, ""
 			upstreamHold(st.track(kernel), u)
 		}
-		if !strings.HasPrefix(kernel, "native__") && !req.Prerelease && ignoredReview == 0 && req.LatestTag != "" && validTag(req.LatestTag) {
+		if !model.IsNativeTrack(kernel) && !req.Prerelease && ignoredReview == 0 && req.LatestTag != "" && validTag(req.LatestTag) {
 			st.upstream(kernel).CollectedTag = req.LatestTag
 		}
 		if resp.AddedPatches > 0 {

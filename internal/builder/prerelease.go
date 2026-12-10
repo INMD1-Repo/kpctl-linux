@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -92,23 +93,7 @@ func (b *Builder) savePrereleaseEvidence(evidence prereleaseEvidence) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(dir, ".prerelease-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	if _, err := file.Write(data); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Sync(); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), filepath.Join(dir, evidence.Kernel+".json"))
+	return fsutil.WriteFileAtomic(filepath.Join(dir, evidence.Kernel+".json"), data, 0o600)
 }
 
 func (b *Builder) discoverPrerelease(k KernelConfig) (more bool, err error) {

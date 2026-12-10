@@ -30,20 +30,26 @@ func TestURLHostPort(t *testing.T) {
 
 func TestHostsEntry(t *testing.T) {
 	u := "https://kpatch.internal:8443"
-	ok := Facts{NameResolves: "no", ControllerIP: "10.0.0.1", ViaIP: "200"}
-	if got := ok.HostsEntry(u); got != "10.0.0.1 kpatch.internal" {
-		t.Fatalf("HostsEntry = %q", got)
-	}
-	for name, f := range map[string]Facts{
-		"이름을 찾음":    {NameResolves: "yes", ControllerIP: "10.0.0.1", ViaIP: "200"},
-		"IP 로도 실패":  {NameResolves: "no", ControllerIP: "10.0.0.1", ViaIP: "000"},
-		"SSH 주소 모름": {NameResolves: "no", ViaIP: "200"},
-		"URL 이 IP":  {NameResolves: "ip"},
+	// 등록할 때는 DNS 가 풀리든 말든 항상 고정합니다. SSH 로 접속해 온 컨트롤러 IP 가 응답하면 그 IP 를 우선.
+	for name, c := range map[string]struct {
+		f    Facts
+		want string
+	}{
+		"이름 못 찾음, SSH 주소 응답":     {Facts{NameResolves: "no", ControllerIP: "10.0.0.1", ViaIP: "200"}, "10.0.0.1 kpatch.internal"},
+		"이름 찾음, SSH 주소 응답":       {Facts{Controller: "200", NameResolves: "yes", NameIP: "10.0.0.1", ControllerIP: "10.0.0.1", ViaIP: "200"}, "10.0.0.1 kpatch.internal"},
+		"이름이 다른 주소, SSH 주소 우선":   {Facts{Controller: "200", NameResolves: "yes", NameIP: "192.0.2.5", ControllerIP: "10.0.0.1", ViaIP: "200"}, "10.0.0.1 kpatch.internal"},
+		"SSH 주소 응답 없음, 이름으로 접속됨": {Facts{Controller: "200", NameResolves: "yes", NameIP: "192.0.2.5", ControllerIP: "10.0.0.9", ViaIP: "000"}, "192.0.2.5 kpatch.internal"},
+		"SSH 주소 모름, 이름으로 접속됨":    {Facts{Controller: "200", NameResolves: "yes", NameIP: "192.0.2.5"}, "192.0.2.5 kpatch.internal"},
+		"이름 찾았지만 접속 안 됨":         {Facts{Controller: "000", NameResolves: "yes", NameIP: "192.0.2.5", ControllerIP: "10.0.0.9", ViaIP: "000"}, ""},
+		"이름 못 찾고 SSH 주소도 실패":     {Facts{NameResolves: "no", ControllerIP: "10.0.0.1", ViaIP: "000"}, ""},
+		"SSH 주소 모름, 이름도 못 찾음":    {Facts{NameResolves: "no", ViaIP: "200"}, ""},
+		"URL 이 IP": {Facts{NameResolves: "ip"}, ""},
 	} {
-		if got := f.HostsEntry(u); got != "" {
-			t.Errorf("%s: HostsEntry = %q, want 빈 값", name, got)
+		if got := c.f.HostsEntry(u); got != c.want {
+			t.Errorf("%s: HostsEntry = %q, want %q", name, got, c.want)
 		}
 	}
+	ok := Facts{NameResolves: "no", ControllerIP: "10.0.0.1", ViaIP: "200"}
 	if got := ok.HostsEntry("https://10.0.0.1:8443"); got != "" {
 		t.Errorf("IP URL: HostsEntry = %q", got)
 	}
@@ -65,7 +71,11 @@ func TestPreflightScriptFallsBackToSSHAddress(t *testing.T) {
 	port := strings.TrimPrefix(srv.URL, "https://127.0.0.1:")
 	ctrl := "https://kpctl-test.invalid:" + port
 
-	run := func(sshConn string) map[string]string {
+	run := func(sshConn string, urls ...string) map[string]string {
+		ctrl := ctrl
+		if len(urls) > 0 {
+			ctrl = urls[0]
+		}
 		name, p := urlHostPort(ctrl)
 		cmd := exec.Command("bash", "-s", "--", ctrl, name, p)
 		cmd.Stdin = strings.NewReader(preflightScript)
@@ -100,6 +110,21 @@ func TestPreflightScriptFallsBackToSSHAddress(t *testing.T) {
 	}
 	if p := controllerProblem(ctrl, f); !strings.Contains(p, "SSH 로 접속한 주소 127.0.0.2") {
 		t.Errorf("안내 문구: %s", p)
+	}
+
+	// 이름이 풀려도 등록할 때는 고정: DNS 순서가 바뀌어도 이름을 잃지 않게
+	local := "https://localhost:" + port
+	facts := func(kv map[string]string) Facts {
+		return Facts{Controller: kv["controller"], NameResolves: kv["nameresolves"], NameIP: kv["nameip"], ControllerIP: kv["controllerip"], ViaIP: kv["viaip"]}
+	}
+	kv = run("127.0.0.1 50000 127.0.0.1 22", local)
+	if got := facts(kv).HostsEntry(local); kv["nameresolves"] != "yes" || got != "127.0.0.1 localhost" {
+		t.Fatalf("이름이 풀릴 때 고정: HostsEntry = %q (%v)", got, kv)
+	}
+	// SSH 로 접속해 온 주소가 응답하지 않으면 이름으로 접속된 주소(IPv4 우선)를 고정
+	kv = run("127.0.0.2 50000 127.0.0.1 22", local)
+	if got := facts(kv).HostsEntry(local); kv["controller"] != "200" || kv["nameip"] != "127.0.0.1" || got != "127.0.0.1 localhost" {
+		t.Fatalf("이름 주소 고정: HostsEntry = %q (%v)", got, kv)
 	}
 }
 

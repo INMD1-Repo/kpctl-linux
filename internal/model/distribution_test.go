@@ -128,3 +128,53 @@ func TestNativeReleaseABI(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeTrackHelpers(t *testing.T) {
+	for name, want := range map[string]bool{"native__debian__12": true, "native__": true, "native_x": false, "6.8.0-85-generic": false, "": false} {
+		if got := IsNativeTrack(name); got != want {
+			t.Errorf("IsNativeTrack(%q) = %v, want %v", name, got, want)
+		}
+	}
+	for name, want := range map[string]bool{"kpctl_abc_v1": true, "a": true, strings.Repeat("a", 55): true, strings.Repeat("a", 56): false, "": false, "Upper": false, "../x": false, "a-b": false} {
+		if got := ValidModuleName(name); got != want {
+			t.Errorf("ValidModuleName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+// Track 과 NativeReleaseABI 는 같은 ABI·버전 규칙을 써야 합니다.
+func TestTrackFollowsNativeReleaseABI(t *testing.T) {
+	id := strings.Repeat("b", 40)
+	cases := []struct {
+		release, abi, version string
+		want                  bool
+	}{
+		{"12", "6.1.0-57-amd64", "6.1.192-1", true},
+		{"12", "6.1.0-57-amd64", "6.1.192-1~deb12u1", true},
+		{"12", "6.1.0-57-arm64", "6.1.192-1", false},
+		{"12", "6.1.0-57-amd64", "6.12.1-1", false},
+		{"13", "6.12.48+deb13-amd64", "6.12.48-1", true},
+		{"13", "6.12.48+deb13-amd64", "6.12.49-1", false}, // 업스트림 버전 불일치
+		{"14", "6.12.48+deb13-amd64", "6.12.48-1", false},
+	}
+	for _, c := range cases {
+		if got := NativeReleaseABI("debian", c.release, c.abi, c.version); got != c.want {
+			t.Errorf("NativeReleaseABI(%s, %s, %s) = %v, want %v", c.release, c.abi, c.version, got, c.want)
+		}
+		k := DistributionKernel{Distro: "debian", Release: c.release, Arch: "amd64", ABI: c.abi, Version: c.version, BuildID: id}
+		if got := k.Track() != ""; got != c.want {
+			t.Errorf("Track(%+v) 생성 = %v, want %v", k, got, c.want)
+		}
+	}
+	if NativeReleaseABI("debia", "n12", "6.1.0-57-amd64", "6.1.192-1") {
+		t.Error("배포판·릴리스 이어 붙이기를 허용함")
+	}
+	k := DistributionKernel{Distro: "debian", Release: "12", Arch: "amd64", ABI: "6.1.0-57-amd64", Version: "6.1.192-1~deb12u1", BuildID: id}
+	if track := k.Track(); !strings.Contains(track, "6.1.192-1_tdeb12u1") || !IsNativeTrack(track) {
+		t.Errorf("~ 인코딩이 바뀌었습니다: %q", track)
+	}
+	k.Arch = "x86_64"
+	if k.Track() != "" {
+		t.Error("amd64 외 아키텍처 트랙 허용")
+	}
+}

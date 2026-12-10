@@ -18,24 +18,54 @@ type DistributionKernel struct {
 	BuildID string `json:"build_id"`
 }
 
-var profiles = map[string][2]*regexp.Regexp{
-	"debian12": {regexp.MustCompile(`^6\.1\.0-[0-9]+-amd64$`), regexp.MustCompile(`^6\.1\.[0-9]+-[0-9]+([+~]deb12u[0-9]+)?$`)},
-	"debian13": {regexp.MustCompile(`^6\.12\.[0-9]+\+deb13(\.[0-9]+)?-amd64$`), regexp.MustCompile(`^6\.12\.[0-9]+-[0-9]+([+~]deb13u[0-9]+)?$`)},
+// NativeTrackPrefix 는 네이티브(배포판) 배포 트랙 키의 앞부분입니다.
+// 예: native__debian__12__amd64__6.1.0-28-amd64__6.1.119-1__<build id>
+const NativeTrackPrefix = "native__"
+
+// IsNativeTrack 은 이름이 네이티브 트랙 키 모양으로 시작하는지 봅니다.
+// 앞부분만 보므로, 키 전체가 올바른지는 DistributionTrack 으로 확인하세요.
+func IsNativeTrack(name string) bool { return strings.HasPrefix(name, NativeTrackPrefix) }
+
+// maxTrackLen 은 트랙 키의 최대 길이입니다 (파일 이름으로도 쓰이기 때문).
+const maxTrackLen = 200
+
+// releaseProfile 은 지원하는 Debian 릴리스 하나의 커널 이름 규칙입니다.
+type releaseProfile struct {
+	abi     *regexp.Regexp // uname -r 모양 (예: 6.1.0-28-amd64)
+	version *regexp.Regexp // 패키지 버전 모양 (예: 6.1.119-1, 6.1.119-1+deb12u1)
+}
+
+// profiles 의 키는 배포판+주 릴리스입니다 (예: "debian12").
+var profiles = map[string]releaseProfile{
+	"debian12": {
+		abi:     regexp.MustCompile(`^6\.1\.0-[0-9]+-amd64$`),
+		version: regexp.MustCompile(`^6\.1\.[0-9]+-[0-9]+([+~]deb12u[0-9]+)?$`),
+	},
+	"debian13": {
+		abi:     regexp.MustCompile(`^6\.12\.[0-9]+\+deb13(\.[0-9]+)?-amd64$`),
+		version: regexp.MustCompile(`^6\.12\.[0-9]+-[0-9]+([+~]deb13u[0-9]+)?$`),
+	},
 }
 var buildID = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
+// debianProfile 은 지원하는 Debian 릴리스의 규칙을 돌려줍니다.
+// distro 도 따로 확인하므로 "debia"+"n12" 같은 이어 붙이기는 통과하지 못합니다.
+func debianProfile(distro, release string) (releaseProfile, bool) {
+	p, ok := profiles[distro+release]
+	return p, ok && distro == "debian"
+}
+
 // SupportsDistributionABI는 배포판·릴리스·아키텍처에 맞는 ABI 프로파일이 있는지 확인합니다.
 func SupportsDistributionABI(distro, release, arch, abi string) bool {
-	p, ok := profiles[distro+release]
-	return ok && distro == "debian" && (arch == "x86_64" || arch == "amd64") && p[0].MatchString(abi)
+	p, ok := debianProfile(distro, release)
+	return ok && (arch == "x86_64" || arch == "amd64") && p.abi.MatchString(abi)
 }
 
 // DistributionForABI 는 uname -r 값이 지원하는 Debian 기본 AMD64 커널이면 배포판과 주 릴리스를 돌려줍니다.
 func DistributionForABI(abi string) (distro, release string) {
-	for _, name := range []string{"debian12", "debian13"} {
-		if profiles[name][0].MatchString(abi) {
-			d := strings.TrimRight(name, "0123456789")
-			return d, name[len(d):]
+	for _, release := range []string{"12", "13"} {
+		if profiles["debian"+release].abi.MatchString(abi) {
+			return "debian", release
 		}
 	}
 	return "", ""
@@ -72,7 +102,7 @@ var ubuntuKernelName = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-[a-z][
 // KernelFamily는 uname 또는 트랙 키를 분류하며 Ubuntu 패턴과 겹치는 Debian 접미사를 먼저 확인합니다.
 func KernelFamily(key string) string {
 	switch {
-	case strings.HasPrefix(key, "native__"), IsDistributionKernelName(key), nativeArchSuffix.MatchString(key):
+	case IsNativeTrack(key), IsDistributionKernelName(key), nativeArchSuffix.MatchString(key):
 		return KernelFamilyDistribution
 	case ubuntuKernelName.MatchString(key):
 		return KernelFamilyUbuntu
@@ -88,16 +118,14 @@ func IsUbuntuKernelKey(k string) bool { return KernelFamily(k) == KernelFamilyUb
 func IsDistributionKernelKey(k string) bool { return KernelFamily(k) == KernelFamilyDistribution }
 
 // Track은 패키지와 ABI 식별 정보를 검증해서 배포 트랙 키를 만듭니다.
+// 트랙 키 안에서는 패키지 버전의 "~" 를 "_t" 로 바꿔 적습니다 (DistributionTrack 이 되돌림).
 func (k DistributionKernel) Track() string {
-	p, ok := profiles[k.Distro+k.Release]
-	if !ok || k.Distro != "debian" || k.Arch != "amd64" || !buildID.MatchString(k.BuildID) || !p[0].MatchString(k.ABI) {
+	if k.Arch != "amd64" || !buildID.MatchString(k.BuildID) || !NativeReleaseABI(k.Distro, k.Release, k.ABI, k.Version) {
 		return ""
 	}
-	if !p[1].MatchString(k.Version) || k.Release == "13" && strings.SplitN(k.ABI, "+", 2)[0] != strings.SplitN(k.Version, "-", 2)[0] {
-		return ""
-	}
-	track := strings.Join([]string{"native", k.Distro, k.Release, k.Arch, k.ABI, strings.ReplaceAll(k.Version, "~", "_t"), k.BuildID}, "__")
-	if len(track) > 200 {
+	version := strings.ReplaceAll(k.Version, "~", "_t")
+	track := NativeTrackPrefix + strings.Join([]string{k.Distro, k.Release, k.Arch, k.ABI, version, k.BuildID}, "__")
+	if len(track) > maxTrackLen {
 		return ""
 	}
 	return track
@@ -109,14 +137,21 @@ func DistributionTrack(track string) (DistributionKernel, bool) {
 	if len(f) != 7 || f[0] != "native" {
 		return DistributionKernel{}, false
 	}
-	k := DistributionKernel{f[1], f[2], f[3], f[4], strings.ReplaceAll(f[5], "_t", "~"), f[6]}
+	k := DistributionKernel{
+		Distro:  f[1],
+		Release: f[2],
+		Arch:    f[3],
+		ABI:     f[4],
+		Version: strings.ReplaceAll(f[5], "_t", "~"),
+		BuildID: f[6],
+	}
 	return k, k.Track() == track
 }
 
 // NativeTagVersion은 공식 Debian 커널 Git 태그에서 패키지 버전을 복원하고 정규 형식을 검증합니다.
 func NativeTagVersion(distro, release, tag string) (string, bool) {
-	p, ok := profiles[distro+release]
-	if !ok || distro != "debian" || !strings.HasPrefix(tag, "debian/") || strings.Contains(tag, "~") {
+	p, ok := debianProfile(distro, release)
+	if !ok || !strings.HasPrefix(tag, "debian/") || strings.Contains(tag, "~") {
 		return "", false
 	}
 	raw := strings.TrimPrefix(tag, "debian/")
@@ -124,19 +159,27 @@ func NativeTagVersion(distro, release, tag string) (string, bool) {
 		return "", false
 	}
 	version := strings.ReplaceAll(raw, "_", "~")
-	if !p[1].MatchString(version) || "debian/"+strings.ReplaceAll(version, "~", "_") != tag {
+	if !p.version.MatchString(version) || "debian/"+strings.ReplaceAll(version, "~", "_") != tag {
 		return "", false
 	}
 	return version, true
 }
 
 // NativeReleaseABI는 공식 최신 릴리스 보고의 ABI 이름이 릴리스 프로파일과 패키지 버전에 맞는지 확인합니다.
+// 트랙 키(Track)도 같은 규칙을 씁니다.
 func NativeReleaseABI(distro, release, abi, version string) bool {
-	p, ok := profiles[distro+release]
-	if !ok || distro != "debian" || !p[0].MatchString(abi) || !p[1].MatchString(version) {
+	p, ok := debianProfile(distro, release)
+	if !ok || !p.abi.MatchString(abi) || !p.version.MatchString(version) {
 		return false
 	}
-	return release != "13" || strings.SplitN(abi, "+", 2)[0] == strings.SplitN(version, "-", 2)[0]
+	// Debian 13 은 ABI 이름에 업스트림 버전이 들어 있어 패키지 버전과 같아야 합니다.
+	// 예: ABI 6.12.38+deb13-amd64 ↔ 버전 6.12.38-1
+	if release == "13" {
+		abiUpstream, _, _ := strings.Cut(abi, "+")
+		versionUpstream, _, _ := strings.Cut(version, "-")
+		return abiUpstream == versionUpstream
+	}
+	return true
 }
 
 const TrixieBlocked = "Debian 13 stock 6.12는 식별·공식 소스 조사 전용입니다. IBT 활성, CONFIG_KLP_BUILD 없음: trixie-security의 정식 linux-image-amd64 업데이트를 설치하고 계획된 재부팅 후 실행 커널을 확인하세요."
@@ -172,7 +215,7 @@ func KernelBuildBlock(key string) string {
 	if k, ok := DistributionTrack(key); ok {
 		return k.BuildBlock()
 	}
-	if profiles["debian13"][0].MatchString(key) {
+	if profiles["debian13"].abi.MatchString(key) {
 		return TrixieBlocked
 	}
 	if IsDistributionKernelKey(key) {
@@ -231,6 +274,11 @@ func (p *DistributionProof) Valid(track string) bool {
 	}
 	return false
 }
+
+var moduleName = regexp.MustCompile(`^[a-z0-9_]{1,55}$`)
+
+// ValidModuleName 은 모듈 이름이 파일 경로에 써도 안전한 모양인지 봅니다 (영소문자·숫자·_ 1~55자).
+func ValidModuleName(name string) bool { return moduleName.MatchString(name) }
 
 // NativeModuleName은 트랙 해시와 버전으로 네이티브 모듈 이름을 만듭니다.
 func NativeModuleName(track string, version int) string {

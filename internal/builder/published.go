@@ -170,24 +170,26 @@ func (b *Builder) officialTargetTag(k KernelConfig, remote bool) (string, error)
 	if s == nil || (b.cfg.autoKernels() && s.Codename != b.cfg.Series) || (b.cfg.Series != "" && s.Codename != b.cfg.Series) {
 		return "", fmt.Errorf("%s 의 정식 GA 커널 배포 계열을 확인하지 못했습니다", k.Kernel)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	aptCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	version, err := publishedKernelVersion(ctx, s.Codename, s.Kernel)
+	version, err := publishedKernelVersion(aptCtx, s.Codename, s.Kernel)
 	if err != nil {
 		return "", err
 	}
 	tag := "Ubuntu-" + version
-	var args []string
+	// APT 확인과 Git 확인은 제한 시간을 따로 둡니다. Launchpad 재시도가 APT 에 쓴 시간에 잘리지 않게 합니다.
+	var out string
 	if remote {
-		args = []string{"-C", k.GitDir, "ls-remote", "--tags", "--refs", "origin", "refs/tags/" + tag}
+		gitCtx, gitCancel := context.WithTimeout(context.Background(), lsRemoteTimeout)
+		defer gitCancel()
+		out, err = lsRemoteTags(gitCtx, k.GitDir, "refs/tags/"+tag)
 	} else {
-		args = []string{"-C", k.GitDir, "tag", "-l", tag}
+		out, err = git(k.GitDir, "tag", "-l", tag)
 	}
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
 	if err != nil {
 		return "", fmt.Errorf("정식 배포 %s 의 Git 태그 확인 실패: %w", version, err)
 	}
-	if strings.TrimSpace(string(out)) == "" {
+	if strings.TrimSpace(out) == "" {
 		return "", fmt.Errorf("정식 배포 %s 에 대응하는 Git 태그가 없습니다", version)
 	}
 	return tag, nil

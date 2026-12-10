@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -22,7 +23,7 @@ func TestSigningDownloadRequiresReleasedMetadataAndMatchingBytes(t *testing.T) {
 	if err := os.WriteFile(path, []byte("verified-next-key"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	sum, err := fileSHA256(path)
+	sum, err := fsutil.SHA256File(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func TestSigningDownloadRequiresReleasedMetadataAndMatchingBytes(t *testing.T) {
 	callAPI(t, s, "GET", url, "", http.StatusNotFound)
 	// 기본(무키) URL도 승인 전(JobBuilt)에는 내려주지 않습니다.
 	callAPI(t, s, "GET", "/artifacts/"+testKernel+"/"+module+".ko", "", http.StatusNotFound)
-	defaultSum, err := fileSHA256(s.artifactFile(testKernel, module))
+	defaultSum, err := fsutil.SHA256File(s.artifactFile(testKernel, module))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,8 +70,7 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req model.UpstreamReport
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	if err := validateUpstreamReport(&req); err != nil {
@@ -110,8 +109,7 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 // 배포판 트랙은 공식 최신 태그 보고만 허용하며 릴리스 제한보다 입력 검증을 먼저 수행합니다.
 func (s *Server) handleNativeUpstream(w http.ResponseWriter, r *http.Request, kernel string, k model.DistributionKernel) {
 	var req model.UpstreamReport
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	if req.CollectedTag != "" || req.Problem != nil || req.ProblemKind != "" || req.ProblemFailure != nil ||

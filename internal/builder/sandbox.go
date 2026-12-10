@@ -61,7 +61,7 @@ func (b *Builder) runSandboxBuild(k KernelConfig, name, outDir string, patches [
 	}
 	base, err := git(k.GitDir, "rev-parse", "--verify", k.BaseTag+"^{commit}")
 	if err != nil {
-		return out, fmt.Errorf("%w: %v", errBuildEnv, err)
+		return out, buildEnvError(err)
 	}
 	if err = os.MkdirAll(outDir, 0o750); err != nil {
 		return out, err
@@ -110,11 +110,9 @@ func (b *Builder) runSandboxBuild(k KernelConfig, name, outDir string, patches [
 	}
 	cmd := exec.CommandContext(ctx, b.cfg.Sandbox.Helper, args...)
 	log.Printf("[%s] 일회용 격리 빌드: %s (프로파일 %s)", k.Kernel, name, profile)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Let the helper remove its container before escalating. Killing only the
 	// Podman client would leave compilers running in another process group.
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 30 * time.Second
+	signalProcessGroup(cmd, syscall.SIGTERM, 30*time.Second)
 	b.setStep("일회용 격리 환경 준비·컴파일")
 	output, runErr := b.commandOutput(cmd)
 	out.Log = string(output)

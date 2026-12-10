@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -107,7 +107,7 @@ func (s *Server) approvalTarget(id int, allowPrerelease, automated bool) (kernel
 		case j.Status != model.JobBuilt:
 			checkErr = fail(http.StatusConflict, "작업 %d 은 %s 상태라 승인할 수 없습니다 (built 만 가능)", id, j.Status)
 		default:
-			if strings.HasPrefix(j.Kernel, "native__") {
+			if model.IsNativeTrack(j.Kernel) {
 				if err := s.checkDistributionProof(st, j); err != nil {
 					checkErr = fail(http.StatusConflict, "공식 서명 패키지 증거 검증 실패: %v", err)
 					return
@@ -153,7 +153,7 @@ func (s *Server) publishApprovedJob(st *State, job *model.Job, who string, first
 	kernel, module := job.Kernel, job.ModuleName
 	active := artifacts[activeKey]
 	for key, artifact := range artifacts {
-		actual, err := fileSHA256(s.signingArtifactFile(kernel, module, key))
+		actual, err := fsutil.SHA256File(s.signingArtifactFile(kernel, module, key))
 		if err != nil || actual != artifact.SHA256 {
 			return fail(http.StatusConflict, "시험한 키 %s 사본의 SHA256이 게시 전에 바뀌었습니다", key)
 		}

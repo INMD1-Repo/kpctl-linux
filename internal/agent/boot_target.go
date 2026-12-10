@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -79,7 +80,7 @@ func (a *Agent) verifyBootFiles(t model.BootTarget) error {
 	files := map[string]string{filepath.Join(boot, "vmlinuz-"+t.Kernel): t.ImageSHA256, filepath.Join(boot, "config-"+t.Kernel): t.ConfigSHA256, a.cfg.GrubConfig: t.GrubSHA256}
 	files[filepath.Join(boot, initrd)] = t.InitrdSHA256
 	for path, want := range files {
-		if sum, err := fileSHA256(path); err != nil || sum != want {
+		if sum, err := fsutil.SHA256File(path); err != nil || sum != want {
 			return fmt.Errorf("준비된 커널·initrd·GRUB 파일 변경: %s", filepath.Base(path))
 		}
 	}

@@ -31,53 +31,20 @@ type kernelPrepareResult struct {
 
 // maybePrepareKernel은 요청과 기존 부팅 상태를 대조해 커널 준비를 시작합니다. 준비 작업의 결과는 보고 주기에서 반영합니다.
 func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
-	if !resp.PrepareKernel || resp.Reboot != nil || resp.RebootID != 0 || a.st.PendingReboot != nil || a.st.BootChoiceArmed || a.prepareDone != nil {
+	if !resp.PrepareKernel || resp.Reboot != nil || resp.RebootID != 0 || a.prepareBusy() {
 		return false
 	}
 	kernel := a.kernelRelease()
-	proof := resp.PrepareDistribution
-	if a.distribution != nil {
-		if proof == nil || !proof.Valid(proof.Track) || a.identityError != "" || resp.PrepareKernelTargetID != "" {
-			return false
-		}
-		target, _ := model.DistributionTrack(proof.Track)
-		if !model.NewerNativeABI(kernel, target.ABI) {
-			return false
-		}
-	} else if proof != nil || model.LTSForKernel(kernel) == nil || model.IsHWESignature(a.kernelSignature()) {
-		return false
-	}
-	// Only an explicit request bound to the currently validated record permits
-	// refreshing an old prepared target. Keep it until the helper atomically
-	// publishes its replacement; ordinary preparation never overwrites records.
-	info, recordErr := os.Lstat(a.cfg.BootTargetPath)
-	if resp.PrepareKernelTargetID != "" {
-		if recordErr != nil || !info.Mode().IsRegular() {
-			return false
-		}
-		target, _ := a.bootTarget()
-		if target == nil || target.ID != resp.PrepareKernelTargetID {
-			return false
-		}
-		if next, err := a.grubEnv(); err != nil || next != "" {
-			return false
-		}
-	} else if !os.IsNotExist(recordErr) {
-		// Corrupt records and dangling symlinks also require review.
+	if !a.supportsPrepareTarget(kernel, resp) || !a.bootTargetSlotReady(resp.PrepareKernelTargetID) {
 		return false
 	}
 	now := time.Now()
-	// 새 관리자 요청(원인을 고친 뒤 다시 누름)은 재시도 대기를 건너뜁니다. 요청 시각을 기록해
-	// 같은 요청으로 반복 실행하지 않으며, 두 시계를 비교하지 않아 시계 차이와 무관합니다.
 	var request time.Time
 	if resp.PrepareKernelRequest != nil {
 		request = *resp.PrepareKernelRequest
 	}
-	if p := a.st.KernelPrepare; p != nil && p.Kernel == kernel {
-		fresh := !request.IsZero() && !request.Equal(p.Request)
-		if now.Before(p.NextAttemptAt) && !fresh {
-			return false
-		}
+	if a.prepareInBackoff(kernel, now, request) {
+		return false
 	}
 	parent := a.prepareCtx
 	if parent == nil {
@@ -105,6 +72,49 @@ func (a *Agent) maybePrepareKernel(resp model.ReportResponse) bool {
 	a.startKernelPrepare(parent, resp)
 	log.Print("공식 커널 자동 준비 시작 (재부팅은 관리자 승인 필요)")
 	return true
+}
+
+func (a *Agent) prepareBusy() bool {
+	return a.st.PendingReboot != nil || a.st.BootChoiceArmed || a.prepareDone != nil
+}
+
+func (a *Agent) supportsPrepareTarget(kernel string, resp model.ReportResponse) bool {
+	proof := resp.PrepareDistribution
+	if a.distribution == nil {
+		return proof == nil && model.LTSForKernel(kernel) != nil && !model.IsHWESignature(a.kernelSignature())
+	}
+	if proof == nil || !proof.Valid(proof.Track) || a.identityError != "" || resp.PrepareKernelTargetID != "" {
+		return false
+	}
+	target, _ := model.DistributionTrack(proof.Track)
+	return model.NewerNativeABI(kernel, target.ABI)
+}
+
+// 기존 기록은 관리자가 검증된 ID를 지정했고 다음 부팅 선택이 없을 때만 교체합니다.
+func (a *Agent) bootTargetSlotReady(id string) bool {
+	info, err := os.Lstat(a.cfg.BootTargetPath)
+	if id == "" {
+		// Corrupt records and dangling symlinks also require review.
+		return os.IsNotExist(err)
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	target, _ := a.bootTarget()
+	if target == nil || target.ID != id {
+		return false
+	}
+	next, err := a.grubEnv()
+	return err == nil && next == ""
+}
+
+func (a *Agent) prepareInBackoff(kernel string, now, request time.Time) bool {
+	p := a.st.KernelPrepare
+	if p == nil || p.Kernel != kernel || !now.Before(p.NextAttemptAt) {
+		return false
+	}
+	// 새 관리자 요청은 두 시계의 차이와 무관하게 재시도 대기를 건너뜁니다.
+	return request.IsZero() || request.Equal(p.Request)
 }
 
 // startKernelPrepare는 준비 작업을 백그라운드에서 실행하고 완료 결과를 보고 주기로 전달합니다.

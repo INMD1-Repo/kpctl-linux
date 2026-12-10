@@ -3,90 +3,43 @@ package updater
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"kpctl/internal/fsutil"
 )
 
-// atomicCopyFile은 복사본의 권한과 디스크 기록을 확정한 뒤 대상 파일을 교체합니다.
-func atomicCopyFile(src, dst string, mode os.FileMode) error {
-	in, err := os.Open(src)
-	if err != nil {
+type installLog struct {
+	sysRoot string
+	items   []string
+}
+
+func (l *installLog) record(dst string) {
+	l.items = append(l.items, dst)
+}
+
+func (l *installLog) copy(src, dst string, mode os.FileMode) error {
+	path := sysPath(l.sysRoot, dst)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	defer in.Close()
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if err := fsutil.CopyFileAtomic(src, path, mode); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".kpctl-upd-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := io.Copy(tmp, in); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		return err
-	}
-	cleanup = false
+	l.record(dst)
 	return nil
 }
 
-// atomicWriteFile은 완성된 바이트와 권한을 임시 파일에 기록하고 대상 경로로 옮깁니다.
-func atomicWriteFile(dst string, data []byte, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+func (l *installLog) write(dst string, data []byte, mode os.FileMode) error {
+	path := sysPath(l.sysRoot, dst)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".kpctl-upd-*")
-	if err != nil {
+	if err := fsutil.WriteFileAtomic(path, data, mode); err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, dst); err != nil {
-		return err
-	}
-	cleanup = false
+	l.record(dst)
 	return nil
 }
 
@@ -107,12 +60,13 @@ func copyDirTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		return atomicCopyFile(path, target, info.Mode().Perm())
+		return fsutil.CopyFileAtomic(path, target, info.Mode().Perm())
 	})
 }
 
 // replaceDir는 새 디렉터리를 준비한 뒤 기존 디렉터리와 교체하고 실패하면 백업을 복구합니다.
-func replaceDir(dst string, populate func(tmpDir string) error) error {
+func (l *installLog) replaceDir(dir string, populate func(tmpDir string) error) error {
+	dst := sysPath(l.sysRoot, dir)
 	parent := filepath.Dir(dst)
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
@@ -151,5 +105,6 @@ func replaceDir(dst string, populate func(tmpDir string) error) error {
 	if backup != "" {
 		_ = os.RemoveAll(backup)
 	}
+	l.record(dir)
 	return nil
 }

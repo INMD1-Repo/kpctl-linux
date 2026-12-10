@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"kpctl/internal/fsutil"
 )
 
 func sysPath(sysRoot string, elems ...string) string {
@@ -47,5 +49,8 @@ func SaveState(sysRoot string, st *State) error {
 		return err
 	}
 	data = append(data, '\n')
-	return atomicWriteFile(p, data, 0o644)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(p, data, 0o644)
 }

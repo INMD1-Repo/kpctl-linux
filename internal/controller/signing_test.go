@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"kpctl/internal/fsutil"
 	"kpctl/internal/model"
 )
 
@@ -270,7 +271,7 @@ exec "$@"`)
 			if err != nil || string(data) != expectedPayload(t, s, "module", key) {
 				t.Fatalf("시도 %d 키 %s의 서명/치환/원본 재사용 실패: %q (%v)", attempt, key, data, err)
 			}
-			sum, err := fileSHA256(path)
+			sum, err := fsutil.SHA256File(path)
 			if err != nil || artifacts[key].SHA256 != sum || !artifacts[key].Signed {
 				t.Fatalf("서명 사본의 해시가 실제 바이트와 다름: %+v %s (%v)", artifacts[key], sum, err)
 			}

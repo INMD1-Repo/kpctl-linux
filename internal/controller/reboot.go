@@ -99,8 +99,7 @@ func (s *Server) handleHostReboot(w http.ResponseWriter, r *http.Request, who st
 	s.rebootMu.Lock()
 	defer s.rebootMu.Unlock()
 	var req model.RebootRequest
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	id := r.PathValue("id")
@@ -114,7 +113,7 @@ func (s *Server) handleHostReboot(w http.ResponseWriter, r *http.Request, who st
 			return fail(http.StatusNotFound, "호스트가 없습니다")
 		}
 		if req.Cancel {
-			if h.RebootApproval != nil && h.RebootApproval.DispatchedAt != nil {
+			if rebootDispatched(h) {
 				return fail(http.StatusConflict, "이미 실행을 전달했습니다. 실제 부팅 결과를 확인하세요")
 			}
 			finishReboot(h, "cancelled", "관리자가 재부팅 승인을 취소했습니다")
@@ -156,8 +155,7 @@ func (s *Server) handleRebootClaim(w http.ResponseWriter, r *http.Request, id st
 	s.rebootMu.Lock()
 	defer s.rebootMu.Unlock()
 	var req model.RebootClaim
-	if err := readJSON(r, &req); err != nil {
-		writeErr(w, err)
+	if !decodeRequest(w, r, &req) {
 		return
 	}
 	s.refreshRebootDrain(id)

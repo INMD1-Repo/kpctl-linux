@@ -148,76 +148,96 @@ func printHosts(st *model.StatusResponse) {
 	fmt.Fprintln(tw, "호스트\tID\t주소\tOS\t아키텍처\t에이전트\t링\t커널\t적용/목표\t상태\t드레인\t정책\t마지막 보고\t준비된 다음 커널\t서명 필요\t배포 자격·경고")
 	excluded := 0
 	for _, h := range st.Hosts {
+		trackKey := h.Status.TrackKey()
+		hwe := model.HWEWithGAName(h.Status) // HWE 커널에는 패치를 주지 않으므로 목표 버전이 없음
 		target := 0
-		if t := tracks[h.Status.TrackKey()]; t != nil && !model.HWEWithGAName(h.Status) {
+		if t := tracks[trackKey]; t != nil && !hwe {
 			target = t.TargetVersion(h.Ring)
 		}
 		state := hostState(h, target, st.Now)
-		if model.HWEWithGAName(h.Status) && state == "정상" {
+		if hwe && state == "정상" {
 			state = "HWE 미지원"
 		}
-		prepared := "준비 필요"
-		if h.Status.Distribution != nil {
-			prepared = "기준 커널 대기"
-			if h.NativeJumpTrack == "" && h.NativeLatestVersion != "" {
-				switch h.NativeKernelState {
-				case "latest":
-					prepared = "최신 커널 (" + nativeKernelName(h.Status.Distribution.ABI, h.Status.Distribution.Version) + ")"
-				case "behind":
-					prepared = nativeKernelName(h.NativeLatestABI, h.NativeLatestVersion) + " 출시됨"
-				}
-			} else if k, ok := model.DistributionTrack(h.NativeJumpTrack); ok {
-				prepared = k.ABI + " 준비 가능"
-			}
-		}
-		if h.Status.BootTarget != nil {
-			prepared = h.Status.BootTarget.Kernel
-		}
-		required, warning := model.SignaturePolicy(h.Status.SecureBoot, h.Status.Lockdown, h.Status.SigEnforce)
-		if h.Status.SignatureRequired {
-			required = true
-		}
-		if h.Status.SecurityWarning != "" {
-			warning = h.Status.SecurityWarning
-		}
-		eligibility := ""
-		if e := h.RolloutEligibility; e != nil {
-			eligibility = e.Status
-			if e.KeyID != "" {
-				eligibility += " (" + e.KeyID + ")"
-			}
-			if e.Reason != "" {
-				eligibility += ": " + e.Reason
-			}
-			if e.Warning != "" {
-				warning = e.Warning
-			}
-			if strings.HasPrefix(e.Status, "blocked_") {
-				excluded++
-			}
-		}
-		if warning != "" {
-			eligibility += " / 경고: " + warning
-		}
-		var osName, arch, agentVersion string
-		if i := h.Info; i != nil {
-			if i.OS != "" {
-				osName = strings.TrimSpace(model.DistroLabel(i.OS) + " " + i.OSVersion)
-			}
-			arch, agentVersion = i.Arch, i.AgentVersion
-		}
-		kernel := h.Status.TrackKey()
+		kernel := trackKey
 		if kernel == "" {
 			kernel = h.Status.Kernel
 		}
+		required, eligibility, blocked := hostEligibilityLabel(h)
+		if blocked {
+			excluded++
+		}
+		osName, arch, agentVersion := hostInfoLabels(h)
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			h.Hostname, h.ID, dash(h.Addr), dash(osName), dash(arch), dash(agentVersion), h.Ring, kernel, model.VersionLabel(h.Status.Version), model.VersionLabel(target),
-			state, drainState(h), h.RebootPolicy, ago(st.Now, h.LastSeen), prepared, yes(required), eligibility)
+			state, drainState(h), h.RebootPolicy, ago(st.Now, h.LastSeen), preparedKernelLabel(h), yes(required), eligibility)
 	}
 	tw.Flush()
 	if excluded > 0 {
 		fmt.Printf("배포 제외: %d대 (사유는 배포 자격·경고 열 참조)\n", excluded)
 	}
+}
+
+// preparedKernelLabel 은 "준비된 다음 커널" 열 문구입니다.
+// 부팅 대상이 정해졌으면 그 커널, Debian 호스트면 최신 커널 출시·준비 상태를 보여 줍니다.
+func preparedKernelLabel(h *model.Host) string {
+	if h.Status.BootTarget != nil {
+		return h.Status.BootTarget.Kernel
+	}
+	if h.Status.Distribution == nil {
+		return "준비 필요"
+	}
+	if h.NativeJumpTrack == "" && h.NativeLatestVersion != "" {
+		switch h.NativeKernelState {
+		case "latest":
+			return "최신 커널 (" + nativeKernelName(h.Status.Distribution.ABI, h.Status.Distribution.Version) + ")"
+		case "behind":
+			return nativeKernelName(h.NativeLatestABI, h.NativeLatestVersion) + " 출시됨"
+		}
+	} else if k, ok := model.DistributionTrack(h.NativeJumpTrack); ok {
+		return k.ABI + " 준비 가능"
+	}
+	return "기준 커널 대기"
+}
+
+// hostEligibilityLabel 은 "서명 필요" 여부와 "배포 자격·경고" 열 문구를 만듭니다.
+// 배포에서 제외된(blocked_*) 호스트면 blocked 가 true 입니다.
+func hostEligibilityLabel(h *model.Host) (required bool, label string, blocked bool) {
+	required, warning := model.SignaturePolicy(h.Status.SecureBoot, h.Status.Lockdown, h.Status.SigEnforce)
+	if h.Status.SignatureRequired {
+		required = true
+	}
+	if h.Status.SecurityWarning != "" {
+		warning = h.Status.SecurityWarning
+	}
+	if e := h.RolloutEligibility; e != nil {
+		label = e.Status
+		if e.KeyID != "" {
+			label += " (" + e.KeyID + ")"
+		}
+		if e.Reason != "" {
+			label += ": " + e.Reason
+		}
+		if e.Warning != "" {
+			warning = e.Warning
+		}
+		blocked = strings.HasPrefix(e.Status, "blocked_")
+	}
+	if warning != "" {
+		label += " / 경고: " + warning
+	}
+	return required, label, blocked
+}
+
+// hostInfoLabels 는 에이전트가 보고한 OS·아키텍처·에이전트 버전 표시 문구입니다 (모르면 "").
+func hostInfoLabels(h *model.Host) (osName, arch, agentVersion string) {
+	i := h.Info
+	if i == nil {
+		return "", "", ""
+	}
+	if i.OS != "" {
+		osName = strings.TrimSpace(model.DistroLabel(i.OS) + " " + i.OSVersion)
+	}
+	return osName, i.Arch, i.AgentVersion
 }
 
 // hostState 는 호스트 상태를 한 단어로 요약합니다.

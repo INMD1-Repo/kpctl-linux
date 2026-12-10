@@ -30,7 +30,7 @@ func TestInstallBuilderReportsOriginalAndCleanupFailures(t *testing.T) {
 	sshBin := filepath.Join(t.TempDir(), "ssh")
 	fake := `#!/bin/bash
 case "${@: -1}" in
-  mktemp*) echo /tmp/kpctl-builder.test ;;
+  mktemp*) echo /tmp/kpctl-builder.test01 ;;
   "rm -rf "*) echo 'cleanup connection lost' >&2; exit 255 ;;
   *) exit 2 ;;
 esac
@@ -42,7 +42,7 @@ esac
 	err := s.InstallBuilder(&Bundle{Dir: filepath.Join(t.TempDir(), "missing-bundle")}, BuilderInstallOptions{})
 	var exitErr *exec.ExitError
 	if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &exitErr) || exitErr.ExitCode() != 255 ||
-		!strings.Contains(err.Error(), "/tmp/kpctl-builder.test 삭제 실패") ||
+		!strings.Contains(err.Error(), "/tmp/kpctl-builder.test01 삭제 실패") ||
 		!strings.Contains(err.Error(), "cleanup connection lost") {
 		t.Fatalf("expected the bundle and cleanup failures with their paths, got %v", err)
 	}

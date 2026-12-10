@@ -75,21 +75,25 @@ class Archive:
 
     def file(self, name, checksum=None):
         path = self.entry(name)
-        if not path.exists() or checksum and self.fetch and digest(path) != checksum:
+        mismatch = f"SHA256 mismatch: {name}; check --cache generation and retry with --fetch"
+        if path.exists():
+            if not checksum or digest(path) == checksum:
+                return path
+            require(self.fetch, mismatch)
+        else:
             require(self.fetch, f"missing signed archive input: {path}")
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-                try:
-                    with urllib.request.build_opener(NoRedirect).open(f"{self.root}/{name}", timeout=90) as stream:
-                        shutil.copyfileobj(stream, f)
-                    f.close()
-                    if checksum:
-                        require(digest(Path(f.name)) == checksum, f"SHA256 mismatch: {name}; check --cache generation and retry with --fetch")
-                    os.replace(f.name, path)
-                finally:
-                    Path(f.name).unlink(missing_ok=True)
-        if checksum:
-            require(digest(path) == checksum, f"SHA256 mismatch: {name}; check --cache generation and retry with --fetch")
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            try:
+                with urllib.request.build_opener(NoRedirect).open(f"{self.root}/{name}", timeout=90) as stream:
+                    shutil.copyfileobj(stream, f)
+                f.close()
+                if checksum:
+                    require(digest(Path(f.name)) == checksum, mismatch)
+                os.replace(f.name, path)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
         return path
 
 
