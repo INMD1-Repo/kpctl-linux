@@ -293,6 +293,32 @@ def say(monitor, message):
         print(message, file=sys.stderr)
 
 
+def trial_error_summary(err, limit=1500):
+    """First compiler problem lines of a failed trial; the 8 KiB build tail stays in the activity log."""
+    lines = [" ".join(line.split()) for line in str(err).splitlines()]
+    return "\n".join(line for line in lines if line)[:limit]
+
+
+def report_trial(client, track, monitor, *, title, release, paths, candidate_id, result, error="", seconds=0.0, job_id=0):
+    """Record one trial build on the controller's build history (patch screen).
+
+    Failed candidates never become patches, so without this record a Debian track that keeps
+    failing shows nothing on the patch screen. Best effort: an older controller without the
+    endpoint, or a network error, must not stop collection.
+    """
+    if client is None:
+        return
+    builder = monitor.claim.get("builder", "") if monitor is not None else ""
+    report = dict(builder=builder, title=title, release=release, paths=list(paths), candidate_id=candidate_id,
+                  result=result, error=error, seconds=round(max(0.0, seconds), 1), job_id=job_id or 0)
+    try:
+        client.request("/api/builder/kernels/" + track + "/trials", report)
+    except (OSError, ValueError, urllib.error.URLError) as err:
+        if isinstance(err, urllib.error.HTTPError):
+            err.close()
+        say(monitor, f"시험 빌드 기록 보고 건너뜀: {short_error(err)}")
+
+
 class NativeMonitor:
     limit = 256 * 1024  # model.BuilderLogLimit
     failure_tail = 60   # compiler lines kept in the activity log when a compile fails
@@ -631,14 +657,24 @@ def process_release(action, plan, base, fixed, *, work, cache, fetch, paths, cve
     if parent_id:
         require(parent_id in active_ids, "parent is no longer active")
     trial = work / "trial"
-    with monitor.compiler(trial, title) if monitor else nullcontext():
-        compile_module(plan, inputs, 1, active + [patch.encode()], trial)
+    record = dict(title=title, release=fixed.get("version", ""), paths=sorted(set(paths)), candidate_id=candidate_id)
+    started = time.monotonic()
+    try:
+        with monitor.compiler(trial, title) if monitor else nullcontext():
+            compile_module(plan, inputs, 1, active + [patch.encode()], trial)
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        report_trial(client, inputs["proof"]["track"], monitor, result="failed", error=trial_error_summary(err),
+                     seconds=time.monotonic() - started, **record)
+        raise
+    seconds = time.monotonic() - started
     added = dict(parent_candidate=parent_id, fixed_release=fixed_receipt, commit=fixed["revision"], title=title, cves=cves, content=patch)
     request = {"expected_active": active_ids, "patches": [added]}
     if reviewed is not None:
         request["reviewed_base"] = inputs["proof"]
     reply = client.request(path + "/discovered", request)
     print(json.dumps(reply))
+    report_trial(client, inputs["proof"]["track"], monitor, result="passed", job_id=reply.get("job_id") or 0,
+                 seconds=seconds, **record)
     say(monitor, f"후보 {candidate_id} 제출: 패치 {reply.get('added_patches', 0)}건, 작업 {reply.get('job_id', '-')}")
 
 
@@ -815,7 +851,7 @@ def trial_auto_candidate(plan, inputs, patches, trial, version, rel, monitor):
             compile_module(plan, inputs, 1, patches, trial)
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         say(monitor, f"[auto-discover] {version} {rel} 시험 빌드 건너뜀: {short_error(err)}")
-        return str(err)[:400]
+        return str(err)
     return None
 
 
@@ -866,11 +902,15 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
                 candidate_id = fixed["revision"] + "/" + checksum
                 if candidate_id in known_commits or candidate_id in tried:
                     continue
+                started = time.monotonic()
                 failure = trial_auto_candidate(plan, base_inputs, active_bytes + [patch.encode()],
                                                scratch / f"trial-{index}", fixed["version"], rel, monitor)
+                trial = dict(title=f"{fixed['version']} ({rel})", release=fixed["version"], paths=[rel],
+                             candidate_id=candidate_id, seconds=time.monotonic() - started)
                 if failure is not None:
-                    tried[candidate_id] = failure
+                    tried[candidate_id] = failure[:400]
                     _save_auto_tried(state_path, tried)
+                    report_trial(client, track, monitor, result="failed", error=trial_error_summary(failure), **trial)
                     continue
                 added = dict(
                     parent_candidate=parent_id,
@@ -888,6 +928,7 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
                 }
                 reply = client.request(api_base + "/discovered", req)
                 print(json.dumps(reply))
+                report_trial(client, track, monitor, result="passed", job_id=reply.get("job_id") or 0, **trial)
                 say(monitor, f"[auto-discover] {fixed['version']} {rel} 시험 빌드 통과 → 자동 핀 등록·작업 {reply.get('job_id', '-')}")
                 return True
     say(monitor, "[auto-discover] 시험할 새 후보 없음")

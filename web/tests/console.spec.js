@@ -17,6 +17,7 @@ async function prepare(page, { status = statusFixture(), route } = {}) {
     if (path === '/api/status') return intercepted.fulfill({ json: status });
     if (path === '/api/settings') return intercepted.fulfill({ json: settingsFixture() });
     if (path === '/api/coverage') return intercepted.fulfill({ json: coverageFixture({ source_stale: true }) });
+    if (path.endsWith('/trials')) return intercepted.fulfill({ json: [] });
     if (path.endsWith('/patches')) return intercepted.fulfill({ json: [{ id: 'p1', state: 'active', title: '검토할 수정', cves: ['CVE-2026-43083'], source: 'ubuntu' }] });
     if (path.endsWith('/diff')) return intercepted.fulfill({ contentType: 'text/plain', body: '+safe\n-unsafe' });
     if (path === '/api/audit') return intercepted.fulfill({ contentType: 'text/plain', body: 'first\nsecond' });

@@ -17,6 +17,7 @@ function mount({ status = statusFixture(), coverage = coverageFixture(), route }
     if (call.path === '/api/status') return response(status);
     if (call.path === '/api/settings') return response(settingsFixture());
     if (call.path.startsWith('/api/coverage?')) return response(coverage);
+    if (call.path.endsWith('/trials')) return response([]);
     if (call.path.endsWith('/patches')) return response([{ id: 'p1', state: 'active', title: '검토할 수정', cves: ['CVE-2026-43083'], source: 'ubuntu' }]);
     if (call.path.endsWith('/diff')) return response('+safe\n-unsafe', 200, 'text/plain');
     if (call.path.endsWith('/log')) return response('build log <script>alert(1)</script>', 200, 'text/plain');
@@ -108,6 +109,29 @@ describe('React 관리자 화면', () => {
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '취소하고 재시험' }));
     await waitFor(() => expect(app.mutations()).toHaveLength(1));
     expect(app.mutations()[0]).toMatchObject({ method: 'DELETE', path: `/api/kernels/${kernel}/commits/${commit}/exclude` });
+  });
+
+  it('패치가 없는 커널도 패치 화면에서 시험 빌드와 누적 빌드 기록을 보여 준다', async () => {
+    const trials = [
+      { at: new Date(Date.now() - 60_000).toISOString(), builder: 'kpctl-d13-builder', title: '6.1.194-1 (arch/x86/events/amd/uncore.c)',
+        release: '6.1.194-1', candidate_id: 'b'.repeat(40) + '/' + 'c'.repeat(64), result: 'failed', seconds: 812,
+        error: 'livepatch build failed\nuncore.c:120: error: implicit declaration' },
+      { at: new Date(Date.now() - 3600_000).toISOString(), title: '6.1.193-1 (net/core/dev.c)', result: 'passed', job_id: 2 },
+    ];
+    const app = mount({ route: (call) => call.path.endsWith('/trials') ? response(trials)
+      : call.path.endsWith('/patches') ? response([]) : undefined });
+    await ready(); await page('패치');
+    expect(await screen.findByText('이 커널에는 패치가 없습니다.')).toBeTruthy();
+    const history = screen.getByRole('heading', { name: '빌드 기록' }).closest('section');
+    expect(within(history).getByText('시험 실패')).toBeTruthy();
+    expect(within(history).getByText('livepatch build failed')).toBeTruthy();
+    expect(within(history).getByText('kpctl-d13-builder · 14분')).toBeTruthy();
+    expect(within(history).getByText('시험 통과')).toBeTruthy();
+    expect(within(history).getByText('패치 등록 → 작업 2')).toBeTruthy();
+    expect(within(history).getByText('누적 빌드')).toBeTruthy();
+    const rows = [...history.querySelectorAll('tbody tr')].map((tr) => tr.children[1].textContent);
+    expect(rows).toEqual(['누적 빌드', '시험 빌드', '시험 빌드']);
+    expect(app.calls.some((call) => call.path === '/api/kernels/6.8.0-136-generic/trials')).toBe(true);
   });
 
   it('관리자 제외로 수집을 계속할 때 실제 원인 해결 문구를 붙이지 않는다', async () => {

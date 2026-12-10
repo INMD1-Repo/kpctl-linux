@@ -111,11 +111,16 @@ export function initialData(scenario = 'mixed') {
     builder.resources = { cpus: 10, jobs: 10, load1: i ? 0.3 : 8.5, memory_total: 16 * 1073741824,
       memory_available: 5 * 1073741824, disk_total: 150 * 1073741824, disk_available: 83 * 1073741824 };
   }
+  const trials = scenario === 'empty' ? {} : { [kernels[0]]: [
+    { at: ago(4), builder: 'demo-builder', title: 'Ubuntu-6.8.0-148.148 가상 후보 (net/core/dev.c)', release: '6.8.0-148.148', paths: ['net/core/dev.c'],
+      result: 'failed', error: 'livepatch build failed\nnet/core/dev.c: error: 가상 컴파일 오류 (실제 빌드 아님)', seconds: 412 },
+    { at: ago(12), builder: 'demo-builder', title: patches[kernels[0]][2].title, release: '6.8.0-147.147', result: 'passed', job_id: 6, seconds: 380 },
+  ] };
   if (scenario === 'empty') {
     status.hosts = []; status.jobs = []; status.tracks = []; status.builders = {}; status.latest_released = {}; status.released_tags = {}; status.upstream = {};
     for (const kernel of Object.keys(patches)) delete patches[kernel];
   }
-  return { scenario, status, patches, signing, settings, fileSettings: structuredClone(settings), audit: [`${ago()}\tdemo\t가상 개발 환경 시작`] };
+  return { scenario, status, patches, trials, signing, settings, fileSettings: structuredClone(settings), audit: [`${ago()}\tdemo\t가상 개발 환경 시작`] };
 }
 
 export function coverageData(host, params) {

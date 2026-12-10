@@ -289,6 +289,7 @@ export function createDemoStore({ testVMEnabled = true, signingMode = 'always' }
       const kernel = parts[2], track = s.tracks.find(t => t.kernel === kernel);
       if (!track) return fail(404, '가상 커널이 없습니다.');
       if (method === 'GET' && parts[3] === 'patches') return ok(structuredClone(data.patches[kernel] || []));
+      if (method === 'GET' && parts[3] === 'trials') return ok(structuredClone(data.trials?.[kernel] || []));
       if (method === 'POST') {
         if (parts[3] === 'auto') track.auto_hold = body.hold ? '개발 환경에서 일시 중지' : '';
         else if (parts[3] === 'promote') {

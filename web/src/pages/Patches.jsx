@@ -6,6 +6,7 @@ import { hostTrack, knownKernels } from "../selectors.js";
 import { ConfirmButton, Empty, Resource } from "../ui.jsx";
 import PatchTable from "./patches/PatchTable.jsx";
 import ExcludedPatches from "./patches/ExcludedPatches.jsx";
+import BuildHistory from "./patches/BuildHistory.jsx";
 
 function RebuildButton({ kernel, inventoryOnly }) {
   if (inventoryOnly) return <span className="warning">{inventoryOnly.rollout_eligibility?.reason}</span>;
@@ -25,6 +26,10 @@ export default function Patches() {
   const kernel = kernels.includes(selection) ? selection : kernels[0] || "";
   const resource = useResource(
     kernel ? kernelPath(kernel) + "/patches" : null,
+    revision,
+  );
+  const trials = useResource(
+    kernel ? kernelPath(kernel) + "/trials" : null,
     revision,
   );
   const inventoryOnly = status.hosts.find(h => hostTrack(h) === kernel &&
@@ -53,6 +58,9 @@ export default function Patches() {
           {patches => <PatchTable patches={patches} jobs={status.jobs} />}
         </Resource>
       </section>
+      <Resource resource={trials}>
+        {list => <BuildHistory kernel={kernel} trials={list} jobs={status.jobs} now={status.now} />}
+      </Resource>
       <ExcludedPatches kernel={kernel} patches={unpatchable} />
     </>
   );

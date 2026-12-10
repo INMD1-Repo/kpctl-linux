@@ -12,19 +12,20 @@ import (
 // State 는 컨트롤러가 기억하는 모든 것입니다. data_dir/state.json 에 통째로 저장됩니다.
 // (호스트 수십~수백 대 규모에서는 JSON 파일 하나로 충분합니다. DB 가 필요 없습니다.)
 type State struct {
-	SigningCertSHA256 map[string]string             `json:"signing_cert_sha256,omitempty"`
-	MOKRequests       map[string]*MOKEnrollment     `json:"mok_requests,omitempty"`
-	NextJobID         int                           `json:"next_job_id"`
-	NextPatchID       int                           `json:"next_patch_id"`
-	NextRebootID      int                           `json:"next_reboot_id"`
-	Tracks            map[string]*model.Track       `json:"tracks"`
-	Patches           []*model.Patch                `json:"patches"`
-	Jobs              []*model.Job                  `json:"jobs"`
-	Hosts             map[string]*model.Host        `json:"hosts"`
-	Unpatchable       []*model.Unpatchable          `json:"unpatchable"`
-	Upstream          map[string]*model.Upstream    `json:"upstream,omitempty"` // 커널 → Ubuntu 최신 상황
-	Builders          map[string]*model.BuilderInfo `json:"builders,omitempty"` // 빌드 서버 이름 → 마지막 확인
-	TestVMs           map[string]testvm.Instance    `json:"test_vms,omitempty"`
+	SigningCertSHA256 map[string]string              `json:"signing_cert_sha256,omitempty"`
+	MOKRequests       map[string]*MOKEnrollment      `json:"mok_requests,omitempty"`
+	NextJobID         int                            `json:"next_job_id"`
+	NextPatchID       int                            `json:"next_patch_id"`
+	NextRebootID      int                            `json:"next_reboot_id"`
+	Tracks            map[string]*model.Track        `json:"tracks"`
+	Patches           []*model.Patch                 `json:"patches"`
+	Jobs              []*model.Job                   `json:"jobs"`
+	Hosts             map[string]*model.Host         `json:"hosts"`
+	Unpatchable       []*model.Unpatchable           `json:"unpatchable"`
+	Upstream          map[string]*model.Upstream     `json:"upstream,omitempty"` // 커널 → Ubuntu 최신 상황
+	Builders          map[string]*model.BuilderInfo  `json:"builders,omitempty"` // 빌드 서버 이름 → 마지막 확인
+	Trials            map[string][]model.TrialRecord `json:"trials,omitempty"`   // 커널 → 최근 시험 빌드 결과 (오래된 것부터, trialHistoryLimit 개까지)
+	TestVMs           map[string]testvm.Instance     `json:"test_vms,omitempty"`
 
 	// 자동 배포 전체 일시 중지 (재시작해도 유지)
 	AutoPaused   bool   `json:"auto_paused,omitempty"`

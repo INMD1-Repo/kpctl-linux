@@ -39,6 +39,8 @@ sudo kpctl install-builder build-bookworm 6.1.0-57-amd64
 | 수동 독립 검증 (기본) | 독립 신뢰 환경에서 `prepare`·`fixed-proof`·`candidate-proof`를 생성해 컨트롤러 `data_dir/distribution-proofs/`에 직접 배치 | 빌더 토큰에 승인 핀 쓰기 권한 없음 |
 | `kpctl install-builder -auto-pin` | `base-proof.json` 자동 등록 + `native_auto_pin` 활성화. 새 공식 릴리스의 `.c` 변경을 자동 시험·핀 등록·누적 빌드 | 빌더 호스트·토큰까지 신뢰 경계 확장 (후보는 CVE 없이 파일 단위 제출) |
 
+시험 빌드에 실패한 후보는 패치로 남지 않습니다. 빌더는 후보마다 통과·실패를 `POST /api/builder/kernels/{track}/trials`로 보고하고, 컨트롤러는 커널마다 최근 100건을 보관합니다. 웹 **패치** 화면의 **빌드 기록**(`GET /api/kernels/{track}/trials`)에서 무엇을 시험했고 왜 실패했는지 확인합니다. 이 보고가 실패해도 수집은 계속됩니다.
+
 ### 수동 기준 계획 (`base.json`)
 
 ```sh

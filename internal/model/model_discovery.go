@@ -100,3 +100,25 @@ type DiscoveredResponse struct {
 	AddedPatches int `json:"added_patches"`
 	JobID        int `json:"job_id"` // 0 = 작업을 만들지 않음
 }
+
+// 시험 빌드 결과 값 (TrialRecord.Result).
+const (
+	TrialPassed = "passed"
+	TrialFailed = "failed"
+)
+
+// TrialRecord 는 빌드 서버가 후보 하나를 시험 빌드한 결과입니다.
+// 통과한 후보는 패치가 되지만 실패한 후보는 패치 목록에 남지 않으므로(배포판 네이티브 수집),
+// 관리 화면의 빌드 기록에서 시험한 것과 결과를 볼 수 있게 컨트롤러가 커널별로 최근 것만 보관합니다.
+type TrialRecord struct {
+	At          time.Time `json:"at"`                     // 컨트롤러가 받은 시각
+	Builder     string    `json:"builder,omitempty"`      // 보고한 빌드 서버 이름
+	Title       string    `json:"title"`                  // 예: "6.1.194-1 (arch/x86/events/amd/uncore.c)"
+	Release     string    `json:"release,omitempty"`      // 수정이 들어 있는 공식 릴리스 버전
+	Paths       []string  `json:"paths,omitempty"`        // 후보가 바꾼 소스 파일
+	CandidateID string    `json:"candidate_id,omitempty"` // 배포판 후보 ID (릴리스 리비전/패치 SHA256)
+	Result      string    `json:"result"`                 // TrialPassed | TrialFailed
+	Error       string    `json:"error,omitempty"`        // 실패 이유 (앞부분만)
+	Seconds     float64   `json:"seconds,omitempty"`      // 시험 빌드에 걸린 시간
+	JobID       int       `json:"job_id,omitempty"`       // 통과해 만들어진 누적 빌드 작업
+}
