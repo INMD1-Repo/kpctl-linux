@@ -2,6 +2,8 @@
 
 이 디렉터리의 [kpatch](kpatch)는 저장소에 함께 보관한 모듈 관리 스크립트이며 내부 VERSION은 0.9.11입니다. [kpatch.service](kpatch.service)는 부팅 시 설치된 모듈을 불러오는 systemd oneshot입니다. 원본 저작권·라이선스 고지는 스크립트 상단에 유지합니다. 상위 프로젝트는 [dynup/kpatch](https://github.com/dynup/kpatch)입니다.
 
+상위 원본과 다른 점은 하나입니다. 모듈 이름을 읽는 `get_module_section_string`의 awk 정규식 `\s`를 POSIX 문자 클래스 `[[:space:]]`로 바꿨습니다. Debian의 기본 awk인 mawk는 `\s`를 지원하지 않습니다. 원본 그대로 쓰면 `kpatch load`가 "failed to get module name"으로 실패합니다. 회귀 시험은 [kpatch_script_test.go](../../internal/remote/kpatch_script_test.go)에 있습니다.
+
 이 파일은 컨트롤러나 kpatch-build의 대체 프로그램이 아닙니다. [Makefile](../../Makefile)의 dist와 [에이전트 설치](../install-agent.sh)가 운영 호스트에 배치하며, 에이전트가 승인받은 누적 모듈을 load·install·unload·uninstall하는 데 사용합니다.
 
 ## 코드에서 사용하는 계약

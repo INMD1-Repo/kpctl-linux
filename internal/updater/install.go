@@ -69,8 +69,14 @@ func restartServices(sysRoot string, roles []Role, opts Options) error {
 					return fmt.Errorf("kpctl-native-builder.timer 재시작 실패: %w (%s)", err, out)
 				}
 				fmt.Fprintln(opts.Stdout, "  kpctl-native-builder.timer 재시작 완료")
+			} else if out, _ := runCtl("is-enabled", "kpctl-native-builder.timer"); strings.TrimSpace(out) == "enabled" {
+				// 부팅 때 켜도록 설정된 타이머가 멈춰 있으면 빌더가 컨트롤러에 연락하지 않습니다(연결 끊김).
+				if out, err := runCtl("start", "kpctl-native-builder.timer"); err != nil {
+					return fmt.Errorf("kpctl-native-builder.timer 시작 실패: %w (%s)", err, out)
+				}
+				fmt.Fprintln(opts.Stdout, "  kpctl-native-builder.timer 가 멈춰 있어 다시 시작했습니다")
 			} else {
-				fmt.Fprintln(opts.Stdout, "  kpctl-native-builder.timer 가 비활성 상태라 재시작을 건너뛰었습니다 (파일은 갱신됨)")
+				fmt.Fprintln(opts.Stdout, "  kpctl-native-builder.timer 를 사용하지 않아 시작하지 않았습니다 (파일은 갱신됨, 켜려면 systemctl enable --now kpctl-native-builder.timer)")
 			}
 		}
 	}

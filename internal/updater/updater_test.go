@@ -4,6 +4,7 @@ package updater
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -623,5 +624,48 @@ func TestRealBuildArtifactsAndInstalledBinary(t *testing.T) {
 		if err != nil || fi.Size() < 1024 || fi.Mode()&0o111 == 0 {
 			t.Errorf("invalid installed binary %s: err=%v info=%v", rel, err, fi)
 		}
+	}
+}
+
+func TestRestartServicesStartsStoppedEnabledNativeTimer(t *testing.T) {
+	for _, tc := range []struct {
+		name, enabled string
+		active        bool
+		want          string
+		note          string
+	}{
+		{"active", "enabled", true, "daemon-reload;is-active --quiet kpctl-native-builder.timer;restart kpctl-native-builder.timer", "재시작 완료"},
+		// A timer stopped by an interrupted install or by hand left the builder disconnected for days.
+		{"stopped", "enabled", false, "daemon-reload;is-active --quiet kpctl-native-builder.timer;is-enabled kpctl-native-builder.timer;start kpctl-native-builder.timer", "다시 시작"},
+		{"disabled", "disabled", false, "daemon-reload;is-active --quiet kpctl-native-builder.timer;is-enabled kpctl-native-builder.timer", "시작하지 않았습니다"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			var out bytes.Buffer
+			err := restartServices(t.TempDir(), []Role{RoleNativeBuilder}, Options{Stdout: &out, SystemctlFunc: func(args ...string) (string, error) {
+				calls = append(calls, strings.Join(args, " "))
+				switch args[0] {
+				case "is-active":
+					if !tc.active {
+						return "", errors.New("inactive")
+					}
+				case "is-enabled":
+					if tc.enabled != "enabled" {
+						return tc.enabled, errors.New("exit status 1")
+					}
+					return tc.enabled, nil
+				}
+				return "", nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(calls, ";"); got != tc.want {
+				t.Fatalf("systemctl calls = %s, want %s", got, tc.want)
+			}
+			if !strings.Contains(out.String(), tc.note) {
+				t.Fatalf("output %q lacks %q", out.String(), tc.note)
+			}
+		})
 	}
 }

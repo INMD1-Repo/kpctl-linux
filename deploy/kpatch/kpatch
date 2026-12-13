@@ -136,11 +136,11 @@ core_loaded () {
 
 if command -v readelf >/dev/null 2>&1; then
 	get_module_section_string() {
-		readelf -p "$2" "$1" | awk 'NF>=3 && /^\s*\[/ {print $3; exit}'
+		readelf -p "$2" "$1" | awk 'NF>=3 && /^[[:space:]]*\[/ {print $3; exit}'
 	}
 elif command -v eu-readelf >/dev/null 2>&1; then
 	get_module_section_string() {
-		eu-readelf --string-dump="$2" "$1" | awk 'NF>=3 && /^\s*\[/ {print $3; exit}'
+		eu-readelf --string-dump="$2" "$1" | awk 'NF>=3 && /^[[:space:]]*\[/ {print $3; exit}'
 	}
 else
 	get_module_section_string() {

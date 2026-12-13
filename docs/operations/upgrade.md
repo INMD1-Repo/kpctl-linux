@@ -31,7 +31,7 @@
 | --- | --- | --- |
 | 컨트롤러 | `/usr/local/bin/{kpctl-controller,kpctl}`, `/usr/local/share/kpctl/{agent,builder}`, `kpctl-cve-inventory`, 컨트롤러 유닛 | `kpctl-controller` |
 | Ubuntu 빌더 | `/usr/local/bin/{kpctl-builder,kpctl}`, 디버그·입력·sandbox 도우미, `kpctl-builder.service` | `kpctl-builder` (작업 중이면 `--no-block`) |
-| Debian 빌더 | `/usr/local/bin/{kpctl-builder,kpctl}`, `/opt/kpctl/native-builder/*`, `kpctl-native-builder.{service,timer}` | `kpctl-native-builder.timer` (진행 중 빌드 유지) |
+| Debian 빌더 | `/usr/local/bin/{kpctl-builder,kpctl}`, `/opt/kpctl/native-builder/*`, `kpctl-native-builder.{service,timer}` | `kpctl-native-builder.timer` (진행 중 빌드 유지, 활성화(enabled)됐는데 멈춰 있으면 다시 시작) |
 
 - **보존**: `/etc/kpctl/*.json`, 토큰, TLS·서명·SSH 키, `/var/lib/kpctl*`, 빌더 커스텀 `User=`/`Group=` 및 `*.service.d/`.
 - **안전 장치**: 저장소에 미커밋 변경이 있으면 pull을 거부합니다.

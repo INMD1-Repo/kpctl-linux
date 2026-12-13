@@ -172,8 +172,14 @@ if [ "$HAS_NATIVE" = "yes" ]; then
     # flock 으로 직렬화되므로 진행 중인 빌드는 건드리지 않고, 대기 상태면 즉시 새 스크립트로 1회 보고합니다.
     systemctl start --no-block kpctl-native-builder.service || true
     RESTART_NOTES="${RESTART_NOTES:+$RESTART_NOTES, }kpctl-native-builder.timer 재시작 완료"
+  elif [ "$(systemctl is-enabled kpctl-native-builder.timer 2>/dev/null || true)" = "enabled" ]; then
+    # 부팅 때 켜도록 설정된 타이머가 멈춰 있으면 빌더는 컨트롤러에 연락하지 않습니다(연결 끊김).
+    # 멈춘 설치·수동 중지 뒤에도 갱신이 빌더를 되살립니다. 일부러 끄려면 disable 하세요.
+    systemctl start kpctl-native-builder.timer
+    systemctl start --no-block kpctl-native-builder.service || true
+    RESTART_NOTES="${RESTART_NOTES:+$RESTART_NOTES, }kpctl-native-builder.timer 멈춰 있어 다시 시작"
   else
-    RESTART_NOTES="${RESTART_NOTES:+$RESTART_NOTES, }kpctl-native-builder.timer 비활성(파일만 갱신)"
+    RESTART_NOTES="${RESTART_NOTES:+$RESTART_NOTES, }kpctl-native-builder.timer 사용 안 함(파일만 갱신, 켜려면 systemctl enable --now kpctl-native-builder.timer)"
   fi
 fi
 echo "restart=${RESTART_NOTES:-완료}"
