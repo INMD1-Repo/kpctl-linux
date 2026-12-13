@@ -41,6 +41,8 @@ sudo kpctl install-builder build-bookworm 6.1.0-57-amd64
 
 시험 빌드에 실패한 후보는 패치로 남지 않습니다. 빌더는 후보마다 통과·실패를 `POST /api/builder/kernels/{track}/trials`로 보고하고, 컨트롤러는 커널마다 최근 100건을 보관합니다. 웹 **패치** 화면의 **빌드 기록**(`GET /api/kernels/{track}/trials`)에서 무엇을 시험했고 왜 실패했는지 확인합니다. 이 보고가 실패해도 수집은 계속됩니다.
 
+한 번의 수집에서 후보 여러 개를 시험할 때는 패치 없는 기준 커널을 먼저 한 번 빌드해(`KPCTL_BASELINE_ONLY`, [kpatch 수정](../../deploy/kpatch-fixes/0003-baseline-cache.patch)) 읽기 전용으로 두고, 후보마다 그 복사본(가능하면 reflink)에서 바뀐 파일만 다시 컴파일합니다. 첫 후보만 전체 빌드 시간이 들고, 이후 후보는 수 분 안에 판정됩니다. 전체 복사할 디스크 여유가 없거나 설치된 kpatch-build에 이 기능이 없으면 예전처럼 후보마다 전체 빌드합니다. `.init.text`·`.exit.text`·`.altinstr_*` 같은 `unsupported section change(s)` 실패는 kpatch가 거부한 라이브패치 불가 변경이라 다시 시도하지 않습니다.
+
 ### 수동 기준 계획 (`base.json`)
 
 ```sh

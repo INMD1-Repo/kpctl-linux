@@ -245,7 +245,9 @@ def public_module_cert(debug, dest):
     pem = subprocess.check_output(["openssl", "x509", "-inform", "DER", "-outform", "PEM"], input=der)
     require(subprocess.check_output(["openssl", "x509", "-outform", "DER"], input=pem) == der,
             "public certificate round-trip mismatch")
-    dest.write_bytes(pem)
+    # Rewriting identical bytes would make kbuild rebuild certs/ and relink vmlinux.
+    if not (dest.is_file() and dest.read_bytes() == pem):
+        dest.write_bytes(pem)
 
 
 def discover(plan, cache, work, fetch):

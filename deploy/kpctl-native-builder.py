@@ -154,18 +154,25 @@ def bounded_directories(source, patches, directories):
     return touched
 
 
-def compile_module(plan, inputs, version, patches, work):
+def compile_module(plan, inputs, version, patches, work, *, origin=None, baseline_only=False):
+    """Run kpatch-build in a private copy of the verified source.
+
+    origin is an already compiled, unpatched copy of inputs["source"] (see Baseline); kbuild
+    then only rebuilds what the patches change. baseline_only builds that copy: kpatch-build
+    stops after the original kernel, before any patch is applied or a module is emitted.
+    """
     require_build_target(plan)
     env = tool_env(plan, inputs)
     work.mkdir()
     out = work / "output"
     out.mkdir()
-    # A private cache prevents trials and builds for equal ABIs sharing a baseline.
+    # A private kpatch cache keeps each trial's temporary objects and log apart.
     env["HOME"] = str(work)
     env["CACHEDIR"] = str(work / "cache")
     env["KPATCH_CACHE_DIR"] = str(work / "cache")
     source = work / "source"
-    subprocess.run(["cp", "-a", "--reflink=auto", inputs["source"], source], check=True)
+    # -a keeps timestamps, so a compiled origin stays up to date for make.
+    subprocess.run(["cp", "-a", "--reflink=auto", origin or inputs["source"], source], check=True)
     track = inputs["proof"]["track"]
     name = "kpctl_" + hashlib.sha256(track.encode()).hexdigest()[:24] + "_v" + str(version)
     jobs = plan.get("jobs", 2)
@@ -173,6 +180,7 @@ def compile_module(plan, inputs, version, patches, work):
     module = out / (name + ".ko")
     config = inputs["config"].read_text().splitlines()
     dirs = plan.get("build_dirs", [])
+    require(not baseline_only or not (dirs or patches), "a baseline build takes no patch or bounded target")
     vendor_certificate = None
     args = ["kpatch-build", "-j", str(jobs), "-s", source, "-a", plan["abi"], "-c", inputs["config"], "-v", inputs["debug"], "-n", name, "-o", out]
     if not dirs and plan["distro"] == "debian" and 'CONFIG_MODULE_SIG_KEY="output/signing_key.pem"' in config:
@@ -190,6 +198,8 @@ def compile_module(plan, inputs, version, patches, work):
         file = work / f"input-{i}.patch"
         file.write_bytes(data)
         args.append(file)
+    # Always explicit: an inherited value must never turn a trial into a baseline-only run.
+    env["KPCTL_BASELINE_ONLY"] = "1" if baseline_only else "0"
     with (work / "build.log").open("wb") as log:
         completed = subprocess.run(args, cwd=source, env=env, stdout=log, stderr=subprocess.STDOUT)
     if completed.returncode:
@@ -206,13 +216,112 @@ def compile_module(plan, inputs, version, patches, work):
                     tails.extend(problems)
                     log.seek(max(0, path.stat().st_size - 8192))
                     tails.append(log.read().decode(errors="replace"))
-        raise ValueError("livepatch build failed\n" + "\n".join(tails))
+        raise ValueError(("baseline build failed" if baseline_only else "livepatch build failed") + "\n" + "\n".join(tails))
     verify_build_config(config, source/".config")
     if vendor_certificate:
         der = subprocess.check_output(["openssl", "x509", "-in", vendor_certificate, "-outform", "DER"])
         require((source/"certs/signing_key.x509").read_bytes() == der, "baseline used a different module signing certificate")
+    if baseline_only:
+        # An older kpatch-build without the reviewed fix would have rejected the empty patch list.
+        require(b"kpctl baseline build complete" in (work / "build.log").read_bytes(), "kpatch-build did not stop after the original kernel")
+        return name, None
     subprocess.run(["kpctl-builder", "-verify-distribution-module", track, str(version), module, inputs["config"], inputs["symvers"], inputs["reference"]], env=env, check=True)
     return name, module
+
+
+def kpatch_supports_baseline():
+    """True when the installed kpatch-build carries deploy/kpatch-fixes/0003-baseline-cache.patch."""
+    tool = shutil.which("kpatch-build")
+    try:
+        return bool(tool) and b"KPCTL_BASELINE_ONLY" in Path(tool).read_bytes()
+    except OSError:
+        return False
+
+
+class Baseline:
+    """Unpatched kpatch-build tree shared by the candidate trials of one collection run.
+
+    kpatch-build compiles the whole original kernel (vmlinux and every module, ~35 minutes on
+    Debian 12) before it applies a patch, and that part is identical for every candidate on
+    the same signed base. It is built once here, without any patch, and then only read: each
+    trial compiles in a fresh copy placed at the very path the baseline was built at, so make
+    finds an up-to-date tree and recompiles only what the candidate changes. A trial can never
+    alter the baseline, and any problem falls back to the previous full build per candidate.
+    """
+    reserve = 4 << 30  # free space kept beyond a full copy when the file system cannot reflink
+
+    def __init__(self, root, monitor=None):
+        self.root, self.monitor = root, monitor
+        self.ready = None  # None: not built yet, True: in use, False: unavailable for this run
+        self.proof = None
+        self.size = 0
+        self.reflink = False
+
+    @property
+    def tree(self):
+        return self.root / "tree"
+
+    @property
+    def build(self):
+        return self.root / "build"
+
+    def usable(self, plan, inputs):
+        if self.ready is None:
+            self.ready = self._prepare(plan, inputs)
+        return bool(self.ready) and inputs["proof"] == self.proof and self._room()
+
+    def _prepare(self, plan, inputs):
+        if plan.get("build_dirs"):
+            return False  # bounded builds already compile only the touched directories
+        if not kpatch_supports_baseline():
+            say(self.monitor, "[baseline] 설치된 kpatch-build 에 기준 빌드 기능이 없어 후보마다 전체 빌드합니다 (setup-native-builder.sh 로 kpatch 재설치)")
+            return False
+        try:
+            self.root.mkdir()
+            with self.monitor.compiler(self.build, "기준 커널 (패치 없음, 시험 빌드 공용)") if self.monitor else nullcontext():
+                compile_module(plan, inputs, 0, [], self.build, baseline_only=True)
+            os.rename(self.build / "source", self.tree)
+            shutil.rmtree(self.build)
+            self.size = int(run("du", "-s", "--block-size=1", str(self.tree)).split()[0])
+            probe = self.root / "reflink-probe"
+            self.reflink = subprocess.run(["cp", "--reflink=always", self.tree / "Makefile", probe],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            probe.unlink(missing_ok=True)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            say(self.monitor, f"[baseline] 기준 커널 빌드 실패 — 후보마다 전체 빌드로 계속: {short_error(err)}")
+            shutil.rmtree(self.root, ignore_errors=True)
+            return False
+        self.proof = inputs["proof"]
+        say(self.monitor, f"[baseline] 기준 커널 준비 완료 ({self.size / (1 << 30):.1f} GiB, "
+                          f"{'reflink 복사' if self.reflink else '전체 복사'}) — 이후 시험 빌드는 바뀐 파일만 다시 컴파일")
+        return True
+
+    def _room(self):
+        if self.reflink:
+            return True
+        free = shutil.disk_usage(self.root).free
+        if free >= self.size + self.reserve:
+            return True
+        say(self.monitor, f"[baseline] 디스크 여유 {free >> 30} GiB 로 기준 트리 복사 불가 — 기준 트리를 지우고 전체 빌드로 계속")
+        self.drop()
+        return False
+
+    def drop(self):
+        self.ready = False
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+def compile_trial(plan, inputs, patches, work, message, monitor=None, baseline=None):
+    """Trial-compile one candidate; the work tree is removed afterwards so trials do not pile up."""
+    origin = None
+    if baseline is not None and baseline.usable(plan, inputs):
+        origin, work = baseline.tree, baseline.build
+        shutil.rmtree(work, ignore_errors=True)
+    try:
+        with monitor.compiler(work, message) if monitor else nullcontext():
+            compile_module(plan, inputs, 1, patches, work, origin=origin)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 class Controller:
@@ -251,7 +360,7 @@ def short_error(err, limit=300):
     lines = [line for line in lines if line]
     if not lines:
         return ""
-    if lines[0] == "livepatch build failed" and len(lines) > 1:
+    if lines[0] in ("livepatch build failed", "baseline build failed") and len(lines) > 1:
         summary = f"{lines[0]}: {lines[1]}"
     else:
         summary = lines[0]
@@ -591,7 +700,7 @@ def verified_active_patches(rows):
 
 
 def process_release(action, plan, base, fixed, *, work, cache, fetch, paths, cves, title,
-                    prior=None, parent=None, client=None, reviewed=None, monitor=None):
+                    prior=None, parent=None, client=None, reviewed=None, monitor=None, baseline=None):
     distro = plan["distro"]
     preview = action in ("candidate", "changes", "fixed-proof")
     inputs = {"source": base[0]} if preview else base
@@ -656,12 +765,12 @@ def process_release(action, plan, base, fixed, *, work, cache, fetch, paths, cve
     active_ids, active = verified_active_patches(known.get("active_patches") or [])
     if parent_id:
         require(parent_id in active_ids, "parent is no longer active")
-    trial = work / "trial"
     record = dict(title=title, release=fixed.get("version", ""), paths=sorted(set(paths)), candidate_id=candidate_id)
+    if baseline is not None:
+        baseline.usable(plan, inputs)  # built once, outside the trial's own time
     started = time.monotonic()
     try:
-        with monitor.compiler(trial, title) if monitor else nullcontext():
-            compile_module(plan, inputs, 1, active + [patch.encode()], trial)
+        compile_trial(plan, inputs, active + [patch.encode()], work / "trial", title, monitor, baseline)
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         report_trial(client, inputs["proof"]["track"], monitor, result="failed", error=trial_error_summary(err),
                      seconds=time.monotonic() - started, **record)
@@ -696,6 +805,7 @@ def _fetch_packaging_git(plan):
 def collect_reviewed(client, plan, base_proof, items, cache, work, monitor=None):
     _fetch_packaging_git(plan)
     failures = []
+    baseline = Baseline(work / "reviewed-baseline", monitor)
     for item in items:
         pin = item["pin"]
         try:
@@ -710,7 +820,7 @@ def collect_reviewed(client, plan, base_proof, items, cache, work, monitor=None)
                 title = pin.get("title") or f"{fixed['version']} ({', '.join(pin['paths'])})"
                 process_release("collect", plan, base, fixed, work=scratch, cache=cache, fetch=True,
                                 paths=pin["paths"], cves=pin["cves"], title=title, prior=prior, parent=parent,
-                                client=client, reviewed=pin, monitor=monitor)
+                                client=client, reviewed=pin, monitor=monitor, baseline=baseline)
             break  # Give the resulting cumulative job priority on the next poll.
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as err:
             say(monitor, f"검토 후보 {pin['candidate_id']} 수집 실패: {short_error(err)}")
@@ -845,10 +955,9 @@ def auto_candidate_patches(plan, base_tree, fixed, fixed_tree, latest_by_path, p
         yield index, rel, parent_id, patch
 
 
-def trial_auto_candidate(plan, inputs, patches, trial, version, rel, monitor):
+def trial_auto_candidate(plan, inputs, patches, trial, version, rel, monitor, baseline=None):
     try:
-        with monitor.compiler(trial, f"{version} {rel}") if monitor else nullcontext():
-            compile_module(plan, inputs, 1, patches, trial)
+        compile_trial(plan, inputs, patches, trial, f"{version} {rel}", monitor, baseline)
     except (OSError, ValueError, subprocess.SubprocessError) as err:
         say(monitor, f"[auto-discover] {version} {rel} 시험 빌드 건너뜀: {short_error(err)}")
         return str(err)
@@ -879,6 +988,7 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
 
     tried = _load_auto_tried(state_path)
     base_inputs = None
+    baseline = Baseline(work / "auto-baseline", monitor)
     prev_trees = {}
 
     for idx, fixed in enumerate(newer):
@@ -902,9 +1012,10 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
                 candidate_id = fixed["revision"] + "/" + checksum
                 if candidate_id in known_commits or candidate_id in tried:
                     continue
+                baseline.usable(plan, base_inputs)  # built once, outside the trial's own time
                 started = time.monotonic()
                 failure = trial_auto_candidate(plan, base_inputs, active_bytes + [patch.encode()],
-                                               scratch / f"trial-{index}", fixed["version"], rel, monitor)
+                                               scratch / f"trial-{index}", fixed["version"], rel, monitor, baseline)
                 trial = dict(title=f"{fixed['version']} ({rel})", release=fixed["version"], paths=[rel],
                              candidate_id=candidate_id, seconds=time.monotonic() - started)
                 if failure is not None:
