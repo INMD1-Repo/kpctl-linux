@@ -17,7 +17,7 @@ type remoteFlags struct {
 	bundleDir string
 	parallel  int
 	logDir    string
-	// clientOnly: 빌드 서버 전용 키는 쓰지 않음 (에이전트 설치)
+	// clientOnly: 빌드 서버·시험 VM 전용 키는 쓰지 않음 (에이전트 설치)
 	clientOnly bool
 }
 
@@ -44,7 +44,7 @@ func (r *remoteFlags) prepareSSH() error {
 // loginFor 는 target 에 로그인되는 (계정, 키) 조합을 고릅니다 (컨트롤러 키 → 저장한 관리자 키).
 // 아무것도 안 되면 기본 설정을 돌려줘서, 점검 단계가 원래 오류 메시지를 보여 주게 합니다.
 func (r *remoteFlags) loginFor(target string) *remote.SSH {
-	keys := storedKeys()
+	keys := serverKeys() // 시험 VM 전용 키는 kpctl testvm setup 만 씀
 	if r.clientOnly {
 		keys = clientKeys()
 	}

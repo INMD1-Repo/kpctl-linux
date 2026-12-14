@@ -46,11 +46,12 @@ func loginCandidates(base *remote.SSH, keys []string) []remote.SSH {
 
 // pickLogin 은 host 에 로그인되는 (계정, 키) 조합을 찾습니다.
 // 로그인되면 그 설정을 돌려주고, 안 되면 가장 의미 있는 실패(호스트 키 오류 > 키 없음 > 접속 안 됨)를 돌려줍니다.
+// 시험 VM 전용 키는 kpctl testvm setup 만 쓰므로 빼고 시도합니다.
 func pickLogin(base *remote.SSH, host string) (*remote.SSH, keyState, string) {
-	return pickLoginWith(base, host, storedKeys())
+	return pickLoginWith(base, host, serverKeys())
 }
 
-// pickClientLogin 은 클라이언트 키(컨트롤러 키 + 빌드 서버 전용이 아닌 저장 키)로만 로그인해 봅니다.
+// pickClientLogin 은 클라이언트 키(컨트롤러 키 + 빌드 서버·시험 VM 전용이 아닌 저장 키)로만 로그인해 봅니다.
 // 에이전트 자동 설치 조건: "등록한 클라이언트 키로 들어가지는 호스트".
 func pickClientLogin(base *remote.SSH, host string) (*remote.SSH, keyState, string) {
 	return pickLoginWith(base, host, clientKeys())

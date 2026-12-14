@@ -215,12 +215,18 @@ func (b *Builder) discoverWithForce(k KernelConfig, force bool) (more bool, err 
 		log.Printf("[%s] 새 태그 없음 (기준 %s)", k.Kernel, k.BaseTag)
 		return false, nil
 	}
+	var diverged *divergedPlan
 	if _, err := git(k.GitDir, "merge-base", "--is-ancestor", k.BaseTag, latest); err != nil {
-		problem := fmt.Sprintf("기준 커널 %s → 정식 배포 %s 의 순방향 이력을 확인하지 못해 수집을 중단합니다", k.BaseTag, latest)
-		return false, fmt.Errorf("%s", problem)
+		// 보안 전용 브랜치 태그처럼 이력이 갈라진 경우만 별도 경로로 (discover_diverged.go). 확인하지 못하면 예전처럼 중단합니다.
+		diverged, err = planDivergedRange(k, k.BaseTag, latest)
+		if err != nil {
+			return false, fmt.Errorf("기준 커널 %s → 정식 배포 %s 의 순방향 이력이 없고 갈라진 이력으로도 수집할 수 없어 중단합니다: %w", k.BaseTag, latest, err)
+		}
+		log.Printf("[%s] %s 와 %s 의 이력이 갈라짐 (공통 조상 %s, 호스트 쪽과 같은 내용 %d건은 실제 반영 여부를 확인)",
+			k.Kernel, k.BaseTag, latest, shortSHA(diverged.mergeBase), len(diverged.equivalent))
 	}
 	log.Printf("[%s] %s..%s 에서 CVE 커밋 확인", k.Kernel, k.BaseTag, latest)
-	return b.discoverRange(k, k.BaseTag, latest, force, false, &failedCommit)
+	return b.discoverRange(k, k.BaseTag, latest, force, false, &failedCommit, diverged)
 }
 func firstLineOf(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {

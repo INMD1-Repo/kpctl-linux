@@ -113,7 +113,7 @@ func (t *testVMSetup) run(logDir string) error {
 		progress(t.target, fmt.Sprintf("참고: 시험 키 %s 가 없습니다 (설정할 때 만듭니다)", t.key))
 	}
 
-	session := &remote.Session{SSH: &t.ssh.ssh, Target: t.target, OnStep: progress}
+	session := &remote.Session{SSH: t.adminLogin(), Target: t.target, OnStep: progress}
 	defer func() { progress(t.target, "상세 로그: "+saveLog(logDir, t.target, "testvm", session)) }()
 	report, err := session.PrepareTestVMGuest(remote.TestVMGuestOptions{
 		User: t.user, AuthorizedKey: authorized, KpatchFile: t.kpatch, CheckOnly: t.checkOnly,
@@ -131,7 +131,7 @@ func (t *testVMSetup) run(logDir string) error {
 
 	if t.checkOnly {
 		// 아직 시험 계정이 없을 수 있으므로 관리자 접속으로 부팅 상태만 봅니다.
-		out, err := t.ssh.ssh.Run(t.target, testvm.BootProbe(t.kernel), "")
+		out, err := session.SSH.Run(t.target, testvm.BootProbe(t.kernel), "")
 		if err != nil {
 			return fmt.Errorf("부팅 상태 확인: %w", err)
 		}
@@ -168,6 +168,22 @@ func (t *testVMSetup) run(logDir string) error {
 	fmt.Println("  sudo systemctl restart kpctl-controller")
 	fmt.Println("시험을 승인 조건으로 쓰려면 test_vm.enabled 도 직접 true 로 바꾸세요.")
 	return nil
+}
+
+// adminLogin 은 게스트에 관리자로 들어갈 (계정, 키) 를 고릅니다: 지정한 접속(-ssh-user·-ssh-key) → 시험 VM 전용 저장 키
+// (kpctl ssh-key add -role test). 클라이언트·빌드 서버 키는 쓰지 않습니다. 아무것도 안 되면 지정한 접속으로 원래 오류를 보입니다.
+func (t *testVMSetup) adminLogin() *remote.SSH {
+	keys := testVMKeys()
+	if len(keys) == 0 {
+		return &t.ssh.ssh
+	}
+	if login, state, _ := pickLoginWith(&t.ssh.ssh, t.target, keys); state == keyOK {
+		if login.User != t.ssh.ssh.User || login.KeyFile != t.ssh.ssh.KeyFile {
+			progress(t.target, "저장한 시험 VM 키로 접속: "+loginDesc(login))
+		}
+		return login
+	}
+	return &t.ssh.ssh
 }
 
 // verifyBoot 는 -mode 가 없으면 게스트에서 읽은 모드로 같은 기준(testvm.VerifyBoot)을 적용합니다.

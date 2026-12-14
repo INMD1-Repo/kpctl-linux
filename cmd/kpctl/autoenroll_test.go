@@ -166,11 +166,30 @@ func TestKeyStore(t *testing.T) {
 	if got := clientKeys(); len(got) != 0 {
 		t.Fatalf("빌드 서버 키가 클라이언트 키로 잡힘: %v", got)
 	}
+	if got := serverKeys(); len(got) != 1 {
+		t.Fatalf("빌드 서버 키가 빌더 설치 키에서 빠짐: %v", got)
+	}
+	// 시험 VM 전용으로 표시하면 testvm setup 만 쓰고 에이전트·빌더 설치 키에서 빠짐
+	if err := keyStoreAdd(src, "admin", "", keyRoleTest); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedKeys(); len(got) != 1 || keyRole(got[0]) != keyRoleTest || roleDesc(got[0]) != "시험 VM" {
+		t.Fatalf("시험 VM 용도 표시 후 = %v", got)
+	}
+	if c, s, tv := clientKeys(), serverKeys(), testVMKeys(); len(c) != 0 || len(s) != 0 || len(tv) != 1 {
+		t.Fatalf("시험 VM 키: client %v server %v test %v", c, s, tv)
+	}
 	if err := keyStoreAdd(src, "admin", "", keyRoleClient); err != nil {
 		t.Fatal(err)
 	}
-	if got := clientKeys(); len(got) != 1 {
+	if got := clientKeys(); len(got) != 1 || len(testVMKeys()) != 0 {
 		t.Fatalf("client 로 되돌린 뒤 = %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "admin.role")); !os.IsNotExist(err) {
+		t.Fatalf("client 로 되돌렸는데 .role 이 남음: %v", err)
+	}
+	if !validKeyRole(keyRoleTest) || validKeyRole("tests") || validKeyRole("") {
+		t.Fatal("validKeyRole")
 	}
 	if err := keyStoreRemove([]string{"admin"}); err != nil {
 		t.Fatal(err)

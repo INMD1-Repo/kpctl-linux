@@ -3,6 +3,7 @@
 //	kpctl-builder -config /etc/kpctl/builder.json          계속 실행 (systemd 서비스)
 //	kpctl-builder -config ... -once                         자동 수집 1회 + 대기 작업 모두 빌드 후 종료
 //	kpctl-builder -config ... -discover-only               자동 수집만 1회
+//	kpctl-builder -plan-range GIT 기준태그 배포태그         모의 수집 (컨트롤러·시험 빌드 없음, 저장소 무변경)
 package main
 
 import (
@@ -24,8 +25,20 @@ func main() {
 	discoverOnly := flag.Bool("discover-only", false, "자동 수집만 1회 하고 종료")
 	buildRequest := flag.String("build-request", "", "격리 컨테이너 내부의 로컬 빌드 요청")
 	checkConfig := flag.Bool("check-config", false, "설정·CA 읽기 검사 후 종료 (컨트롤러에 접속하지 않음)")
+	planRange := flag.Bool("plan-range", false, "모의 수집: GIT_DIR BASE_TAG LATEST_TAG 의 수집 방식과 CVE 후보 판정만 출력 (컨트롤러 접속·시험 빌드 없음)")
 	verify := flag.Bool("verify-distribution-module", false, "검증 전용: TRACK VERSION MODULE CONFIG SYMVERS REFERENCE_MODULE")
 	flag.Parse()
+	if *planRange {
+		if flag.NArg() != 3 {
+			log.Fatal("expected GIT_DIR BASE_TAG LATEST_TAG")
+		}
+		out, err := builder.PlanRange(flag.Arg(0), flag.Arg(1), flag.Arg(2), nil)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Print(out)
+		return
+	}
 	if *verify {
 		if flag.NArg() != 6 {
 			log.Fatal("expected TRACK VERSION MODULE CONFIG SYMVERS REFERENCE_MODULE")

@@ -83,6 +83,7 @@ kpctl install-builder -stop-running build-noble 6.8.0-136-generic -- --memory-mi
 kpctl autoenroll -dry-run
 kpctl dhcp leases
 kpctl ssh-key list
+kpctl ssh-key add -role test -user admin testvm-admin.key   # 시험 VM 전용 키 (testvm setup 만 사용)
 kpctl ssh-key show -cloud-init > kpctl-client.yaml
 kpctl testvm setup -check -ssh-user admin 192.0.2.31            # 시험 VM 게스트 점검 (무변경)
 kpctl testvm setup -mode sb_on -ssh-user admin 192.0.2.31       # 시험 VM 게스트 준비, test_vm.fixed 조각 출력

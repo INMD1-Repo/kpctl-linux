@@ -37,6 +37,7 @@ sudo kpctl testvm setup -mode sb_on -ssh-user admin 192.0.2.31     # 준비 + �
 | 준비 | 시험 계정(`-test-user`, 기본 `ubuntu`) 생성, `-test-key`의 공개키를 `restrict`(`-from` 시 `from=`)로 등록, NOPASSWD sudo(`/etc/sudoers.d/kpctl-testvm-<계정>`), `kpatch`·`mokutil`(EFI)·`sudo` 설치(저장소에 없으면 묶음 `kpatch`), Canonical Livepatch 끄기, 커널 패키지 hold, `/etc/kpctl/testvm-guest` 표시 |
 | 확인 | 컨트롤러와 같은 접속(시험 계정 + `-test-key`, `-ssh-opt` 없이 직접)으로 커널·펌웨어·Secure Boot·서명 강제(`-mode`, 생략 시 게스트 값)와 `sudo -n kpatch` 확인 |
 
+- 게스트 관리자 접속은 지정한 `-ssh-user`·`-ssh-key` 다음으로 시험 VM 전용 저장 키(`kpctl ssh-key add -role test`)를 시도합니다. 이 키는 에이전트 설치·자동 등록·빌더 설치에는 쓰지 않습니다.
 - `-test-key`(기본 `/etc/kpctl/testvm/id_ed25519`)가 없으면 만들고, `kpctl` 계정이 있으면 컨트롤러가 읽도록 그 계정 소유로 둡니다.
 - **컨트롤러 설정은 바꾸지 않습니다.** 마지막에 출력되는 `test_vm` 조각(`ssh_user`·`ssh_key`·`fixed`)을 `controller.json`에 직접 합치고, 필요하면 `enabled`도 직접 켠 뒤 컨트롤러를 재시작하세요.
 - 게스트 한 대씩만 지정합니다(`-hosts-file`·`-from-dhcp`·질문형 없음). `testvm-guest` 표시가 있는 게스트는 `kpctl install`·`install-builder`·[자동 등록](auto-enroll.md)이 설치하지 않고 건너뜁니다.

@@ -19,7 +19,11 @@ func (run *discoveryRun) preparePatch(patch *model.DiscoveredPatch) (bool, error
 	}
 	// 이 커밋이 기대는 선행·보완 커밋(CVE 가 아닌 것 포함)을 빌드 전에 git 만으로 찾아 한 묶음으로 만듭니다 (prereq.go).
 	// 단독 패치가 적용은 되지만 선언이 없어 컴파일이 깨지는 경우를 긴 빌드 없이 걸러 냅니다.
-	ps, err := resolvePatchSet(k.GitDir, k.BaseTag, run.latest, sha, b.cfg.MaxPrereqs)
+	var present func(string) bool
+	if run.diverged != nil {
+		present = run.diverged.alreadyPresent // 호스트 갈래에 이미 반영된 커밋은 선행 커밋으로 다시 넣지 않음
+	}
+	ps, err := resolvePatchSetSkipping(k.GitDir, k.BaseTag, run.latest, sha, b.cfg.MaxPrereqs, present)
 	if err == nil {
 		err = validatePatchSet(k.GitDir, ps, run.inactive)
 	}

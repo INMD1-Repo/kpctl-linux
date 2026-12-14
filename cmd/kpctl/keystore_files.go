@@ -39,13 +39,21 @@ func setKeyUser(keyPath, user string) error {
 const (
 	keyRoleClient  = "client"
 	keyRoleBuilder = "builder"
+	keyRoleTest    = "test" // 시험 VM 전용: kpctl testvm setup 만 씀
 )
 
-// keyRole 은 저장한 키의 용도입니다 (client | builder).
+// validKeyRole 은 ssh-key add -role 로 줄 수 있는 용도인지 봅니다.
+func validKeyRole(role string) bool {
+	return role == keyRoleClient || role == keyRoleBuilder || role == keyRoleTest
+}
+
+// keyRole 은 저장한 키의 용도입니다 (client | builder | test).
 func keyRole(keyPath string) string {
 	data, err := os.ReadFile(keyPath + ".role")
-	if err == nil && strings.TrimSpace(string(data)) == keyRoleBuilder {
-		return keyRoleBuilder
+	if err == nil {
+		if role := strings.TrimSpace(string(data)); role == keyRoleBuilder || role == keyRoleTest {
+			return role
+		}
 	}
 	return keyRoleClient
 }
@@ -55,7 +63,7 @@ func setKeyRole(keyPath, role string) error {
 	switch role {
 	case "":
 		return nil
-	case keyRoleBuilder:
+	case keyRoleBuilder, keyRoleTest:
 		return fsutil.WriteFileAtomic(keyPath+".role", []byte(role+"\n"), 0o644)
 	default:
 		if err := os.Remove(keyPath + ".role"); err != nil && !os.IsNotExist(err) {
@@ -65,20 +73,35 @@ func setKeyRole(keyPath, role string) error {
 	}
 }
 
-// clientKeys 는 저장한 키 중 클라이언트 설치에 쓸 키입니다 (빌드 서버 전용 키 제외).
-func clientKeys() []string {
+// keysWithRole 은 저장한 키 중 roles 에 든 용도의 키입니다 (이름 순).
+func keysWithRole(roles ...string) []string {
 	var out []string
 	for _, k := range storedKeys() {
-		if keyRole(k) != keyRoleBuilder {
-			out = append(out, k)
+		for _, role := range roles {
+			if keyRole(k) == role {
+				out = append(out, k)
+				break
+			}
 		}
 	}
 	return out
 }
 
+// clientKeys 는 저장한 키 중 클라이언트 설치에 쓸 키입니다 (빌드 서버·시험 VM 전용 키 제외).
+func clientKeys() []string { return keysWithRole(keyRoleClient) }
+
+// serverKeys 는 빌더 설치·에이전트 제거·빌더 갱신에 쓸 키입니다 (시험 VM 전용 키 제외).
+func serverKeys() []string { return keysWithRole(keyRoleClient, keyRoleBuilder) }
+
+// testVMKeys 는 시험 VM 전용 키입니다. kpctl testvm setup 만 컨트롤러 키 다음으로 시도합니다.
+func testVMKeys() []string { return keysWithRole(keyRoleTest) }
+
 func roleDesc(keyPath string) string {
-	if keyRole(keyPath) == keyRoleBuilder {
+	switch keyRole(keyPath) {
+	case keyRoleBuilder:
 		return "빌드 서버"
+	case keyRoleTest:
+		return "시험 VM"
 	}
 	return "클라이언트"
 }

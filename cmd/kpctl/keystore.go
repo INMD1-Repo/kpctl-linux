@@ -32,7 +32,9 @@ const keyStoreUsage = `사용법:
   -user 는 그 키가 들어 있는 호스트 계정입니다 (예: root, ubuntu). 비우면 KPCTL_SSH_USER.
   -role builder 는 빌드 서버 전용 키로 표시합니다. 빌드 서버 키는 install-builder 만 쓰고,
   클라이언트 자동 설치(autoenroll)·에이전트 설치(install)에는 쓰지 않습니다 (빌드 서버에 에이전트가 깔리지 않도록).
-  이미 저장한 키의 용도만 바꾸려면 같은 파일로 다시 add -role builder|client 하세요.
+  -role test 는 시험 VM 전용 키로 표시합니다. 시험 VM 키는 kpctl testvm setup 만 쓰고,
+  에이전트 설치·자동 등록·빌더 설치에는 쓰지 않습니다 (시험 VM 은 수동으로만 설정).
+  이미 저장한 키의 용도만 바꾸려면 같은 파일로 다시 add -role builder|client|test 하세요.
   root 가 아닌 계정이면 그 계정에 비밀번호 없는 sudo(NOPASSWD)가 있어야 설치할 수 있습니다.
   이미 저장한 키의 계정만 바꾸려면 같은 파일로 다시 add -user ... 하세요.
   암호가 걸린 키는 무인 설치에 쓸 수 없어 받지 않습니다.
@@ -69,7 +71,7 @@ func cmdKeyStore(action string, args []string) error {
 	fs := newCommandFlagSet("ssh-key "+action, keyStoreUsage)
 	name := fs.String("name", "", "저장할 이름 (파일 하나일 때만. 기본: 파일 이름)")
 	loginUser := fs.String("user", "", "이 키로 접속할 호스트 계정 (예: root, ubuntu. 비우면 KPCTL_SSH_USER)")
-	role := fs.String("role", "", "키 용도: client (클라이언트 설치용) | builder (빌드 서버 전용). 비우면 바꾸지 않음 (새 키는 client)")
+	role := fs.String("role", "", "키 용도: client (클라이언트 설치용) | builder (빌드 서버 전용) | test (시험 VM 전용). 비우면 바꾸지 않음 (새 키는 client)")
 	home := fs.Bool("home", false, "내 ~/.ssh 폴더의 개인키를 모두 저장 (sudo 로 실행하면 sudo 를 부른 사용자의 ~/.ssh)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -99,8 +101,8 @@ func cmdKeyStore(action string, args []string) error {
 	if *loginUser != "" && !userRe.MatchString(*loginUser) {
 		return fmt.Errorf("계정 이름이 이상합니다: %q", *loginUser)
 	}
-	if *role != "" && *role != keyRoleClient && *role != keyRoleBuilder {
-		return fmt.Errorf("-role 은 client 또는 builder 입니다: %q", *role)
+	if *role != "" && !validKeyRole(*role) {
+		return fmt.Errorf("-role 은 client, builder, test 중 하나입니다: %q", *role)
 	}
 	if *name != "" && len(files) != 1 {
 		return fmt.Errorf("-name 은 파일 하나에만 쓸 수 있습니다")

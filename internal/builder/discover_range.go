@@ -25,11 +25,13 @@ type discoveryRun struct {
 	environmentChecked bool
 	reviewErr          error
 	failedCommit       **model.TrialFailure
+	diverged           *divergedPlan // 기준과 상한의 이력이 갈라졌을 때만 (discover_diverged.go)
 }
 
 // discoverRange는 공식/출시 전 채널의 경로 필터·의존성·시험 실패 정책을 공유합니다.
 // lower는 후보 선택 경계이며, 실제 시험 소스 기준은 언제나 원래 k.BaseTag입니다.
-func (b *Builder) discoverRange(k KernelConfig, lower, latest string, force, prerelease bool, failedCommit **model.TrialFailure) (more bool, err error) {
+// diverged 는 갈라진 이력일 때만 주며, 후보 목록은 같고 호스트 쪽과 같은 내용의 커밋만 실제 반영 여부로 거릅니다.
+func (b *Builder) discoverRange(k KernelConfig, lower, latest string, force, prerelease bool, failedCommit **model.TrialFailure, diverged *divergedPlan) (more bool, err error) {
 	// 켠 feed를 읽지 못하면 후보 일부도 등록하기 전에 멈춰 검토를 기다립니다.
 	feed, err := b.loadCVEFeed()
 	if err != nil {
@@ -40,7 +42,7 @@ func (b *Builder) discoverRange(k KernelConfig, lower, latest string, force, pre
 	if err != nil {
 		return false, err
 	}
-	run := discoveryRun{builder: b, kernel: k, latest: latest, prerelease: prerelease, force: force, feed: feed, failedCommit: failedCommit}
+	run := discoveryRun{builder: b, kernel: k, latest: latest, prerelease: prerelease, force: force, feed: feed, failedCommit: failedCommit, diverged: diverged}
 	if err := run.loadKnownCommits(commits); err != nil {
 		return false, err
 	}
@@ -143,6 +145,12 @@ func (run *discoveryRun) collectCommit(sha string) error {
 		return nil
 	}
 	patch := model.DiscoveredPatch{Commit: sha, CVEs: cves, Title: title}
+	if run.diverged != nil {
+		skip, err := run.checkDiverged(&patch)
+		if err != nil || skip || run.reviewErr != nil {
+			return err
+		}
+	}
 	needsActive, err := run.preparePatch(&patch)
 	if err != nil || run.reviewErr != nil {
 		return err
@@ -156,6 +164,31 @@ func (run *discoveryRun) collectCommit(sha string) error {
 	run.request.Patches = append(run.request.Patches, patch)
 	run.prerequisites = append(run.prerequisites, patch)
 	return nil
+}
+
+// checkDiverged 는 갈라진 이력에서 호스트 쪽과 같은 내용인 CVE 커밋의 실제 반영 여부를 봅니다.
+// 반영됨 → 제외(skip), 빠짐 → 표시를 붙여 후보, 판단 불가 → 관리자 검토로 수집을 멈춤.
+func (run *discoveryRun) checkDiverged(patch *model.DiscoveredPatch) (skip bool, err error) {
+	k, sha := run.kernel, patch.Commit
+	if !run.diverged.equivalent[sha] {
+		return false, nil
+	}
+	presence, err := run.diverged.check(sha)
+	if err != nil {
+		return false, err
+	}
+	switch presence {
+	case presencePresent:
+		log.Printf("[%s] %s %v: 호스트 갈래(%s)에 같은 내용이 이미 반영됨 → 제외", k.Kernel, shortSHA(sha), patch.CVEs, k.BaseTag)
+		return true, nil
+	case presenceMissing:
+		log.Printf("[%s] %s %v: 호스트 갈래에 같은 내용의 커밋이 있었지만 %s 소스에는 없음 (되돌림 등) → 후보로 시험", k.Kernel, shortSHA(sha), patch.CVEs, k.BaseTag)
+		patch.Title += " [호스트 갈래에서 빠진 동등 커밋]"
+		return false, nil
+	}
+	run.reviewErr = fmt.Errorf("갈라진 이력의 CVE 커밋 %s 이 호스트 소스 %s 에 반영됐는지 판단할 수 없어 관리자 검토가 필요합니다 (같은 내용의 커밋이 있으나 역적용·정적용 모두 안 됨): %s",
+		sha[:shortCommitLength], k.BaseTag, patch.Title)
+	return true, nil
 }
 
 // 완료한 범위에만 태그를 기록하고 등록 오류는 커밋의 시험 실패와 구분합니다.

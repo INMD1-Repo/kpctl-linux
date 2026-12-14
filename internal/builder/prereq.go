@@ -42,6 +42,12 @@ type patchSet struct {
 // resolvePatchSet 은 sha 를 base 위에 올리는 데 필요한 커밋을 찾아 묶음을 만듭니다.
 // latest 는 수집 상한 태그입니다. sha 뒤에 온 보완 커밋은 sha..latest 에서만 찾습니다 ("" 이면 찾지 않음).
 func resolvePatchSet(dir, base, latest, sha string, maxPrereqs int) (*patchSet, error) {
+	return resolvePatchSetSkipping(dir, base, latest, sha, maxPrereqs, nil)
+}
+
+// resolvePatchSetSkipping 은 resolvePatchSet 과 같지만, present 가 true 인 커밋(기준 소스에 이미 반영됨)은
+// 선행 커밋으로 넣지 않습니다. 이력이 갈라진 기준(discover_diverged.go)에서 같은 변경을 두 번 적용하지 않게 합니다.
+func resolvePatchSetSkipping(dir, base, latest, sha string, maxPrereqs int, present func(string) bool) (*patchSet, error) {
 	if maxPrereqs <= 0 {
 		maxPrereqs = maxPrereqDefault
 	}
@@ -61,7 +67,7 @@ func resolvePatchSet(dir, base, latest, sha string, maxPrereqs int) (*patchSet, 
 		return nil, fmt.Errorf("%s 는 %s..%s 사이 커밋이 아닙니다", shortSHA(sha), base, tip)
 	}
 
-	search := prerequisiteSearch{positions: positions, included: map[string]bool{sha: true}, checked: map[string]bool{}}
+	search := prerequisiteSearch{positions: positions, included: map[string]bool{sha: true}, checked: map[string]bool{}, present: present}
 	for {
 		changed, err := search.addSymbolDependencies(dir, base, latest)
 		if err != nil {
@@ -95,6 +101,7 @@ type prerequisiteSearch struct {
 	included  map[string]bool
 	checked   map[string]bool
 	notes     []string
+	present   func(string) bool // 기준 소스에 이미 반영된 커밋 (nil 이면 확인 안 함)
 }
 
 // 기준 태그와 수집 상한 사이에서 새로 필요한 커밋과 이유를 기록합니다.
@@ -104,6 +111,9 @@ func (s *prerequisiteSearch) add(commit, reason string) bool {
 	}
 	if _, ok := s.positions[commit]; !ok {
 		return false // base 이전 커밋은 이미 기준 소스에 들어 있음
+	}
+	if s.present != nil && s.present(commit) {
+		return false // 갈라진 기준 갈래에 같은 내용이 이미 반영됨
 	}
 	s.included[commit] = true
 	s.notes = append(s.notes, fmt.Sprintf("%s ← %s", shortSHA(commit), reason))

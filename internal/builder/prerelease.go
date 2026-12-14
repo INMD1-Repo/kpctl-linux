@@ -170,5 +170,5 @@ func (b *Builder) discoverPrerelease(k KernelConfig) (more bool, err error) {
 		}
 	}
 	log.Printf("[%s] 출시 전 %s..%s (%s) CVE 수집", k.Kernel, published, tip, branch)
-	return b.discoverRange(k, published, tip, false, true, &evidence.Failure)
+	return b.discoverRange(k, published, tip, false, true, &evidence.Failure, nil)
 }
