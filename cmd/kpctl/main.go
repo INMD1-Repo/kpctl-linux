@@ -50,6 +50,7 @@ var commands = map[string]command{
 	"uninstall":       {"uninstall [-remove-patches] <호스트...>            SSH 로 에이전트 제거 (kpctl uninstall -h)", cmdUninstall},
 	"bootstrap":       {"bootstrap [-group G] [-cloud-init]                 VM 이 스스로 등록하는 스크립트 출력 (kpctl bootstrap -h)", cmdBootstrap},
 	"ssh-key":         {"ssh-key show | copy | add | list | remove          SSH 키 등록·관리자 키 저장", cmdSSHKey},
+	"testvm":          {"testvm setup [-check] [-mode M] <호스트>            SSH 로 고정 시험 VM 게스트 준비 (설정은 수동, kpctl testvm setup -h)", cmdTestVM},
 
 	// DHCP 호스트 자동 등록 (autoenroll.go)
 	"autoenroll": {"autoenroll [-dry-run]                             DHCP 를 받은 미등록 호스트에 자동 설치 (타이머가 실행)", cmdAutoenroll},
@@ -89,12 +90,13 @@ func main() {
 // commandLine 은 "kpctl" 뒤의 인자 전체입니다 (예: ["signing", "init-key", ...]).
 //   - update: 컨트롤러·빌더를 Git 에서 업데이트하므로 접속 정보가 필요 없음
 //   - signing init-key: 서명 키를 이 컴퓨터에서 만듦
+//   - testvm: 시험 VM 게스트에 SSH 로만 접속하고 컨트롤러 설정은 운영자가 직접 고침
 func runsLocally(commandLine []string) bool {
 	if len(commandLine) == 0 {
 		return false
 	}
 	switch commandLine[0] {
-	case "update":
+	case "update", "testvm":
 		return true
 	case "signing":
 		return len(commandLine) > 1 && commandLine[1] == "init-key"

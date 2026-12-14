@@ -2,7 +2,7 @@
 
 <a id="commands"></a>
 
-`kpctl`은 `KPCTL_URL`·`KPCTL_TOKEN`·`KPCTL_CA`(미설정 시 `/etc/kpctl/kpctl.env`, `KPCTL_ENV`로 변경)를 읽습니다. `kpctl update`와 `kpctl signing init-key`는 토큰 없이 로컬 동작합니다.
+`kpctl`은 `KPCTL_URL`·`KPCTL_TOKEN`·`KPCTL_CA`(미설정 시 `/etc/kpctl/kpctl.env`, `KPCTL_ENV`로 변경)를 읽습니다. `kpctl update`, `kpctl signing init-key`, `kpctl testvm setup`은 토큰 없이 로컬 동작합니다.
 
 ## 상태 조회
 
@@ -84,10 +84,13 @@ kpctl autoenroll -dry-run
 kpctl dhcp leases
 kpctl ssh-key list
 kpctl ssh-key show -cloud-init > kpctl-client.yaml
+kpctl testvm setup -check -ssh-user admin 192.0.2.31            # 시험 VM 게스트 점검 (무변경)
+kpctl testvm setup -mode sb_on -ssh-user admin 192.0.2.31       # 시험 VM 게스트 준비, test_vm.fixed 조각 출력
 ```
 
 - `install-builder`는 OS에 맞춰 Ubuntu(`setup-builder.sh`) 또는 Debian 12(`setup-native-builder.sh`, 자동 핀 옵션 `-auto-pin`) 묶음을 자동 선택합니다([네이티브 빌더](distribution-kernels.md#빌더-준비와-입력-고정)).
 - 계정은 `-ssh-user`·`-build-user`로 지정합니다. `bootstrap` 출력에는 등록 토큰이 포함되므로 파일 권한을 제한하세요.
+- `testvm setup`은 지정한 게스트 한 대만 준비하고 컨트롤러 설정은 바꾸지 않습니다. 출력된 `test_vm` 조각은 운영자가 직접 넣습니다([시험 VM 준비](test-vm.md#ssh-setup)).
 
 ## 자동 업데이트 (`kpctl update`)
 
@@ -104,4 +107,4 @@ kpctl ssh-key show -cloud-init > kpctl-client.yaml
 
 자주 쓰는 옵션: `-no-builders`, `-builder-hosts <목록>`, `-role auto|controller|builder|native-builder`, `-branch <이름>`, `-repo <경로>`, `-web`, `-force`, `-no-restart`, `-no-hook`.
 
-근거: [main.go](../../cmd/kpctl/main.go), [commands.go](../../cmd/kpctl/commands.go), [commands_host.go](../../cmd/kpctl/commands_host.go), [signing.go](../../cmd/kpctl/signing.go), [install.go](../../cmd/kpctl/install.go), [install_builder.go](../../cmd/kpctl/install_builder.go), [wizard.go](../../cmd/kpctl/wizard.go), [update.go](../../cmd/kpctl/update.go).
+근거: [main.go](../../cmd/kpctl/main.go), [commands.go](../../cmd/kpctl/commands.go), [commands_host.go](../../cmd/kpctl/commands_host.go), [signing.go](../../cmd/kpctl/signing.go), [install.go](../../cmd/kpctl/install.go), [install_builder.go](../../cmd/kpctl/install_builder.go), [wizard.go](../../cmd/kpctl/wizard.go), [testvm.go](../../cmd/kpctl/testvm.go), [update.go](../../cmd/kpctl/update.go).

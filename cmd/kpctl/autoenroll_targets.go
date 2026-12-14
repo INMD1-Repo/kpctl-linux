@@ -119,13 +119,13 @@ func listedLeases(listed []string, leases []dhcp.Lease) []dhcp.Lease {
 	return out
 }
 
-// skipDone 은 지난 실행에서 등록을 확인했고 지금도 등록돼 있는 대상, 인프라 서버로 확인한 대상을 뺍니다.
+// skipDone 은 지난 실행에서 등록을 확인했고 지금도 등록돼 있는 대상, 인프라 서버·시험 VM 으로 확인한 대상을 뺍니다.
 // 등록이 지워진 호스트(kpctl host delete)는 다시 대상이 됩니다.
 func skipDone(targets []dhcp.Lease, done map[string]string, hosts []*model.Host) []dhcp.Lease {
 	registered := registeredHostNames(hosts)
 	var out []dhcp.Lease
 	for _, lease := range targets {
-		if hostname := done[lease.MAC]; hostname == doneInfra || (hostname != "" && registered[shortName(hostname)]) {
+		if hostname := done[lease.MAC]; hostname == doneInfra || hostname == doneTestVM || (hostname != "" && registered[shortName(hostname)]) {
 			continue
 		}
 		out = append(out, lease)

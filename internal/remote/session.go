@@ -34,6 +34,7 @@ type Facts struct {
 	Controller    string // 호스트에서 본 컨트롤러 /healthz 응답 코드 (000 = 접속 실패, nocurl = curl 없음)
 	Agent         string // installed | none
 	Role          string // infra(컨트롤러·빌드 서버) | host
+	TestVMGuest   string // yes | no — kpctl testvm setup 으로 준비한 시험 VM 게스트인지
 	Codename      string // /etc/os-release 의 VERSION_CODENAME (예: noble)
 
 	// 빌드 서버 설치(kpctl install-builder)용

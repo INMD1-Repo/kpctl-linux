@@ -21,7 +21,7 @@ sudo journalctl -u kpctl-autoenroll.service --since today
 ## SSH 키와 제외 규칙
 
 - 클라이언트 키(`-k` 또는 `kpctl ssh-key add`)만 사용합니다. 빌더 전용 키(`-b` 또는 `-role builder`)는 사용하지 않아 빌더 서버에 에이전트가 잘못 설치되지 않습니다.
-- `/etc/kpctl/controller.json`·`builder.json`이 있는 서버는 자동 제외됩니다. 바뀐 SSH 호스트 키는 자동 수락하지 않습니다.
+- `/etc/kpctl/controller.json`·`builder.json`이 있는 서버와 `kpctl testvm setup`으로 준비한 시험 VM(`/etc/kpctl/testvm-guest`)은 자동 제외됩니다([시험 VM은 수동 전용](test-vm.md#ssh-setup)). 바뀐 SSH 호스트 키는 자동 수락하지 않습니다.
 
 ```sh
 sudo kpctl ssh-key list

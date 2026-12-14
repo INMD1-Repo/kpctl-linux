@@ -38,6 +38,9 @@ func writeWaiting(path string, m map[string]bool) {
 // doneInfra 는 컨트롤러·빌드 서버라 설치하지 않는 대상의 표시입니다.
 const doneInfra = "@infra"
 
+// doneTestVM 은 kpctl testvm setup 으로 준비한 시험 VM 이라 설치하지 않는 대상의 표시입니다 (시험 VM 은 수동으로만 설정).
+const doneTestVM = "@testvm"
+
 // readDone / writeDone 은 "대상 열쇠(MAC 또는 host:주소) 호스트이름" 줄을 보관합니다.
 func readDone(path string) map[string]string {
 	out := map[string]string{}

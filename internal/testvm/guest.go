@@ -170,38 +170,11 @@ func (m *Manager) waitBoot(ctx context.Context, e Endpoint, kernel, mode string,
 	var last string
 	for {
 		probeCtx, probeCancel := context.WithTimeout(bootCtx, 15*time.Second)
-		probe := bootProbeScript
-		if _, ok := model.DistributionTrack(kernel); ok {
-			probe = strings.Replace(probe, "uname -r", "/usr/local/bin/kpctl-agent -identify", 1)
-		}
-		out, err := m.runner.Run(probeCtx, e, probe, "")
+		out, err := m.runner.Run(probeCtx, e, BootProbe(kernel), "")
 		probeCancel()
 		if err == nil {
-			fields := strings.Fields(out)
-			if len(fields) != 5 {
-				return fmt.Errorf("VM boot probe must return kernel, firmware, secure_boot, lockdown, sig_enforce; got %q", out)
-			}
-			if fields[0] != kernel {
-				return fmt.Errorf("VM kernel mismatch: got %s, want %s", fields[0], kernel)
-			}
-			wantFirmware, wantSB := "uefi", "off"
-			if mode == "bios" {
-				wantFirmware = "bios"
-			}
-			if mode == "sb_on" {
-				wantSB = "on"
-			}
-			if fields[1] != wantFirmware || fields[2] != wantSB {
-				return fmt.Errorf("VM firmware mismatch for %s: got %s/%s", mode, fields[1], fields[2])
-			}
-			// Ubuntu는 Secure Boot에서 외부 모듈 서명을 검증합니다:
-			// https://documentation.ubuntu.com/security/security-features/platform-protections/secure-boot/
-			// kernel/module/signing.c: module_sig_check는 sig_enforce 또는
-			// security_locked_down(LOCKDOWN_MODULE_SIGNATURE)로 미서명 모듈을 거부합니다.
-			if mode == "sb_on" && fields[3] != "integrity" && fields[3] != "confidentiality" && fields[4] != "on" {
-				return fmt.Errorf("이미지 설정 오류: sb_on이지만 서명 강제가 꺼져 있습니다 (lockdown=%s sig_enforce=%s). 모듈 문제가 아닌 VM 이미지 설정 문제", fields[3], fields[4])
-			}
-			return nil
+			_, verr := VerifyBoot(out, kernel, mode)
+			return verr
 		}
 		last = fmt.Sprintf("%v: %s", err, strings.TrimSpace(out))
 		select {
@@ -210,6 +183,71 @@ func (m *Manager) waitBoot(ctx context.Context, e Endpoint, kernel, mode string,
 		case <-time.After(m.PollInterval):
 		}
 	}
+}
+
+// BootProbe는 게스트에서 커널·펌웨어·Secure Boot·lockdown·sig_enforce를 한 줄씩 출력하는 명령입니다.
+// 배포판 트랙 커널은 uname -r 대신 게스트의 kpctl-agent -identify로 식별합니다.
+func BootProbe(kernel string) string {
+	if _, ok := model.DistributionTrack(kernel); ok {
+		return strings.Replace(bootProbeScript, "uname -r", "/usr/local/bin/kpctl-agent -identify", 1)
+	}
+	return bootProbeScript
+}
+
+// BootState는 BootProbe 출력에서 읽은 게스트 상태입니다.
+type BootState struct {
+	Kernel, Firmware, SecureBoot, Lockdown, SigEnforce string
+}
+
+// Mode는 펌웨어와 Secure Boot 상태에 맞는 시험 모드입니다. 판단할 수 없으면 빈 문자열입니다.
+func (b BootState) Mode() string {
+	switch {
+	case b.Firmware == "bios":
+		return "bios"
+	case b.Firmware == "uefi" && b.SecureBoot == "on":
+		return "sb_on"
+	case b.Firmware == "uefi" && b.SecureBoot == "off":
+		return "sb_off"
+	}
+	return ""
+}
+
+// ParseBoot는 BootProbe 출력의 다섯 값을 읽습니다.
+func ParseBoot(out string) (BootState, error) {
+	fields := strings.Fields(out)
+	if len(fields) != 5 {
+		return BootState{}, fmt.Errorf("VM boot probe must return kernel, firmware, secure_boot, lockdown, sig_enforce; got %q", out)
+	}
+	return BootState{Kernel: fields[0], Firmware: fields[1], SecureBoot: fields[2], Lockdown: fields[3], SigEnforce: fields[4]}, nil
+}
+
+// VerifyBoot는 BootProbe 출력이 kernel과 mode에 맞는지 확인합니다. 컨트롤러 시험과 시험 VM 준비가 같은 기준을 씁니다.
+func VerifyBoot(out, kernel, mode string) (BootState, error) {
+	state, err := ParseBoot(out)
+	if err != nil {
+		return state, err
+	}
+	if state.Kernel != kernel {
+		return state, fmt.Errorf("VM kernel mismatch: got %s, want %s", state.Kernel, kernel)
+	}
+	wantFirmware, wantSB := "uefi", "off"
+	if mode == "bios" {
+		wantFirmware = "bios"
+	}
+	if mode == "sb_on" {
+		wantSB = "on"
+	}
+	if state.Firmware != wantFirmware || state.SecureBoot != wantSB {
+		return state, fmt.Errorf("VM firmware mismatch for %s: got %s/%s", mode, state.Firmware, state.SecureBoot)
+	}
+	// Ubuntu는 Secure Boot에서 외부 모듈 서명을 검증합니다:
+	// https://documentation.ubuntu.com/security/security-features/platform-protections/secure-boot/
+	// kernel/module/signing.c: module_sig_check는 sig_enforce 또는
+	// security_locked_down(LOCKDOWN_MODULE_SIGNATURE)로 미서명 모듈을 거부합니다.
+	if mode == "sb_on" && state.Lockdown != "integrity" && state.Lockdown != "confidentiality" && state.SigEnforce != "on" {
+		return state, fmt.Errorf("이미지 설정 오류: sb_on이지만 서명 강제가 꺼져 있습니다 (lockdown=%s sig_enforce=%s). 모듈 문제가 아닌 VM 이미지 설정 문제", state.Lockdown, state.SigEnforce)
+	}
+	return state, nil
 }
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }

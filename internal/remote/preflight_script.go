@@ -44,6 +44,8 @@ if [ -n "$1" ]; then
 fi
 if [ -x /usr/local/bin/kpctl-agent ]; then echo "agent=installed"; else echo "agent=none"; fi
 if [ -e /etc/kpctl/controller.json ] || [ -e /etc/kpctl/builder.json ]; then echo "role=infra"; else echo "role=host"; fi
+# kpctl testvm setup 이 남기는 표시 (remote.TestVMGuestMarker). 시험 VM 은 에이전트·빌더를 설치하지 않습니다
+if [ -e /etc/kpctl/testvm-guest ]; then echo "testvmguest=yes"; else echo "testvmguest=no"; fi
 . /etc/os-release
 echo "distro=${ID:-unknown}"
 echo "release=${VERSION_ID:-}"

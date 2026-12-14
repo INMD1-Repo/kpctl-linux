@@ -74,6 +74,7 @@ func preflightFacts(out string) Facts {
 		Controller:          kv["controller"],
 		Agent:               kv["agent"],
 		Role:                kv["role"],
+		TestVMGuest:         kv["testvmguest"],
 		Codename:            kv["codename"],
 		BuilderActive:       kv["builderactive"],
 		BuilderConfig:       kv["builderconfig"],
@@ -122,6 +123,9 @@ func installationChecks(f Facts, o PreflightOptions) (problems, warnings []strin
 		default:
 			problems = append(problems, controllerProblem(o.ControllerURL, f))
 		}
+	}
+	if (o.ForInstall || o.ForBuilder) && f.TestVMGuest == "yes" {
+		problems = append(problems, "kpctl testvm setup 으로 준비한 시험 VM 입니다. 시험 VM 에는 에이전트·빌더를 설치하지 않습니다 (운영 호스트로 쓰려면 "+TestVMGuestMarker+" 를 지우고 다시 하세요)")
 	}
 	if o.ForBuilder {
 		supported := false

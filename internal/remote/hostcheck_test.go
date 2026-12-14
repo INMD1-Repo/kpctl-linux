@@ -84,12 +84,12 @@ func TestPreflightScriptReportsHostFacts(t *testing.T) {
 			kv[k] = v
 		}
 	}
-	for _, k := range []string{"container", "systemd", "modules", "lockdown", "otherpatches", "bootfree", "varfree", "python3", "dpkg", "now", "bootfs"} {
+	for _, k := range []string{"container", "systemd", "modules", "lockdown", "otherpatches", "bootfree", "varfree", "python3", "dpkg", "now", "bootfs", "testvmguest"} {
 		if _, ok := kv[k]; !ok {
 			t.Errorf("%s 항목 없음:\n%s", k, out)
 		}
 	}
-	for k, allowed := range map[string]string{"systemd": "yes no", "modules": "yes no", "python3": "yes no", "dpkg": "ok broken"} {
+	for k, allowed := range map[string]string{"systemd": "yes no", "modules": "yes no", "python3": "yes no", "dpkg": "ok broken", "testvmguest": "yes no"} {
 		if !strings.Contains(" "+allowed+" ", " "+kv[k]+" ") {
 			t.Errorf("%s=%q", k, kv[k])
 		}

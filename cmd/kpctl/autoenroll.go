@@ -190,6 +190,11 @@ func (run *enrollmentRun) installAgent(session *remote.Session, lease dhcp.Lease
 		run.done[lease.MAC] = doneInfra
 		return "", nil
 	}
+	if session.Facts.TestVMGuest == "yes" {
+		progress(lease.IP, "건너뜀: 시험 VM (kpctl testvm setup 으로 준비한 게스트)")
+		run.done[lease.MAC] = doneTestVM
+		return "", nil
+	}
 	// 임대에 이름이 없으면 접속해 봐야 등록 여부를 알 수 있습니다.
 	if run.registered[shortName(session.Facts.Hostname)] {
 		run.done[lease.MAC] = session.Facts.Hostname

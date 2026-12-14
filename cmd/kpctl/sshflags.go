@@ -1,4 +1,4 @@
-// 이 파일: SSH 접속 옵션 (install, uninstall, ssh-key copy 가 함께 씀)
+// 이 파일: SSH 접속 옵션 (install, uninstall, ssh-key copy, testvm setup 이 함께 씀)
 //
 // 기본값은 환경 변수에서 옵니다. 컨트롤러를 setup-controller.sh 로 만들었다면
 // /etc/kpctl/kpctl.env 에 들어 있어서 따로 줄 필요가 없습니다.
@@ -42,6 +42,15 @@ type sshFlags struct {
 
 // addSSHFlags 는 공통 SSH 옵션을 등록합니다. (-ssh-key 는 명령마다 뜻이 달라 각자 등록)
 func addSSHFlags(fs *flag.FlagSet) *sshFlags {
+	f := addSSHConnFlags(fs)
+	fs.StringVar(&f.hostsFile, "hosts-file", "", "호스트 목록 파일 (한 줄에 하나, # 은 주석)")
+	fs.BoolVar(&f.fromDHCP, "from-dhcp", false, "관리망 DHCP에서 동적 IP를 받은 미등록 호스트 전부 (고정 IP 제외)")
+	return f
+}
+
+// addSSHConnFlags 는 대상 목록 옵션(-hosts-file, -from-dhcp) 없이 접속 옵션만 등록합니다.
+// 한 대씩 운영자가 지정해서만 실행하는 명령(kpctl testvm setup)이 씁니다.
+func addSSHConnFlags(fs *flag.FlagSet) *sshFlags {
 	f := &sshFlags{}
 	fs.StringVar(&f.ssh.User, "ssh-user", os.Getenv("KPCTL_SSH_USER"), "SSH 사용자 (기본: KPCTL_SSH_USER)")
 	fs.IntVar(&f.ssh.Port, "ssh-port", 0, "SSH 포트 (기본: 22 또는 ~/.ssh/config)")
@@ -49,8 +58,6 @@ func addSSHFlags(fs *flag.FlagSet) *sshFlags {
 	fs.BoolVar(&f.acceptNew, "accept-new-hostkey", false, "처음 접속하는 호스트의 키를 known_hosts 에 자동 추가")
 	fs.StringVar(&f.knownHosts, "ssh-known-hosts", os.Getenv("KPCTL_SSH_KNOWN_HOSTS"),
 		"known_hosts 파일 (기본: KPCTL_SSH_KNOWN_HOSTS, 비면 ~/.ssh/known_hosts)")
-	fs.StringVar(&f.hostsFile, "hosts-file", "", "호스트 목록 파일 (한 줄에 하나, # 은 주석)")
-	fs.BoolVar(&f.fromDHCP, "from-dhcp", false, "관리망 DHCP에서 동적 IP를 받은 미등록 호스트 전부 (고정 IP 제외)")
 	return f
 }
 

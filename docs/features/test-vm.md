@@ -24,7 +24,7 @@ flowchart TD
 ```
 
 - `test_vm.enabled` 기본 `false`. 활성화 시 배포할 **동일 서명 바이트**를 키·모드별로 시험해 SHA256과 단계 증거를 기록합니다.
-- **모드·게스트**: `fixed`(고정 VM) 또는 `images`(일회용 VM)를 커널·모드별로 지정합니다. `modes="auto"`는 fleet 보고를 바탕으로 선택하며 정보 부족 시 3모드 전체를 요구합니다.
+- **모드·게스트**: `fixed`(고정 VM) 또는 `images`(일회용 VM)를 커널·모드별로 지정합니다. 고정 VM 게스트는 `kpctl testvm setup`이 지정한 SSH 접속으로 준비·확인하고 `test_vm.fixed` 조각을 출력하며, 설정 반영은 운영자가 수동으로 합니다([운영](../operations/test-vm.md#ssh-setup)). `modes="auto"`는 fleet 보고를 바탕으로 선택하며 정보 부족 시 3모드 전체를 요구합니다.
 - **`sb_on` 검증**: Secure Boot on + `lockdown(integrity|confidentiality)` 또는 `sig_enforce=on`이 필수이며, `negative_sig_test`(기본 `true`)는 서명 전 원본 로드 거부를 확인합니다.
 - **로그·정리**: 기준 `boot_id`·`dmesg` prefix 연속성과 새 커널 오류 없음(일회용 serial console panic 포함)을 검사합니다. 실패·타임아웃에도 EXIT trap과 후속 SSH 정리로 제공된 시험 모듈만 제거하며, 미정리 고정 VM은 수동 복구 상태로 표시합니다.
 
@@ -41,4 +41,4 @@ flowchart TD
 
 전체 설정 형태는 [고정 VM](../../configs/testvm.example.json) · [일회용 QEMU](../../configs/testvm-qemu.example.json) 예제를 참고하세요.
 
-구현: [run.go](../../internal/testvm/run.go), [guest.go](../../internal/testvm/guest.go), [kernel_log.go](../../internal/testvm/kernel_log.go), [config_validate.go](../../internal/testvm/config_validate.go), [config.go](../../internal/testvm/config.go), [controller/testvm.go](../../internal/controller/testvm.go), [model/testvm.go](../../internal/model/testvm.go). 검증: [security_test.go](../../internal/testvm/security_test.go), [fixed_test.go](../../internal/testvm/fixed_test.go), [manager_test.go](../../internal/testvm/manager_test.go), [testvm_test.go](../../internal/controller/testvm_test.go), [qemu_scripts_test.py](../../test/qemu_scripts_test.py).
+구현: [run.go](../../internal/testvm/run.go), [testvm_guest.go](../../internal/remote/testvm_guest.go), [cmd testvm.go](../../cmd/kpctl/testvm.go), [guest.go](../../internal/testvm/guest.go), [kernel_log.go](../../internal/testvm/kernel_log.go), [config_validate.go](../../internal/testvm/config_validate.go), [config.go](../../internal/testvm/config.go), [controller/testvm.go](../../internal/controller/testvm.go), [model/testvm.go](../../internal/model/testvm.go). 검증: [security_test.go](../../internal/testvm/security_test.go), [testvm_guest_test.go](../../internal/remote/testvm_guest_test.go), [cmd testvm_test.go](../../cmd/kpctl/testvm_test.go), [fixed_test.go](../../internal/testvm/fixed_test.go), [manager_test.go](../../internal/testvm/manager_test.go), [testvm_test.go](../../internal/controller/testvm_test.go), [qemu_scripts_test.py](../../test/qemu_scripts_test.py).
