@@ -138,18 +138,19 @@ func populateUbuntuBundle(dir, repoDir, binDir string) error {
 
 // populateNativeBundle은 네이티브 빌더의 실행 파일·서비스 유닛과 패치 도구를 묶습니다.
 func populateNativeBundle(dir, repoDir, binDir string) error {
-	if err := copyBundleFiles(dir, []bundleFile{
+	files := []bundleFile{
 		{filepath.Join(binDir, "kpctl-builder"), "kpctl-builder", 0o755},
 		{filepath.Join(binDir, "kpctl"), "kpctl", 0o755},
 		{filepath.Join(repoDir, "deploy/setup-native-builder.sh"), "setup-native-builder.sh", 0o755},
-		{filepath.Join(repoDir, "deploy/kpctl-native-builder.py"), "kpctl-native-builder.py", 0o755},
-		{filepath.Join(repoDir, "deploy/native_inputs.py"), "native_inputs.py", 0o755},
-		{filepath.Join(repoDir, "deploy/kpctl-native-work.sh"), "kpctl-native-work.sh", 0o755},
 		{filepath.Join(repoDir, "deploy/systemd/kpctl-native-builder.service"), "kpctl-native-builder.service", 0o644},
 		{filepath.Join(repoDir, "deploy/systemd/kpctl-native-builder.timer"), "kpctl-native-builder.timer", 0o644},
 		{filepath.Join(repoDir, "deploy/kpctl-kpatch-fixes.sh"), "kpctl-kpatch-fixes.sh", 0o755},
 		{filepath.Join(repoDir, "deploy/kpctl-kpatch-cold-test.py"), "kpctl-kpatch-cold-test.py", 0o755},
-	}); err != nil {
+	}
+	for _, name := range nativeBuilderScripts {
+		files = append(files, bundleFile{filepath.Join(repoDir, "deploy", name), name, 0o755})
+	}
+	if err := copyBundleFiles(dir, files); err != nil {
 		return err
 	}
 	if err := copyDirTree(filepath.Join(repoDir, "deploy/kpatch-fixes"), filepath.Join(dir, "kpatch-fixes")); err != nil {

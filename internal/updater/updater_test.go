@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"kpctl/internal/remote"
 )
 
 func mustRun(t *testing.T, dir string, name string, args ...string) string {
@@ -102,6 +104,10 @@ func populateKpctlRepoFiles(t *testing.T, dir, marker string) {
 		"deploy/setup-native-builder.sh":               "#!/bin/sh\n",
 		"deploy/kpctl-native-builder.py":               "#!/usr/bin/env python3\n# " + marker + "\n",
 		"deploy/native_inputs.py":                      "# " + marker + "\n",
+		"deploy/debian_history.py":                     "# " + marker + "\n",
+		"deploy/debian_candidates.py":                  "# " + marker + "\n",
+		"deploy/debian_trials.py":                      "# " + marker + "\n",
+		"deploy/debian_collector.py":                   "# " + marker + "\n",
 		"deploy/kpctl-native-work.sh":                  "#!/bin/sh\n# " + marker + "\n",
 		"deploy/kpctl-cve-inventory.py":                "#!/usr/bin/env python3\n# " + marker + "\n",
 		"deploy/systemd/kpctl-controller.service":      "[Unit]\nDescription=controller " + marker + "\n",
@@ -244,6 +250,11 @@ func TestReleaseUpdateControllerAndIdempotent(t *testing.T) {
 	} {
 		if !pathExists(filepath.Join(sysRoot, rel)) {
 			t.Errorf("missing installed file: %s", rel)
+		}
+	}
+	for _, name := range remote.BuilderBundleFiles(remote.FlavorDebian) {
+		if !pathExists(filepath.Join(sysRoot, "usr/local/share/kpctl/builder/debian", name)) {
+			t.Errorf("controller bundle missing required Debian file: %s", name)
 		}
 	}
 	cveData, _ := os.ReadFile(filepath.Join(sysRoot, "usr/local/libexec/kpctl-cve-inventory"))
@@ -405,6 +416,11 @@ func TestNowChannelPullsCurrentBranchAndSupportsLocalAhead(t *testing.T) {
 	pyData, _ := os.ReadFile(filepath.Join(sysRoot, "opt/kpctl/native-builder/kpctl-native-builder.py"))
 	if !strings.Contains(string(pyData), "remote-feature") {
 		t.Errorf("native builder script not updated: %q", string(pyData))
+	}
+	for _, name := range remote.BuilderBundleFiles(remote.FlavorDebian) {
+		if strings.HasPrefix(name, "debian_") && !pathExists(filepath.Join(sysRoot, "opt/kpctl/native-builder", name)) {
+			t.Errorf("native worker missing Python module: %s", name)
+		}
 	}
 	unit, _ := os.ReadFile(filepath.Join(sysRoot, "etc/systemd/system/kpctl-native-builder.service"))
 	if !strings.Contains(string(unit), "User=natbuild") || !strings.Contains(string(unit), "Group=natgroup") {

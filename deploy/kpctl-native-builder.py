@@ -1109,9 +1109,13 @@ def main():
         def target_inputs():
             return prepare(plan, work / "base", opts.cache.resolve(), opts.fetch, source_only=preview)
         if opts.action in ("work", "compare-commits"):
-            from debian_collector import configure, collect as collect_commits
             require(opts.controller, "worker.json required")
             config = json.loads(opts.controller.read_text())
+            # Older post-merge updaters can copy only the driver and native_inputs.py.
+            # Keep conventional file-mode workers usable through that upgrade.
+            mode = config.get("debian_collector", plan.get("debian_collector", "files"))
+            if opts.action == "compare-commits" or mode != "files":
+                from debian_collector import configure, collect as collect_commits
             if opts.action == "compare-commits":
                 require_build_target(plan)
                 require(opts.fixed and opts.proof, "comparison requires --fixed and --proof")
@@ -1120,7 +1124,7 @@ def main():
                                          opts.cache.resolve(), work, fixed=json.loads(opts.fixed.read_text()), fetch=opts.fetch)
                 print(json.dumps(result, ensure_ascii=False))
                 return
-            plan = configure(plan, config)
+            plan = configure(plan, config) if mode != "files" else dict(plan, debian_collector=mode)
             # Shared by every track's oneshot run; survives the per-run scratch directory.
             history = opts.work_dir.resolve() / "activity.log"
             if opts.proof:

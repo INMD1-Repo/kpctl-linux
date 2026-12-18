@@ -1,9 +1,11 @@
 """Exercise real signed Git tags, dpkg-source, Go range selection and worker submission."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,6 +47,32 @@ class Client:
 
 
 class CollectorTest(unittest.TestCase):
+    def test_legacy_updater_files_mode(self):
+        # A previous kpctl can deploy only these two Python files on the first upgrade.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("kpctl-native-builder.py", "native_inputs.py"):
+                shutil.copyfile(HERE / name, root / name)
+            (root / "plan").write_text(json.dumps(dict(distro="debian", release="12", revision="a")))
+            (root / "proof").write_text(json.dumps(dict(revision="a", track="fixture")))
+            (root / "worker").write_text(json.dumps(dict(builder="test")))
+            program = """
+import os, runpy, sys
+sys.path.insert(0, os.getcwd())
+main = runpy.run_path("kpctl-native-builder.py")["main"]
+main.__globals__["Controller"] = lambda config: None
+def poll(client, plan, *args, **kwargs):
+    assert plan["debian_collector"] == "files"
+    assert "debian_collector" not in sys.modules
+    print("polled")
+main.__globals__["work_once"] = poll
+main()
+"""
+            result = subprocess.check_output([sys.executable, "-I", "-B", "-c", program, "work", "--plan", "plan",
+                                              "--proof", "proof", "--controller", "worker", "--cache", ".",
+                                              "--work-dir", ".", "--fetch"], cwd=root, text=True)
+            self.assertEqual(result.strip(), "polled")
+
     def test_mode(self):
         plan = {"release": "12"}
         self.assertIs(configure(plan, {}), plan)

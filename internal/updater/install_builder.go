@@ -80,6 +80,13 @@ func installUbuntuBuilder(sysRoot, repoDir, binDir string) ([]string, error) {
 	return installed.items, nil
 }
 
+// 컨트롤러의 전송 묶음과 빌더 자체 갱신에서 같은 런타임 파일을 설치합니다.
+// 새 드라이버가 실행되기 전에 해당 드라이버의 모듈을 먼저 배치합니다.
+var nativeBuilderScripts = []string{
+	"native_inputs.py", "debian_history.py", "debian_candidates.py",
+	"debian_trials.py", "debian_collector.py", "kpctl-native-builder.py", "kpctl-native-work.sh",
+}
+
 // installNativeBuilder는 네이티브 빌더의 계정을 유지하며 도우미·서비스·타이머를 갱신합니다.
 func installNativeBuilder(sysRoot, repoDir, binDir string) ([]string, error) {
 	installed := installLog{sysRoot: sysRoot}
@@ -102,7 +109,7 @@ func installNativeBuilder(sysRoot, repoDir, binDir string) ([]string, error) {
 	}
 
 	// 2) 네이티브 빌더 스크립트 (/opt/kpctl/native-builder)
-	for _, name := range []string{"kpctl-native-builder.py", "native_inputs.py", "kpctl-native-work.sh"} {
+	for _, name := range nativeBuilderScripts {
 		if err := installed.copy(filepath.Join(repoDir, "deploy", name), "/opt/kpctl/native-builder/"+name, 0o755); err != nil {
 			return installed.items, err
 		}
