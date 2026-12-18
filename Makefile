@@ -24,6 +24,7 @@ lint-scripts:
 
 test: vet docs-check
 	go test $(GO_TEST_FLAGS) ./...
+	python3 -B -m unittest discover -s deploy -p '*_test.py'
 	python3 -B -m unittest discover -s test -p '*_test.py'
 	./test/e2e.sh
 	$(MAKE) test-race
