@@ -1,5 +1,4 @@
-// Debian's tracker decides eligibility for each verified source range.
-// An unavailable, stale or ambiguous decision never enables publication.
+// 이 파일: Debian 트래커의 버전별 판정으로 수집 채널을 정하고 등록 직전에 다시 확인합니다.
 package controller
 
 import (

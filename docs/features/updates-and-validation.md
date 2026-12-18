@@ -60,4 +60,4 @@ flowchart LR
 
 상세 명령은 [개발 시험](../development/testing.md)을 참고하세요.
 
-구현: [Makefile](../../Makefile), [acceptance.py](../../test/acceptance.py), [coverage.go](../../internal/controller/coverage.go), [kpctl-acceptance@.service](../../deploy/systemd/kpctl-acceptance@.service). 검증: [acceptance_test.py](../../test/acceptance_test.py), [security_test.go](../../internal/testvm/security_test.go), [app.test.jsx](../../web/src/test/app.test.jsx).
+구현: [Makefile](../../Makefile), 로컬 `test/acceptance.py`, [coverage.go](../../internal/controller/coverage.go), [kpctl-acceptance@.service](../../deploy/systemd/kpctl-acceptance@.service). 검증: 로컬 `test/acceptance_test.py`, [security_test.go](../../internal/testvm/security_test.go), [app.test.jsx](../../web/src/test/app.test.jsx).

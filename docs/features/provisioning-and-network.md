@@ -25,7 +25,7 @@ sequenceDiagram
 - `kpctl bootstrap`은 등록 토큰이 포함된 스크립트·cloud-init을 생성하므로 파일 권한을 제한해야 합니다.
 - `deploy/install-agent.sh --enroll-mok`는 해당 호스트에 `mok_auto_import=true`를 설정합니다(재부팅 미실행, [서명 운영](../operations/secure-boot.md)).
 
-구현: [install.go](../../cmd/kpctl/install.go), [bootstrap.go](../../cmd/kpctl/bootstrap.go), [preflight.go](../../internal/remote/preflight.go), [agent_install.go](../../internal/remote/agent_install.go), [install-agent.sh](../../deploy/install-agent.sh). 검증: [e2e.sh](../../test/e2e.sh), [agent/signing_test.go](../../internal/agent/signing_test.go). 배포 순서는 [설치 목차](../install/README.md).
+구현: [install.go](../../cmd/kpctl/install.go), [bootstrap.go](../../cmd/kpctl/bootstrap.go), [preflight.go](../../internal/remote/preflight.go), [agent_install.go](../../internal/remote/agent_install.go), [install-agent.sh](../../deploy/install-agent.sh). 검증: 로컬 `test/e2e.sh`, [agent/signing_test.go](../../internal/agent/signing_test.go). 배포 순서는 [설치 목차](../install/README.md).
 
 <a id="f16"></a>
 ## F16. 관리자 키, DHCP와 자동 등록

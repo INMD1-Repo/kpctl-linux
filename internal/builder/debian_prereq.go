@@ -1,5 +1,4 @@
-// Debian's context search follows the original lines of the failing hunks.
-// An unrelated edit elsewhere in a large file is never a dependency by path alone.
+// 이 파일: Debian 수정의 기호와 적용에 실패한 줄을 추적해 필요한 선행 커밋을 고릅니다.
 package builder
 
 import (

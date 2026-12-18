@@ -18,7 +18,7 @@ flowchart LR
 - **Ubuntu GA**: `kpctl-cve-inventory.py`가 Canonical 전체 OSV를 `coverage/vendor.json`으로 축약(비정상 축소 차단)하고, 컨트롤러가 `dpkg` 버전 비교와 실제 활성 모듈을 대조합니다. 빌더의 [CNA 매핑](prerelease-and-cna.md#f24)과 분리된 독립 대조입니다.
 - **Debian 12·13**: [Debian Security Tracker](https://security-tracker.debian.org/tracker/source-package/linux)의 `linux` 소스 패키지 판정과 `urgency`·`no-dsa`를 표시합니다([상태·캐시 운영](../operations/cve-coverage.md#debian-tracker)).
 
-구현: [kpctl-cve-inventory.py](../../deploy/kpctl-cve-inventory.py), [coverage_inventory.go](../../internal/controller/coverage_inventory.go), [coverage.go](../../internal/controller/coverage.go), [lts.go](../../internal/model/lts.go). 검증: [inventory_test.py](../../test/inventory_test.py), [coverage_test.go](../../internal/controller/coverage_test.go).
+구현: [kpctl-cve-inventory.py](../../deploy/kpctl-cve-inventory.py), [coverage_inventory.go](../../internal/controller/coverage_inventory.go), [coverage.go](../../internal/controller/coverage.go), [lts.go](../../internal/model/lts.go). 검증: 로컬 `test/inventory_test.py`, [coverage_test.go](../../internal/controller/coverage_test.go).
 
 <a id="f14"></a>
 ## F14. 웹·CLI에서 볼 수 있는 결과

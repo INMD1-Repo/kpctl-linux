@@ -34,6 +34,8 @@ Ubuntu GA 식별에는 다음 표를 사용합니다. HWE는 `version_signature`
 
 Debian 12 AMD64 공식 기본 커널에는 배포판별 입력 검증과 별도 빌더를 사용합니다. Debian 13 stock AMD64는 식별·공식 소스 조사만 지원합니다. IBT를 유지하는 라이브패치 빌더가 없어 정식 보안 커널 업데이트와 계획된 재부팅이 필요합니다. 릴리스별 실제 컴파일 결과, 차단 사유, 설치 및 Secure Boot canary 절차는 [배포판 커널 운영 기록](docs/operations/distribution-kernels.md)에 있습니다.
 
+Debian 12 빌더에서 [커밋 단위 CVE 수집](docs/operations/distribution-kernels.md#debian-commits)을 선택할 수 있습니다. 기본값은 `files`입니다. 먼저 `compare`로 후보와 누락된 CVE, 시험 결과를 확인한 뒤 `commits`로 전환하세요.
+
 ## 설치와 운영
 
 [설치 순서](docs/install/README.md)는 컨트롤러, 해당 LTS의 빌더, 대상 에이전트 순입니다. 운영 전에 [Secure Boot와 키 교체](docs/operations/secure-boot.md), [기능별 명세](docs/features/README.md), [제약](docs/reference/limitations.md)을 확인하세요.

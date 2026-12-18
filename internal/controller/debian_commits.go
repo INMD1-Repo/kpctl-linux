@@ -1,6 +1,4 @@
-// Commit receipts are in a separate directory from legacy per-file pins.
-// They bind every parent, the ordered units and both source trees to the
-// exact submitted delta. A stable-only preview never gets a Debian fixed pin.
+// 이 파일: Debian 커밋 영수증과 파일별 부모, 활성 의존성 및 채널별 출처를 검증합니다.
 package controller
 
 import (

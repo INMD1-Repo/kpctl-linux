@@ -18,7 +18,7 @@ flowchart LR
 - 라이브패치는 실행 ABI를 바꾸지 않으므로 새 커널 전환은 별도 준비 도우미(`kpctl-prepare-kernel.py`)로 이미지·initrd·config·GRUB 항목을 준비하고 SHA256·소유자·권한을 검증합니다(재부팅 미실행).
 - `auto_prepare_kernel` 기본 `false`.
 
-구현: [kernel_prepare.go](../../internal/agent/kernel_prepare.go), [kpctl-prepare-kernel.py](../../deploy/kpctl-prepare-kernel.py), [boot_target.go](../../internal/agent/boot_target.go), [kernel_jump.go](../../internal/controller/kernel_jump.go). 검증: [kernel_prepare_test.go](../../internal/agent/kernel_prepare_test.go), [kernel_prepare_test.py](../../test/kernel_prepare_test.py).
+구현: [kernel_prepare.go](../../internal/agent/kernel_prepare.go), [kpctl-prepare-kernel.py](../../deploy/kpctl-prepare-kernel.py), [boot_target.go](../../internal/agent/boot_target.go), [kernel_jump.go](../../internal/controller/kernel_jump.go). 검증: [kernel_prepare_test.go](../../internal/agent/kernel_prepare_test.go), 로컬 `test/kernel_prepare_test.py`.
 
 <a id="f11"></a>
 ## F11. 드레인과 한 번의 대상별 승인
@@ -59,4 +59,4 @@ flowchart TD
 - 컨트롤러는 `boot_id` 변경뿐 아니라 승인 기록·대상 ABI·패키지 버전 일치까지 확인한 뒤 `booted`를 기록합니다.
 - 부팅 후에도 자동 `uncordon`하지 않으며, 취소·만료 시 에이전트가 자신이 설정한 일회성 GRUB 항목만 정리합니다.
 
-구현: [controller/reboot.go](../../internal/controller/reboot.go), [agent/boot_target.go](../../internal/agent/boot_target.go). 검증: [reboot_hook_test.py](../../test/reboot_hook_test.py), [agent/reboot_test.go](../../internal/agent/reboot_test.go).
+구현: [controller/reboot.go](../../internal/controller/reboot.go), [agent/boot_target.go](../../internal/agent/boot_target.go). 검증: 로컬 `test/reboot_hook_test.py`, [agent/reboot_test.go](../../internal/agent/reboot_test.go).

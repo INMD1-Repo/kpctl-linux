@@ -1,5 +1,4 @@
-// Debian candidate selection shares the CNA index and equivalent-commit
-// checks with Ubuntu. The caller has already verified the package trees.
+// 이 파일: 검증한 Debian 이력에서 CNA 색인과 동등 커밋 검사로 수정 후보를 찾습니다.
 package builder
 
 import (
