@@ -3,7 +3,10 @@
 import { ago, JOB_STATUS, shortCommit, ver } from "../../selectors.js";
 import { Badge, Button, Empty, Table, TextDialog, useDialog } from "../../ui.jsx";
 
-const TRIAL_RESULT = { passed: ["시험 통과", "ok"], failed: ["시험 실패", "bad"] };
+import { TrialEvidence } from "./CommitDetails.jsx";
+
+const STAGE = { single: "단독 시험", cumulative: "누적 시험", filter: "사전 검사", summary: "수집 요약" };
+const TRIAL_RESULT = { summary: ["집계", ""], review: ["검토 대기", "warn"], skipped: ["건너뜀", ""], passed: ["시험 통과", "ok"], failed: ["시험 실패", "bad"] };
 const HEADERS = ["시각", "종류", "대상", "결과", "내용"];
 export const BUILD_HISTORY_LIMIT = 50;
 
@@ -29,7 +32,7 @@ function TrialRow({ trial, now }) {
   return (
     <tr>
       <td>{ago(trial.at, now)}</td>
-      <td>시험 빌드</td>
+      <td>{STAGE[trial.stage] || "시험 빌드"}</td>
       <td>
         <div className="title">{trial.title}</div>
         {trial.candidate_id && <div className="mono muted small-note" style={{ overflowWrap: "anywhere" }}>
@@ -38,7 +41,9 @@ function TrialRow({ trial, now }) {
       </td>
       <td><Badge value={TRIAL_RESULT[trial.result] || [trial.result, ""]} /></td>
       <td className="wrap">
-        {trial.result === "passed" && (trial.job_id ? `패치 등록 → 작업 ${trial.job_id}` : "패치 등록")}
+        <TrialEvidence trial={trial} />
+        {trial.result === "passed" && (trial.job_id ? `패치 등록 → 작업 ${trial.job_id}` :
+          trial.comparison || trial.channel === "trial" ? "시험 완료 · 등록 안 함" : trial.fix ? "시험 완료" : "패치 등록")}
         {trial.error && (trial.error.includes("\n")
           ? <details><summary className="error">{firstLine}</summary><pre className="log">{trial.error}</pre></details>
           : <div className="error">{trial.error}</div>)}

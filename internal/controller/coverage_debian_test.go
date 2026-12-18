@@ -122,6 +122,20 @@ func TestDebianCoverage(t *testing.T) {
 	if got := getDebianCoverage(t, s, "&q=1003"); len(got.Rows) != 1 || got.Rows[0].CandidateVersion != "" || got.Rows[0].Status != "update_available" {
 		t.Fatal(got)
 	}
+	if err := s.store.Update(func(st *State) error {
+		p := st.Patches[0]
+		p.State, p.Debian = model.PatchActive, &model.DebianCommit{}
+		p.FixedRelease.Version = "6.1.200-1"
+		p.CVEs = []string{"CVE-2026-1007"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range getDebianCoverage(t, s, "&state=all").Rows {
+		if (row.CandidateVersion != "") != (row.CVE == "CVE-2026-1007") {
+			t.Fatalf("commit hint leaked to unrelated CVE: %+v", row)
+		}
+	}
 	k.Release, k.ABI, k.Version = "13", "6.12.118+deb13-amd64", "6.12.118-1"
 	coverageHost(t, s, k)
 	if got := getDebianCoverage(t, s, "&state=all"); got.Series != "trixie" || got.Total != 1 || got.Counts["base_fixed"] != 1 {

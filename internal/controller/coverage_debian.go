@@ -29,7 +29,7 @@ func (s *Server) handleDebianCoverage(w http.ResponseWriter, r *http.Request, sn
 	rows := make([]coverageRow, 0, coveragePageSize)
 	counts := map[string]int{"base_fixed": 0, "not_affected": 0, "update_available": 0, "open": 0, "undetermined": 0}
 	total := 0
-	candidate := snapshot.debianCandidateVersion(k)
+	candidates := snapshot.debianCandidateVersions(k)
 	for _, record := range feed.Series[series] {
 		status := record.hostStatus(fixed)
 		counts[status]++
@@ -38,6 +38,10 @@ func (s *Server) handleDebianCoverage(w http.ResponseWriter, r *http.Request, sn
 			continue
 		}
 		if total >= filter.offset && len(rows) < coveragePageSize {
+			candidate := candidates[record.CVE]
+			if candidate == "" {
+				candidate = candidates[""] // legacy per-file hint
+			}
 			rows = append(rows, record.row(status, candidate))
 		}
 		total++
@@ -112,21 +116,27 @@ func (r debianRecord) row(status, candidate string) coverageRow {
 	return row
 }
 
-// 활성 입력 중 서명 릴리스 근거가 있는 가장 높은 버전만 참고 표시합니다.
-func (snapshot hostCoverage) debianCandidateVersion(k model.DistributionKernel) string {
-	latest := ""
+// 커밋 후보는 명시적으로 연결한 CVE에만 표시합니다. 기존 파일 후보의
+// 릴리스 전체에 대한 참고 표시는 별도로 보관합니다.
+func (snapshot hostCoverage) debianCandidateVersions(k model.DistributionKernel) map[string]string {
+	latest := map[string]string{}
 	for _, p := range snapshot.patches {
 		if p.Source != "debian" || p.State != model.PatchActive || p.Prerelease || !p.FixedRelease.ValidFor(k, p.Commit) {
 			continue
 		}
 		version := p.FixedRelease.Version
-		if version == latest {
-			continue
+		ids := p.CVEs
+		if p.Debian == nil {
+			ids = []string{""}
 		}
-		if latest == "" {
-			latest = version
-		} else if order, err := debCompare(version, latest); err == nil && order > 0 {
-			latest = version
+		for _, id := range ids {
+			if prev := latest[id]; prev == "" {
+				latest[id] = version
+			} else if prev != version {
+				if order, err := debCompare(version, prev); err == nil && order > 0 {
+					latest[id] = version
+				}
+			}
 		}
 	}
 	return latest

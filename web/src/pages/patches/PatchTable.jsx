@@ -2,6 +2,8 @@
 import { PATCH_STATE, shortCommit } from "../../selectors.js";
 import { Badge, Button, Empty, MutationButton, Table, TextDialog, useDialog, VMTestEvidence } from "../../ui.jsx";
 
+import { CommitDetails } from "./CommitDetails.jsx";
+
 const SOURCE_NAMES = { ubuntu: "Ubuntu", debian: "Debian" };
 const HEADERS = ["ID", "상태", "출처", "CVE", "제목", "비고", "최근 VM 시험", "패치 조작"];
 
@@ -39,8 +41,9 @@ function PatchRow({ patch, jobs }) {
         {SOURCE_NAMES[patch.source] || "수동"} {patch.fixed_release?.version}{" "}
         {patch.prerelease && <Badge value={["출시 전", "warn"]} />}
         <div className="mono muted" style={{ overflowWrap: "anywhere" }}>{patch.candidate_id || shortCommit(patch.commit)}</div>
+        <CommitDetails patch={patch} />
         {patch.candidate_id && <small>
-          {patch.paths?.join(", ")} · 서명 키 {patch.fixed_release?.signer}
+          {patch.paths?.join(", ")} {patch.fixed_release && <>· 서명 키 {patch.fixed_release.signer}</>}
           {patch.parent_candidate && <div>선행 후보 {patch.parent_candidate}</div>}
         </small>}
       </td>
