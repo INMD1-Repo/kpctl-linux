@@ -68,3 +68,20 @@ func TestDebianMultiParent(t *testing.T) {
 		t.Fatal("incorrect dependency check")
 	}
 }
+
+func TestDebianPreviewIdentity(t *testing.T) {
+	track := bookwormKernel.Track()
+	name := model.NativeModuleName(track, -1)
+	if !model.ValidModuleName(name) || name == model.NativeModuleName(track, 1) {
+		t.Fatal(name)
+	}
+	revision := strings.Repeat("c", 40)
+	mk := func(sha string, pre bool) *model.Patch {
+		return &model.Patch{State: model.PatchActive, Kernel: track, Commit: revision, Prerelease: pre, Debian: &model.DebianCommit{Fix: sha, Units: []model.DebianUnit{{SHA: sha, SHA256: sha + "hash"}}}}
+	}
+	state := State{Patches: []*model.Patch{mk("a", false), mk("a", true), mk("b", true)}}
+	active := state.activePrereleasePatches(track)
+	if len(active) != 2 || active[1].Debian.Fix != "b" {
+		t.Fatalf("lost unrelated preview from same upload: %v", active)
+	}
+}

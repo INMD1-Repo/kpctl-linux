@@ -15,11 +15,29 @@ func (st *State) activePrereleasePatches(kernel string) []*model.Patch {
 	formal := map[string]bool{}
 	for _, p := range st.Patches {
 		if p.Kernel == kernel && !p.Prerelease && p.Commit != "" {
-			formal[p.Commit] = true
+			if p.Debian != nil {
+				for _, unit := range p.Debian.Units {
+					formal[unit.SHA] = true
+					formal[unit.SHA256] = true
+				}
+			} else {
+				formal[p.Commit] = true
+			}
 		}
 	}
 	for _, p := range st.Patches {
 		if p.Kernel == kernel && p.Prerelease && p.State == model.PatchActive && !formal[p.Commit] {
+			if p.Debian != nil {
+				superseded := false
+				for _, unit := range p.Debian.Units {
+					if unit.SHA == p.Debian.Fix && (formal[unit.SHA] || formal[unit.SHA256]) {
+						superseded = true
+					}
+				}
+				if superseded {
+					continue
+				}
+			}
 			active = append(active, p)
 		}
 	}
@@ -33,6 +51,13 @@ func (st *State) knownPrereleaseCommits(kernel string) []string {
 		seen[sha] = true
 	}
 	for _, p := range st.Patches {
+		if p.Kernel == kernel && p.Prerelease && p.Debian != nil {
+			known = append(known, p.CandidateID)
+			for _, unit := range p.Debian.Units {
+				known = append(known, unit.SHA, unit.SHA256)
+			}
+			continue
+		}
 		if p.Kernel == kernel && p.Prerelease && p.Commit != "" && !seen[p.Commit] {
 			known = append(known, p.Commit)
 			seen[p.Commit] = true

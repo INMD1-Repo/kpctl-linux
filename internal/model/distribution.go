@@ -283,6 +283,9 @@ func ValidModuleName(name string) bool { return moduleName.MatchString(name) }
 // NativeModuleName은 트랙 해시와 버전으로 네이티브 모듈 이름을 만듭니다.
 func NativeModuleName(track string, version int) string {
 	h := sha256.Sum256([]byte(track))
+	if version < 0 {
+		return fmt.Sprintf("kpctl_%x_pre%d", h[:12], -version)
+	}
 	return fmt.Sprintf("kpctl_%x_v%d", h[:12], version)
 }
 

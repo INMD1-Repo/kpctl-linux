@@ -174,7 +174,7 @@ def compile_module(plan, inputs, version, patches, work, *, origin=None, baselin
     # -a keeps timestamps, so a compiled origin stays up to date for make.
     subprocess.run(["cp", "-a", "--reflink=auto", origin or inputs["source"], source], check=True)
     track = inputs["proof"]["track"]
-    name = "kpctl_" + hashlib.sha256(track.encode()).hexdigest()[:24] + "_v" + str(version)
+    name = "kpctl_" + hashlib.sha256(track.encode()).hexdigest()[:24] + (f"_pre{-version}" if version < 0 else f"_v{version}")
     jobs = plan.get("jobs", 2)
     require(type(jobs) is int and 1 <= jobs <= 256, "invalid CPU budget")
     module = out / (name + ".ko")
@@ -626,6 +626,8 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
     require_build_target(plan)
     track = inputs["proof"]["track"]
     claim = {"builder": name, "series": plan["distro"] + plan["release"], "native_track": track, "kernels": [track]}
+    if plan.get("debian_collector") == "commits":
+        claim["can_prerelease"] = True
     verifier = shutil.which("kpctl-builder")
     if verifier:
         try:
@@ -664,7 +666,10 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
     result = {"builder": name, "job_started_at": job["started_at"]}
     with monitor.running("building", "서명 패키지와 커널 빌드 입력 확인 중", job):
         try:
-            require(job["kernel"] == track and job["version"] > 0 and not job.get("prerelease"), "wrong distro, package, build ID or channel")
+            preview = job.get("prerelease", False)
+            valid_channel = (claim.get("can_prerelease") and job["version"] < 0 and
+                             job.get("prerelease_version") == -job["version"]) if preview else job["version"] > 0
+            require(job["kernel"] == track and valid_channel, "wrong distro, package, build ID or channel")
             if prepare_target:
                 expected = inputs["proof"]
                 inputs = prepare_target()

@@ -26,7 +26,7 @@ func (b *Builder) verifyModule(k KernelConfig, out buildOutput) (string, error) 
 // VerifyDistributionModule은 네이티브 빌더의 모듈을 공식 커널 설정과 참조 모듈로 검증합니다.
 func VerifyDistributionModule(track string, version int, path, config, symvers, reference string) (string, error) {
 	k, ok := model.DistributionTrack(track)
-	if !ok || version < 1 || reference == "" {
+	if !ok || k.BuildBlock() != "" || version == 0 || reference == "" {
 		return "", fmt.Errorf("invalid native module target")
 	}
 	return verifyWithInputs(k.ABI, buildOutput{ModulePath: path, ModuleName: model.NativeModuleName(track, version)}, config, reference, []string{symvers})
