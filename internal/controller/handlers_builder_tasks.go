@@ -110,7 +110,7 @@ const nativeDiscoveryInterval = 30 * time.Minute
 
 // 자동 수집 주기가 지났거나 관리자가 갱신을 요청했을 때에만 수집 시각을 기록합니다.
 func (s *Server) claimAutoDiscovery(st *State, req model.NextJobRequest) bool {
-	if !req.CanAutoDiscover || !s.settings().NativeAutoPin {
+	if !req.CanAutoDiscover || (!req.DebianCompare && !s.settings().NativeAutoPin) {
 		return false
 	}
 	kernel, ok := model.DistributionTrack(req.NativeTrack)

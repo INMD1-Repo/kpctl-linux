@@ -15,13 +15,14 @@ type debianDecision struct {
 	Reason  string `json:"reason"`
 }
 type debianPolicy struct {
+	Expected  []string                  `json:"expected,omitempty"`
 	Tracker   string                    `json:"tracker"`
 	Decisions map[string]debianDecision `json:"decisions"`
 }
 
 func (s *Server) debianPolicy(ctx context.Context, track, version string, ids []string) (debianPolicy, error) {
 	k, ok := model.DistributionTrack(track)
-	if !ok || k.Release != "12" || len(ids) < 1 || len(ids) > 2048 {
+	if !ok || k.Release != "12" || len(ids) > 2048 {
 		return debianPolicy{}, fail(http.StatusBadRequest, "invalid Debian policy query")
 	}
 	if version != "" {
@@ -129,10 +130,34 @@ func (s *Server) handleDebianPolicy(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	result, err := s.debianPolicy(r.Context(), r.PathValue("kernel"), req.Version, req.CVEs)
+	track := r.PathValue("kernel")
+	result, err := s.debianPolicy(r.Context(), track, req.Version, req.CVEs)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if req.Version != "" {
+		k, _ := model.DistributionTrack(track)
+		feed, err := s.debianCoverage.inventory(r.Context(), s.cfg.DataDir)
+		if err != nil || feed == nil || feed.SHA256 != result.Tracker {
+			writeErr(w, fail(http.StatusConflict, "tracker changed"))
+			return
+		}
+		base, err := feed.fixedAtVersion("bookworm", k.Version)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		target, err := feed.fixedAtVersion("bookworm", req.Version)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		for _, row := range feed.Series["bookworm"] {
+			if row.Status == "resolved" && target[row.Fixed] && !base[row.Fixed] {
+				result.Expected = append(result.Expected, row.CVE)
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 }

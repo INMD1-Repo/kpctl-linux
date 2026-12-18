@@ -15,6 +15,7 @@ const trialHistoryLimit = 100
 
 // trialReport 는 POST /api/builder/kernels/{kernel}/trials 본문입니다. 받은 시각은 컨트롤러가 정합니다.
 type trialReport struct {
+	model.CommitTrial
 	Builder     string   `json:"builder"`
 	Title       string   `json:"title"`
 	Release     string   `json:"release"`
@@ -40,16 +41,39 @@ func clip(s string, n int) string {
 }
 
 func (req trialReport) record(now time.Time) (model.TrialRecord, error) {
-	if req.Result != model.TrialPassed && req.Result != model.TrialFailed {
-		return model.TrialRecord{}, fail(http.StatusBadRequest, "result 는 %s 또는 %s 여야 합니다", model.TrialPassed, model.TrialFailed)
+	switch req.Result {
+	case model.TrialPassed, model.TrialFailed, model.TrialSkipped, model.TrialReview, model.TrialSummary:
+	default:
+		return model.TrialRecord{}, fail(http.StatusBadRequest, "잘못된 시험 결과")
 	}
+	if len(req.Commits) > 13 || len(req.CVEs) > 100 || len(req.Conflicts) > 64 || len(req.Counts) > 32 ||
+		len(req.Channel) > 32 || len(req.Stage) > 32 || req.Fix != "" && !commitSHA.MatchString(req.Fix) {
+		return model.TrialRecord{}, fail(http.StatusBadRequest, "invalid trial evidence")
+	}
+	for _, id := range req.Commits {
+		if !commitSHA.MatchString(id) {
+			return model.TrialRecord{}, fail(http.StatusBadRequest, "invalid trial commit")
+		}
+	}
+	for _, id := range req.Conflicts {
+		if !reviewedID.MatchString(id) {
+			return model.TrialRecord{}, fail(http.StatusBadRequest, "invalid trial conflict")
+		}
+	}
+	for name, value := range req.Counts {
+		if len(name) > 48 || value < 0 {
+			return model.TrialRecord{}, fail(http.StatusBadRequest, "invalid trial counts")
+		}
+	}
+	req.Reason = clip(req.Reason, 1000)
+	req.CVEs = normalizeCVEs(req.CVEs)
 	if strings.TrimSpace(req.Title) == "" {
 		return model.TrialRecord{}, fail(http.StatusBadRequest, "title 이 필요합니다")
 	}
 	if len(req.Paths) > 64 || req.Seconds < 0 || req.JobID < 0 {
 		return model.TrialRecord{}, fail(http.StatusBadRequest, "시험 빌드 보고 값이 잘못됐습니다")
 	}
-	rec := model.TrialRecord{At: now, Builder: clip(req.Builder, 128), Title: clip(req.Title, 512), Release: clip(req.Release, 128),
+	rec := model.TrialRecord{CommitTrial: req.CommitTrial, At: now, Builder: clip(req.Builder, 128), Title: clip(req.Title, 512), Release: clip(req.Release, 128),
 		CandidateID: clip(req.CandidateID, 200), Result: req.Result, Seconds: req.Seconds, JobID: req.JobID}
 	for _, p := range req.Paths {
 		rec.Paths = append(rec.Paths, clip(p, 256))

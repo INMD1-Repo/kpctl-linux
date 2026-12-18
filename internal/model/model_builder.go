@@ -5,6 +5,7 @@ import "time"
 
 // NextJobRequest는 빌더가 처리할 수 있는 커널과 기능을 알려 작업을 배정받습니다.
 type NextJobRequest struct {
+	DebianCompare      bool   `json:"debian_compare,omitempty"`
 	CanCollectReviewed bool   `json:"can_collect_reviewed,omitempty"`
 	CanAutoDiscover    bool   `json:"can_auto_discover,omitempty"`
 	CanCheckUpstream   bool   `json:"can_check_upstream,omitempty"`

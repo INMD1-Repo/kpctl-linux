@@ -408,7 +408,7 @@ def trial_error_summary(err, limit=1500):
     return "\n".join(line for line in lines if line)[:limit]
 
 
-def report_trial(client, track, monitor, *, title, release, paths, candidate_id, result, error="", seconds=0.0, job_id=0):
+def report_trial(client, track, monitor, *, title, release, paths, candidate_id, result, error="", seconds=0.0, job_id=0, **evidence):
     """Record one trial build on the controller's build history (patch screen).
 
     Failed candidates never become patches, so without this record a Debian track that keeps
@@ -419,7 +419,7 @@ def report_trial(client, track, monitor, *, title, release, paths, candidate_id,
         return
     builder = monitor.claim.get("builder", "") if monitor is not None else ""
     report = dict(builder=builder, title=title, release=release, paths=list(paths), candidate_id=candidate_id,
-                  result=result, error=error, seconds=round(max(0.0, seconds), 1), job_id=job_id or 0)
+                  result=result, error=error, seconds=round(max(0.0, seconds), 1), job_id=job_id or 0, **evidence)
     try:
         client.request("/api/builder/kernels/" + track + "/trials", report)
     except (OSError, ValueError, urllib.error.URLError) as err:

@@ -57,3 +57,17 @@ func TestTrialReportsAppearNewestFirstAndAreCapped(t *testing.T) {
 		t.Fatalf("기록이 없으면 빈 목록: %s", body)
 	}
 }
+
+func TestCommitTrialIsHistoryOnly(t *testing.T) {
+	s := newAutoServer(t, AutoRollout{})
+	track := bookwormKernel.Track()
+	sha := strings.Repeat("1", 40)
+	body := fmt.Sprintf(`{"result":"review","title":"fix","fix":"%s","commits":["%s"],"stage":"filter","channel":"review","comparison":true,"reason":"ambiguous","cves":["CVE-2026-1000"]}`, sha, sha)
+	callBuilderAPI(t, s, "POST", "/api/builder/kernels/"+track+"/trials", body, 200)
+	s.store.View(func(st *State) {
+		row := st.Trials[track][0]
+		if len(st.Jobs)+len(st.Patches) != 0 || !row.Comparison || row.Fix != sha || row.Reason != "ambiguous" {
+			t.Fatal(row)
+		}
+	})
+}

@@ -104,14 +104,32 @@ type DiscoveredResponse struct {
 
 // 시험 빌드 결과 값 (TrialRecord.Result).
 const (
-	TrialPassed = "passed"
-	TrialFailed = "failed"
+	TrialPassed  = "passed"
+	TrialFailed  = "failed"
+	TrialSkipped = "skipped"
+	TrialReview  = "review"
+	TrialSummary = "summary"
 )
+
+// CommitTrial records filtering and diagnostic results without creating an active patch.
+type CommitTrial struct {
+	Fix        string         `json:"fix,omitempty"`
+	CVEs       []string       `json:"cves,omitempty"`
+	Commits    []string       `json:"commits,omitempty"`
+	Channel    string         `json:"channel,omitempty"`
+	Stage      string         `json:"stage,omitempty"`
+	Reason     string         `json:"reason,omitempty"`
+	Comparison bool           `json:"comparison,omitempty"`
+	Cached     bool           `json:"cached,omitempty"`
+	Conflicts  []string       `json:"conflicts,omitempty"`
+	Counts     map[string]int `json:"counts,omitempty"`
+}
 
 // TrialRecord 는 빌드 서버가 후보 하나를 시험 빌드한 결과입니다.
 // 통과한 후보는 패치가 되지만 실패한 후보는 패치 목록에 남지 않으므로(배포판 네이티브 수집),
 // 관리 화면의 빌드 기록에서 시험한 것과 결과를 볼 수 있게 컨트롤러가 커널별로 최근 것만 보관합니다.
 type TrialRecord struct {
+	CommitTrial
 	At          time.Time `json:"at"`                     // 컨트롤러가 받은 시각
 	Builder     string    `json:"builder,omitempty"`      // 보고한 빌드 서버 이름
 	Title       string    `json:"title"`                  // 예: "6.1.194-1 (arch/x86/events/amd/uncore.c)"
