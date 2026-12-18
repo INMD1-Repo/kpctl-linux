@@ -73,7 +73,7 @@ dist: web
 	   deploy/kpctl-kernel-inputs.py deploy/kpctl-kpatch-fixes.sh deploy/kpctl-kpatch-cold-test.py \
 	   deploy/setup-build-environment.sh deploy/kpctl-build-environment.py dist/builder/ubuntu/
 	cp -R deploy/kpatch-fixes deploy/build-environment dist/builder/ubuntu/
-	cp bin/kpctl-builder bin/kpctl deploy/setup-native-builder.sh deploy/kpctl-native-builder.py deploy/native_inputs.py deploy/kpctl-native-work.sh \
+	cp bin/kpctl-builder bin/kpctl deploy/setup-native-builder.sh deploy/kpctl-native-builder.py deploy/native_inputs.py deploy/debian_history.py deploy/debian_candidates.py deploy/debian_trials.py deploy/debian_collector.py deploy/kpctl-native-work.sh \
 	     deploy/systemd/kpctl-native-builder.service deploy/systemd/kpctl-native-builder.timer \
 	   deploy/kpctl-kpatch-fixes.sh deploy/kpctl-kpatch-cold-test.py dist/builder/debian/
 	cp -R deploy/kpatch-fixes dist/builder/debian/

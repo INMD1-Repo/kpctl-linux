@@ -60,6 +60,11 @@ ExecStart=/usr/local/bin/kpctl-builder -config /etc/kpctl/builder.json
 		t.Fatal(err)
 	}
 	debFiles := map[string]string{
+		"debian_history.py":    "# collector fixture\n",
+		"debian_candidates.py": "# collector fixture\n",
+		"debian_trials.py":     "# collector fixture\n",
+		"debian_collector.py":  "# collector fixture\n",
+
 		"kpctl-builder":             "new-debian-verifier-bin",
 		"kpctl":                     "new-kpctl-bin",
 		"setup-native-builder.sh":   "#!/bin/bash\n",

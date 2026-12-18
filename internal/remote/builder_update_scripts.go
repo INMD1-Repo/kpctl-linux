@@ -136,7 +136,7 @@ if [ "$HAS_NATIVE" = "yes" ]; then
     atomic_install 0755 "$SRC/kpctl" "$ROOT/usr/local/bin/kpctl"
     echo "item=/usr/local/bin/kpctl"
   fi
-  for f in kpctl-native-builder.py native_inputs.py kpctl-native-work.sh; do
+  for f in kpctl-native-builder.py native_inputs.py debian_history.py debian_candidates.py debian_trials.py debian_collector.py kpctl-native-work.sh; do
     atomic_install 0755 "$SRC/$f" "$ROOT/opt/kpctl/native-builder/$f"
     echo "item=/opt/kpctl/native-builder/$f"
   done

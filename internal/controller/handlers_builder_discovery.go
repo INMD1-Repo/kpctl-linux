@@ -154,6 +154,10 @@ func (s *Server) discoveredParents(st *State, kernel string, native bool, req mo
 	if len(req.Patches) != 1 || len(req.Unpatchable) != 0 {
 		return nil, nil, fail(http.StatusBadRequest, "submit one reviewed native candidate")
 	}
+	incoming, err := candidatePaths([]byte(req.Patches[0].Content))
+	if err != nil {
+		return nil, nil, fail(http.StatusBadRequest, "%v", err)
+	}
 	active := st.activePatches(kernel)
 	if req.Prerelease {
 		active = st.activePrereleasePatches(kernel)
@@ -169,6 +173,11 @@ func (s *Server) discoveredParents(st *State, kernel string, native bool, req mo
 			return nil, nil, fail(http.StatusConflict, "%v", err)
 		}
 		for _, path := range paths {
+			// A per-file delta assumes that its parent contains the whole
+			// previous release of this file. A commit can change just one hunk.
+			if (p.Debian == nil) != (req.Patches[0].Debian == nil) && slices.Contains(incoming, path) {
+				return nil, nil, fail(http.StatusConflict, "cannot mix file and commit deltas for %s", path)
+			}
 			latest[path] = p.CandidateID
 		}
 	}

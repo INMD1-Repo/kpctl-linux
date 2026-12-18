@@ -219,7 +219,7 @@ PYUSER
   install -d -m 0700 -o "$BUILD_USER" -g "$BUILD_GROUP" "$ROOT_DIR"
   as_builder mkdir -p "$ROOT_DIR"/{inputs,cache,work,tracks}
   install -d -m 0755 "$OPT_DIR" /usr/local/bin
-  install -m 0755 "$HERE/kpctl-native-builder.py" "$HERE/native_inputs.py" "$HERE/kpctl-native-work.sh" "$OPT_DIR/"
+  install -m 0755 "$HERE/kpctl-native-builder.py" "$HERE/native_inputs.py" "$HERE/debian_history.py" "$HERE/debian_candidates.py" "$HERE/debian_trials.py" "$HERE/debian_collector.py" "$HERE/kpctl-native-work.sh" "$OPT_DIR/"
   install -m 0755 "$HERE/kpctl-builder" /usr/local/bin/kpctl-builder
   if [[ -x $HERE/kpctl ]]; then
     install -m 0755 "$HERE/kpctl" /usr/local/bin/kpctl

@@ -8,6 +8,8 @@ import tempfile
 
 from native_inputs import digest, require
 
+STABLE_URL = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
+
 
 def stable_tag(version):
     match = re.fullmatch(r"(6\.1\.[0-9]+)-[0-9]+(?:[+~]deb12u[0-9]+)?", version)
@@ -29,10 +31,19 @@ def patch_message(name, data):
     return "\n".join(lines) + "\n"
 
 
-def verified_tag(mirror, tag, keyring):
+def verified_tag(mirror, tag, keyring, fetch=False):
     require(re.fullmatch(r"v6\.1\.[0-9]+", tag), "invalid stable tag")
     require(keyring.is_absolute() and keyring.is_file(), "need a dedicated linux-stable signing keyring")
-    raw = subprocess.check_output(["git", "--no-replace-objects", "-C", mirror, "cat-file", "tag", "refs/tags/" + tag])
+    ref = "refs/tags/" + tag
+    command = ["git", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-C", mirror]
+    if fetch and subprocess.run([*command, "show-ref", "--verify", "--quiet", ref]).returncode == 1:
+        origin = subprocess.check_output([*command, "remote", "get-url", "origin"], text=True).strip()
+        require(origin == STABLE_URL, "missing stable tag and no official linux-stable origin")
+        # Do not force or update existing refs. Always verify the fetched tag below.
+        subprocess.run([*command, "fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
+                        STABLE_URL, f"{ref}:{ref}"], check=True,
+                       env=dict(os.environ, GIT_ALLOW_PROTOCOL="https", GIT_TERMINAL_PROMPT="0"))
+    raw = subprocess.check_output([*command, "cat-file", "tag", ref])
     body, marker, signature = raw.partition(b"-----BEGIN PGP SIGNATURE-----")
     match = re.match(rb"object ([a-f0-9]{40})\ntype commit\ntag ([^\n]+)\n", body)
     require(marker and match and match[2].decode() == tag, "wrong signed stable tag")
@@ -106,9 +117,9 @@ class History:
         self.git("update-ref", ref, parent)
         return dict(tag, ref=ref, tree=target, commit=parent)
 
-    def release(self, plan, source, proof, cache, settings):
+    def release(self, plan, source, proof, cache, settings, fetch=False):
         version = plan["version"]
-        tag = verified_tag(Path(settings["stable_git"]), stable_tag(version), Path(settings["stable_keyring"]))
+        tag = verified_tag(Path(settings["stable_git"]), stable_tag(version), Path(settings["stable_keyring"]), fetch)
         files = [f for f in (cache / plan["suite"]).rglob(f"linux_{version}.dsc")
                  if digest(f) == proof["source_sha256"]]
         require(len(files) == 1, "missing or ambiguous verified DSC")

@@ -42,7 +42,9 @@ func TestDebianCommitReceipt(t *testing.T) {
 	post(409)
 	req.Patches[0].CVEs = p.CVEs
 	post(200)
+	var parent string
 	s.store.View(func(st *State) {
+		parent = st.Patches[0].CandidateID
 		j := *st.job(1)
 		j.DistributionProof = &base
 		j.ModuleName = model.NativeModuleName(track, j.Version)
@@ -56,6 +58,11 @@ func TestDebianCommitReceipt(t *testing.T) {
 		}
 		st.Patches[0].Debian.TargetTree = old
 	})
+	req.ExpectedActive = []string{parent}
+	req.Patches[0].Debian = nil
+	req.Patches[0].ParentCandidate = parent
+	req.Patches[0].Content = strings.Replace(p.Content, "+y", "+z", 1)
+	post(409)
 }
 
 func TestDebianMultiParent(t *testing.T) {

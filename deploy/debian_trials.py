@@ -40,17 +40,25 @@ class Trials:
         self.hits = 0
         self.attempts = 0
 
-    def test(self, patches):
+    def cached(self, patches):
         key = fingerprint(self.env, patches)
         path = self.root / (key + ".json")
         if path.is_file():
             try:
                 record = json.loads(path.read_text())
                 if record.get("key") == key and isinstance(record["error"], str):
-                    self.hits += 1
                     return record["error"]
             except (ValueError, KeyError, AttributeError):
                 pass
+        return None
+
+    def test(self, patches):
+        cached = self.cached(patches)
+        if cached is not None:
+            self.hits += 1
+            return cached
+        key = fingerprint(self.env, patches)
+        path = self.root / (key + ".json")
         self.attempts += 1
         error = self.build(patches) or ""
         # Never remember disk, compiler, worker or other transient failures.

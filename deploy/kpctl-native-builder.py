@@ -635,7 +635,10 @@ def work_once(client, plan, inputs, name, work, prepare_target=None, can_collect
         except OSError as err:
             print("module verifier fingerprint:", err, file=sys.stderr)
     if can_collect:
-        claim["can_collect_reviewed"] = True
+        if plan.get("debian_collector") == "compare":
+            claim["debian_compare"] = True
+        else:
+            claim["can_collect_reviewed"] = True
         claim["can_auto_discover"] = True
         claim["can_check_upstream"] = True
     monitor = NativeMonitor(client, claim, plan.get("jobs", 2), work, history)
@@ -930,13 +933,16 @@ def check_upstream_release(client, plan, base_proof, cache, work, monitor=None):
     return False
 
 
-def auto_candidate_patches(plan, base_tree, fixed, fixed_tree, latest_by_path, prev_trees, work, cache):
-    changed_c = [
+def changed_c_sources(base_tree, fixed_tree):
+    return [
         str(rel) for status, rel in changed_sources(base_tree, fixed_tree)
         if status in ("modified", "added") and rel.suffix == ".c"
         and (not str(rel).startswith("arch/") or str(rel).startswith("arch/x86/"))
     ]
-    for index, rel in enumerate(changed_c):
+
+
+def auto_candidate_patches(plan, base_tree, fixed, fixed_tree, latest_by_path, prev_trees, work, cache):
+    for index, rel in enumerate(changed_c_sources(base_tree, fixed_tree)):
         parent_id = ""
         start_tree = base_tree
         if rel in latest_by_path:
@@ -989,7 +995,9 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
     latest_by_path = {}
     for row in active_rows:
         for rel in _patch_paths(row["content"]):
-            latest_by_path[rel] = (row["candidate_id"], row.get("fixed_release"))
+            # A commit delta did not advance the entire file to this release.
+            previous = None if row.get("debian_commit") else row.get("fixed_release")
+            latest_by_path[rel] = (row["candidate_id"], previous)
 
     tried = _load_auto_tried(state_path)
     base_inputs = None
@@ -1053,7 +1061,7 @@ def auto_discover_and_collect(client, plan, base_proof, cache, work, state_path=
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["discover", "history", "inspect", "candidate-proof", "prepare", "fixed-proof", "changes", "candidate", "collect", "work"])
+    parser.add_argument("action", choices=["discover", "history", "inspect", "candidate-proof", "prepare", "fixed-proof", "changes", "candidate", "collect", "work", "compare-commits"])
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--work-dir", type=Path, help="private scratch parent with room for extracted debug packages and baseline")
@@ -1068,8 +1076,8 @@ def main():
     parser.add_argument("--limit", type=int, help="maximum number of signed releases to display")
     parser.add_argument("--cve", action="append", default=[])
     opts = parser.parse_args()
-    if opts.proof and opts.action != "work":
-        parser.error("--proof is only used for work")
+    if opts.proof and opts.action not in ("work", "compare-commits"):
+        parser.error("--proof is only used for work and compare-commits")
     plan = json.loads(opts.plan.read_text())
     distro, rel = plan["distro"], plan["release"]
     require(distro == "debian" and rel in DEBIAN, "unsupported distribution or release")
@@ -1100,8 +1108,19 @@ def main():
         preview = opts.action in ("candidate", "changes", "fixed-proof")
         def target_inputs():
             return prepare(plan, work / "base", opts.cache.resolve(), opts.fetch, source_only=preview)
-        if opts.action == "work":
+        if opts.action in ("work", "compare-commits"):
+            from debian_collector import configure, collect as collect_commits
+            require(opts.controller, "worker.json required")
             config = json.loads(opts.controller.read_text())
+            if opts.action == "compare-commits":
+                require_build_target(plan)
+                require(opts.fixed and opts.proof, "comparison requires --fixed and --proof")
+                plan = configure(plan, dict(config, debian_collector="compare", prerelease_tag=""))
+                result = collect_commits(sys.modules[__name__], Controller(config), plan, json.loads(opts.proof.read_text()),
+                                         opts.cache.resolve(), work, fixed=json.loads(opts.fixed.read_text()), fetch=opts.fetch)
+                print(json.dumps(result, ensure_ascii=False))
+                return
+            plan = configure(plan, config)
             # Shared by every track's oneshot run; survives the per-run scratch directory.
             history = opts.work_dir.resolve() / "activity.log"
             if opts.proof:
@@ -1112,8 +1131,11 @@ def main():
                     if isinstance(items, dict) and items.get("check_upstream"):
                         check_upstream_release(client, plan, receipt, opts.cache.resolve(), work, monitor)
                     elif isinstance(items, dict) and items.get("auto_discover"):
-                        auto_discover_and_collect(client, plan, receipt, opts.cache.resolve(), work,
-                                                  state_path=opts.proof.parent / "auto-tried.json", monitor=monitor)
+                        if plan.get("debian_collector", "files") == "files":
+                            auto_discover_and_collect(client, plan, receipt, opts.cache.resolve(), work,
+                                                      state_path=opts.proof.parent / "auto-tried.json", monitor=monitor)
+                        else:
+                            collect_commits(sys.modules[__name__], client, plan, receipt, opts.cache.resolve(), work, monitor)
                     else:
                         collect_reviewed(client, plan, receipt, items, opts.cache.resolve(), work, monitor)
                 work_once(client, plan, {"proof": receipt}, config["builder"], work / "build", target_inputs,
