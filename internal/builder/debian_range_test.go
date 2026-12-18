@@ -18,3 +18,24 @@ func TestDebianRangePresenceAndDirectDyad(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestDebianHunkDependencies(t *testing.T) {
+	r := newPrereqRepo(t)
+	plan := debianRange{Repo: r.dir, Base: r.base, Latest: r.D}
+	got, err := plan.selectFixes(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range got.Candidates {
+		if c.Fix == r.C && !slices.Equal(c.Commits, []string{r.P, r.C}) {
+			t.Fatalf("symbol dependency %+v", c)
+		}
+		if c.Fix == r.D {
+			if !slices.Equal(c.Commits, []string{r.Q, r.D}) {
+				t.Fatalf("unrelated same-file edit included %+v", c)
+			}
+			return
+		}
+	}
+	t.Fatal("missing tail fix")
+}

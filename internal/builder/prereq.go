@@ -97,6 +97,7 @@ func resolvePatchSetSkipping(dir, base, latest, sha string, maxPrereqs int, pres
 
 // 한 후보의 탐색 상태입니다. 같은 커밋은 한 번만 넣고 기호도 한 번만 검사합니다.
 type prerequisiteSearch struct {
+	symbols   map[string]bool // Keep symbol dependencies during context minimization.
 	positions map[string]int
 	included  map[string]bool
 	checked   map[string]bool
@@ -146,6 +147,9 @@ func (s *prerequisiteSearch) addSymbolDependencies(dir, base, latest string) (bo
 			reason := fmt.Sprintf("%s 가 쓰는 '%s' 를 추가한 커밋", shortSHA(commit), dependency.Symbol)
 			if dependency.Later {
 				reason = fmt.Sprintf("%s 가 쓰는 '%s' 의 정의를 나중에 추가한 보완 커밋", shortSHA(commit), dependency.Symbol)
+			}
+			if s.symbols != nil {
+				s.symbols[dependency.Commit] = true
 			}
 			if s.add(dependency.Commit, reason) {
 				changed = true

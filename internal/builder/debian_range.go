@@ -98,8 +98,10 @@ func (r debianRange) selectFixes(index cveFeedIndex) (*debianSelection, error) {
 	if len(fields)%2 != 0 {
 		return nil, fmt.Errorf("invalid git log")
 	}
+	positions := map[string]int{}
 	messages := map[string]string{}
 	for i := 0; i < len(fields); i += 2 {
+		positions[fields[i]] = i / 2
 		messages[fields[i]] = fields[i+1]
 	}
 	for i := 0; i < len(fields); i += 2 {
@@ -131,7 +133,7 @@ func (r debianRange) selectFixes(index cveFeedIndex) (*debianSelection, error) {
 		case plan.equivalent[sha] && basePresence == presenceUnknown:
 			c.Review = "ambiguous backport on base"
 		default:
-			ps, err := resolvePatchSetSkipping(r.Repo, r.Base, r.Latest, sha, maxPrereqDefault, plan.alreadyPresent)
+			ps, err := r.resolve(plan, sha, positions)
 			if err != nil {
 				c.Review = err.Error()
 			} else if err = validatePatchSet(r.Repo, ps, nil); err != nil {
