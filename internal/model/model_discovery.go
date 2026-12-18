@@ -74,6 +74,7 @@ type KnownCommitsResponse struct {
 
 // DiscoveredPatch는 수집한 수정 커밋과 관련 CVE 및 패치 본문을 묶습니다.
 type DiscoveredPatch struct {
+	Debian          *DebianCommit `json:"debian_commit,omitempty"`
 	CandidateID     string        `json:"candidate_id,omitempty"`
 	ParentCandidate string        `json:"parent_candidate,omitempty"`
 	FixedRelease    *FixedRelease `json:"fixed_release,omitempty"`

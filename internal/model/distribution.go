@@ -340,6 +340,7 @@ func NativeBuilderNeedsKpatch(distro, release string) bool {
 
 // DistributionCandidateProof는 검토 대상 패치의 기준·수정 릴리스와 파일 및 해시를 고정합니다.
 type DistributionCandidateProof struct {
+	Debian      *DebianCommit     `json:"debian_commit,omitempty"`
 	Title       string            `json:"title,omitempty"`
 	CVEs        []string          `json:"cves"`
 	Base        DistributionProof `json:"base"`

@@ -13,6 +13,7 @@ const (
 // Patch 는 누적 패치를 구성하는 패치 하나입니다.
 // 패치 본문(diff)은 컨트롤러 data_dir/patches/<ID>.patch 파일에 따로 저장됩니다.
 type Patch struct {
+	Debian          *DebianCommit `json:"debian_commit,omitempty"`
 	Paths           []string      `json:"paths,omitempty"`
 	ParentCandidate string        `json:"parent_candidate,omitempty"`
 	CandidateID     string        `json:"candidate_id,omitempty"` // Package commit and hash of the reviewed diff.
