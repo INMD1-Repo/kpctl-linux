@@ -41,9 +41,10 @@ func (s *Server) checkDistributionProof(st *State, j *model.Job) error {
 		return fmt.Errorf("empty native candidate set")
 	}
 	latest := map[string]string{}
+	var active []string
 	for _, id := range j.PatchIDs {
 		p := st.patch(id)
-		if p == nil || p.Kernel != j.Kernel || p.Source != base.Distro || !p.FixedRelease.ValidFor(base, p.Commit) || p.Commit == j.DistributionProof.Revision {
+		if p == nil || p.Kernel != j.Kernel || p.Source != base.Distro || p.Prerelease && !j.Prerelease || !validNativeSource(base, p.FixedRelease, p.Commit, p.Debian, p.Prerelease) || p.Commit == j.DistributionProof.Revision {
 			return fmt.Errorf("패치 %s의 공식 수정 릴리스 증거가 없습니다", id)
 		}
 		body, err := os.ReadFile(s.patchFile(id))
@@ -55,11 +56,18 @@ func (s *Server) checkDistributionProof(st *State, j *model.Job) error {
 			return err
 		}
 		_, sum, _ := strings.Cut(p.CandidateID, "/")
-		if err := checkParent(latest, paths, p.ParentCandidate); err != nil {
+		if err := checkNativeParents(latest, active, paths, p.ParentCandidate, p.Debian); err != nil {
 			return err
 		}
 		for _, path := range paths {
 			latest[path] = p.CandidateID
+		}
+		active = append(active, p.CandidateID)
+		if p.Debian != nil {
+			if err := s.commitPin(*j.DistributionProof, p, false); err != nil {
+				return err
+			}
+			continue
 		}
 		pinPath := filepath.Join(dir, j.Kernel, p.Commit, sum+".json")
 		var pin model.DistributionCandidateProof

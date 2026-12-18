@@ -30,6 +30,14 @@ func (s *Server) handleDiscovered(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for _, patch := range req.Patches {
+		if patch.Debian != nil {
+			if err := s.checkDebianPolicy(r.Context(), kernel, patch, req.Prerelease); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+	}
 	resp, ignoredReview, err := s.storeDiscovered(kernel, req)
 	if err != nil {
 		writeErr(w, err)
@@ -146,7 +154,11 @@ func (s *Server) discoveredParents(st *State, kernel string, native bool, req mo
 	if len(req.Patches) != 1 || len(req.Unpatchable) != 0 {
 		return nil, nil, fail(http.StatusBadRequest, "submit one reviewed native candidate")
 	}
-	for _, p := range st.activePatches(kernel) {
+	active := st.activePatches(kernel)
+	if req.Prerelease {
+		active = st.activePrereleasePatches(kernel)
+	}
+	for _, p := range active {
 		activeIDs = append(activeIDs, p.CandidateID)
 		body, err := os.ReadFile(s.patchFile(p.ID))
 		if err != nil {
@@ -175,7 +187,7 @@ func (s *Server) discoveredPatch(st *State, batch discoveryBatch, candidate mode
 	identity := candidate.Commit
 	candidateID := ""
 	if k, ok := model.DistributionTrack(batch.kernel); ok {
-		if batch.report.Prerelease || !candidate.FixedRelease.ValidFor(k, candidate.Commit) {
+		if !validNativeSource(k, candidate.FixedRelease, candidate.Commit, candidate.Debian, batch.report.Prerelease) {
 			return nil, "", fail(http.StatusBadRequest, "공식 수정 릴리스의 버전·Git·서명 증거가 필요합니다")
 		}
 		source = k.Distro
@@ -196,7 +208,7 @@ func (s *Server) discoveredPatch(st *State, batch discoveryBatch, candidate mode
 	}
 	id := "p" + leftPad(st.NextPatchID+1)
 	return &model.Patch{
-		ID: id, Paths: paths, ParentCandidate: candidate.ParentCandidate, Kernel: batch.kernel, Source: source, Commit: candidate.Commit, CandidateID: candidateID, FixedRelease: candidate.FixedRelease,
+		ID: id, Debian: candidate.Debian, Paths: paths, ParentCandidate: candidate.ParentCandidate, Kernel: batch.kernel, Source: source, Commit: candidate.Commit, CandidateID: candidateID, FixedRelease: candidate.FixedRelease,
 		Prerelease: batch.report.Prerelease,
 		CVEs:       cves, Title: candidate.Title, State: model.PatchActive,
 		AddedBy: "builder", AddedAt: batch.collectedAt,
@@ -212,8 +224,11 @@ func (s *Server) verifyDiscoveredCandidate(st *State, batch discoveryBatch, cand
 	if err != nil {
 		return nil, fail(http.StatusBadRequest, "%v", err)
 	}
-	if err = checkParent(batch.latestByPath, paths, candidate.ParentCandidate); err != nil {
+	if err = checkNativeParents(batch.latestByPath, batch.activeIDs, paths, candidate.ParentCandidate, candidate.Debian); err != nil {
 		return nil, fail(http.StatusConflict, "%v", err)
+	}
+	if candidate.Debian != nil {
+		return paths, s.verifyDebianCommit(st, batch, candidate, candidateID, paths, cves)
 	}
 	if batch.report.AutoPin {
 		if !s.settings().NativeAutoPin {

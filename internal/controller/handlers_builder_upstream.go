@@ -47,7 +47,7 @@ func (s *Server) handleKnownCommits(w http.ResponseWriter, r *http.Request) {
 				readErr = fmt.Errorf("선행 패치 %s 읽기 실패: %w", p.ID, err)
 				return
 			}
-			resp.ActivePatches = append(resp.ActivePatches, model.DiscoveredPatch{CandidateID: p.CandidateID, ParentCandidate: p.ParentCandidate, FixedRelease: p.FixedRelease, Commit: p.Commit, CVEs: p.CVEs, Title: p.Title, Content: string(content)})
+			resp.ActivePatches = append(resp.ActivePatches, model.DiscoveredPatch{Debian: p.Debian, CandidateID: p.CandidateID, ParentCandidate: p.ParentCandidate, FixedRelease: p.FixedRelease, Commit: p.Commit, CVEs: p.CVEs, Title: p.Title, Content: string(content)})
 		}
 		body = mustJSON(resp)
 	})

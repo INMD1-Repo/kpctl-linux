@@ -124,6 +124,11 @@ func (st *State) knownCommits(kernel string) []string {
 	var out []string
 	for _, p := range st.Patches {
 		if p.Kernel == kernel && !p.Prerelease && p.Commit != "" {
+			if p.Debian != nil {
+				for _, u := range p.Debian.Units {
+					out = append(out, u.SHA, u.SHA256)
+				}
+			}
 			if p.CandidateID != "" {
 				out = append(out, p.CandidateID)
 			} else {
