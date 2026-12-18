@@ -131,6 +131,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/builder/kernels/{kernel}/discovered", s.builder(s.handleDiscovered))
 	m.HandleFunc("POST /api/builder/kernels/{kernel}/upstream", s.builder(s.handleUpstream))
 	m.HandleFunc("POST /api/builder/kernels/{kernel}/trials", s.builder(s.handleTrialReport))
+	m.HandleFunc("POST /api/builder/kernels/{kernel}/debian-policy", s.builder(s.handleDebianPolicy))
 	m.HandleFunc("POST /api/builder/update", s.builder(s.handleBuilderUpdate))
 	m.HandleFunc("GET /api/builder/binary", s.builder(s.handleBuilderBinary))
 	m.HandleFunc("GET /api/builder/kernel-inputs/{kernel}/{version}/{arch}/{file}", s.builder(s.handleKernelInput))
