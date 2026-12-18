@@ -147,7 +147,15 @@ func (r *cveFeedReader) Read(p []byte) (int, error) {
 var upstreamCVECommits = regexp.MustCompile(`(?im)^(?:\((?:cherry picked|backported) from commit ([0-9a-f]{40})\)|\[\s*Upstream commit ([0-9a-f]{40})\s*\]|commit ([0-9a-f]{40}) upstream\.?)\s*$`)
 
 func mappedCVEs(message string, index cveFeedIndex) []string {
+	return mappedFixCVEs("", message, index)
+}
+
+// A stable commit can itself be the fixing ID in a published dyad.
+func mappedFixCVEs(sha, message string, index cveFeedIndex) []string {
 	ids := map[string]bool{}
+	for _, id := range index[sha] {
+		ids[id] = true
+	}
 	for _, id := range extractCVEs(message) {
 		ids[id] = true
 	}

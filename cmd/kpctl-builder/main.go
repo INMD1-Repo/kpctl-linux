@@ -25,9 +25,16 @@ func main() {
 	discoverOnly := flag.Bool("discover-only", false, "자동 수집만 1회 하고 종료")
 	buildRequest := flag.String("build-request", "", "격리 컨테이너 내부의 로컬 빌드 요청")
 	checkConfig := flag.Bool("check-config", false, "설정·CA 읽기 검사 후 종료 (컨트롤러에 접속하지 않음)")
+	debianRange := flag.Bool("debian-range", false, "검증된 Debian Git 구간의 JSON 후보 계획 (stdin/stdout)")
 	planRange := flag.Bool("plan-range", false, "모의 수집: GIT_DIR BASE_TAG LATEST_TAG 의 수집 방식과 CVE 후보 판정만 출력 (컨트롤러 접속·시험 빌드 없음)")
 	verify := flag.Bool("verify-distribution-module", false, "검증 전용: TRACK VERSION MODULE CONFIG SYMVERS REFERENCE_MODULE")
 	flag.Parse()
+	if *debianRange {
+		if err := builder.PlanDebianRange(os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *planRange {
 		if flag.NArg() != 3 {
 			log.Fatal("expected GIT_DIR BASE_TAG LATEST_TAG")

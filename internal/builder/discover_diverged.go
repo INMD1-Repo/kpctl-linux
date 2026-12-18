@@ -64,20 +64,25 @@ func planDivergedRange(k KernelConfig, base, latest string) (*divergedPlan, erro
 	if err := checkDivergedTags(k, base, latest); err != nil {
 		return nil, err
 	}
-	if _, err := git(k.GitDir, "merge-base", "--is-ancestor", latest, base); err == nil {
+	return compareBranches(k.GitDir, base, latest)
+}
+
+// compareBranches handles Git topology after distro-specific version checks.
+func compareBranches(dir, base, latest string) (*divergedPlan, error) {
+	if _, err := git(dir, "merge-base", "--is-ancestor", latest, base); err == nil {
 		return nil, fmt.Errorf("정식 배포 %s 가 기준 %s 의 조상입니다 (호스트가 배포보다 앞섬, 역방향 수집 차단)", latest, base)
 	}
-	mb, err := git(k.GitDir, "merge-base", base, latest)
+	mb, err := git(dir, "merge-base", base, latest)
 	mb = strings.TrimSpace(mb)
 	if err != nil || mb == "" {
 		return nil, fmt.Errorf("기준 %s 와 정식 배포 %s 의 공통 조상이 없습니다", base, latest)
 	}
 	// 경로·메시지 필터를 주면 그 범위만 비교해 '=' 를 잘못 붙일 수 있어 전체로 표시합니다.
-	out, err := git(k.GitDir, "log", "--cherry-mark", "--right-only", "--no-merges", "--format=%m %H", base+"..."+latest)
+	out, err := git(dir, "log", "--cherry-mark", "--right-only", "--no-merges", "--format=%m %H", base+"..."+latest)
 	if err != nil {
 		return nil, err
 	}
-	plan := &divergedPlan{dir: k.GitDir, base: base, latest: latest, mergeBase: mb,
+	plan := &divergedPlan{dir: dir, base: base, latest: latest, mergeBase: mb,
 		equivalent: map[string]bool{}, presence: map[string]patchPresence{}}
 	for _, line := range lines(out) {
 		if mark, sha, ok := strings.Cut(line, " "); ok && mark == "=" {
