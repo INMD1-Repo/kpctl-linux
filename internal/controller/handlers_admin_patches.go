@@ -14,17 +14,16 @@ import (
 // GET /api/kernels/{kernel}/patches — 커널의 패치 목록
 func (s *Server) handleListPatches(w http.ResponseWriter, r *http.Request, who string) {
 	kernel := r.PathValue("kernel")
-	var body []byte
+	patches := []*model.Patch{}
 	s.store.View(func(st *State) {
-		out := []*model.Patch{}
 		for _, p := range st.Patches {
 			if p.Kernel == kernel {
-				out = append(out, p)
+				copied := *p // 잠금 밖에서 직렬화하므로 값을 복사합니다.
+				patches = append(patches, &copied)
 			}
 		}
-		body = mustJSON(out)
 	})
-	writeRaw(w, http.StatusOK, body)
+	writeRaw(w, http.StatusOK, mustJSON(s.listPatchesWithReleaseCVEs(r.Context(), kernel, patches)))
 }
 
 // POST /api/kernels/{kernel}/patches — 수동 패치 제출 (kpctl submit)

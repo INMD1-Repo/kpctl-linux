@@ -137,3 +137,11 @@ func TestCoverageRequiresRealModuleAndDoesNotHideMissingCVEs(t *testing.T) {
 	})
 	callAPI(t, s, "GET", "/api/coverage?host=canary", "", http.StatusBadRequest)
 }
+
+func TestCoveragePageLimit(t *testing.T) {
+	for raw, want := range map[string]int{"": 10, "10": 10, "20": 20, "30": 30, "40": 40, "15": 10, "50": 10, "0": 10, "-10": 10, "x": 10} {
+		if got := coveragePageLimit(raw); got != want {
+			t.Fatalf("%q: %d, want %d", raw, got, want)
+		}
+	}
+}

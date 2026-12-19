@@ -14,8 +14,12 @@ import (
 	"kpctl/internal/model"
 )
 
-// coveragePageSize 는 CVE 현황 표 한 페이지의 행 수입니다. 웹 화면(Coverage.jsx)의 PAGE_SIZE 와 맞춥니다.
-const coveragePageSize = 15
+// CVE 현황 표 한 페이지의 행 수는 limit 으로 10~40건(10건 단위)을 고릅니다.
+// 웹 화면(CoverageResults.jsx)의 PAGE_SIZES 와 맞춥니다.
+const (
+	coveragePageStep    = 10
+	coverageMaxPageSize = 40
+)
 
 type coverageRow struct {
 	CVE               string   `json:"cve"`
@@ -113,13 +117,13 @@ func coveragePage(rows []coverageRow, r *http.Request) ([]coverageRow, int, int)
 		}
 	}
 	offset := min(filter.offset, len(filtered))
-	end := min(offset+coveragePageSize, len(filtered))
+	end := min(offset+filter.limit, len(filtered))
 	return filtered, offset, end
 }
 
 type coverageFilter struct {
-	state, query string
-	offset       int
+	state, query  string
+	offset, limit int
 }
 
 func newCoverageFilter(r *http.Request) coverageFilter {
@@ -129,7 +133,17 @@ func newCoverageFilter(r *http.Request) coverageFilter {
 		state = "actionable"
 	}
 	offset, _ := strconv.Atoi(values.Get("offset"))
-	return coverageFilter{state: state, query: strings.ToUpper(strings.TrimSpace(values.Get("q"))), offset: max(0, offset)}
+	return coverageFilter{state: state, query: strings.ToUpper(strings.TrimSpace(values.Get("q"))), offset: max(0, offset),
+		limit: coveragePageLimit(values.Get("limit"))}
+}
+
+// coveragePageLimit 은 10·20·30·40 만 받고, 없거나 잘못된 값은 10건으로 봅니다.
+func coveragePageLimit(raw string) int {
+	limit, err := strconv.Atoi(raw)
+	if err != nil || limit < coveragePageStep || limit > coverageMaxPageSize || limit%coveragePageStep != 0 {
+		return coveragePageStep
+	}
+	return limit
 }
 
 func (f coverageFilter) matches(cve, status string, actionable bool) bool {

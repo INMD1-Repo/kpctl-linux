@@ -26,7 +26,7 @@ func (s *Server) handleDebianCoverage(w http.ResponseWriter, r *http.Request, sn
 		return
 	}
 	filter := newCoverageFilter(r)
-	rows := make([]coverageRow, 0, coveragePageSize)
+	rows := make([]coverageRow, 0, filter.limit)
 	counts := map[string]int{"base_fixed": 0, "not_affected": 0, "update_available": 0, "open": 0, "undetermined": 0}
 	total := 0
 	candidates := snapshot.debianCandidateVersions(k)
@@ -37,7 +37,7 @@ func (s *Server) handleDebianCoverage(w http.ResponseWriter, r *http.Request, sn
 		if !filter.matches(record.CVE, status, actionable) {
 			continue
 		}
-		if total >= filter.offset && len(rows) < coveragePageSize {
+		if total >= filter.offset && len(rows) < filter.limit {
 			candidate := candidates[record.CVE]
 			if candidate == "" {
 				candidate = candidates[""] // legacy per-file hint
