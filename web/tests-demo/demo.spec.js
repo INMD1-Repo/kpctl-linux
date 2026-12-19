@@ -30,7 +30,7 @@ test('개발 서버 하나로 데이터 조회·diff·가상 승인·설정·오
   await page.getByRole('option', { name: '모든 기록', exact: true }).click();
   await expect(page.getByRole('link', { name: 'CVE-2099-1000', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '다음', exact: true }).click();
-  await expect(page.getByRole('link', { name: 'CVE-2099-1015', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'CVE-2099-1010', exact: true })).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: '설정', exact: true }).click();
   await page.getByLabel('자동 승급 전 관찰', { exact: true }).fill('1500');
   await page.getByRole('button', { name: '저장', exact: true }).click();

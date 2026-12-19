@@ -5,10 +5,7 @@ import { COVERAGE_STATE, DEBIAN_COVERAGE_STATE, localTime } from "../../selector
 import { ValidationBanner } from "../../ui.jsx";
 import { coverageColumns, debianCoverageColumns } from "./coverageColumns.jsx";
 
-// 서버(coverage.go 의 coveragePageSize)와 같은 한 페이지 행 수
-const PAGE_SIZE = 15;
-
-export default function CoverageResults({ data, onOffsetChange }) {
+export default function CoverageResults({ data, pageSize, onOffsetChange, onPageSizeChange }) {
   const isDebian = data.source_provider === "debian";
   return (
     <div className="grid gap-4">
@@ -54,8 +51,9 @@ export default function CoverageResults({ data, onOffsetChange }) {
         pagination={{
           offset: data.offset,
           total: data.total,
-          pageSize: PAGE_SIZE,
+          pageSize,
           onOffsetChange,
+          onPageSizeChange,
         }}
       />
     </div>

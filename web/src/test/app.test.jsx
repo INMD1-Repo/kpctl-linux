@@ -608,22 +608,72 @@ describe('React 관리자 화면', () => {
     expect(screen.queryByRole('option', { name: '실행 모듈에 포함' })).toBeNull();
   });
 
-  it('CVE 표는 15건 단위로 다음·이전 페이지를 요청한다', async () => {
+  it('CVE 표는 기본 10건 단위로 다음·이전 페이지를 요청한다', async () => {
     const app = mount({ route: call => {
       if (!call.path.startsWith('/api/coverage?')) return;
       const offset = Number(new URLSearchParams(call.path.split('?')[1]).get('offset'));
       return response(coverageFixture({ total: 40, offset }));
     } });
     await ready(); await page('CVE 현황');
-    await screen.findByText('1 / 3 페이지');
+    await screen.findByText('1 / 4 페이지');
     expect(screen.getByRole('button', { name: '이전' })).toHaveProperty('disabled', true);
     fireEvent.click(screen.getByRole('button', { name: '다음' }));
-    await screen.findByText('2 / 3 페이지');
+    await screen.findByText('2 / 4 페이지');
     fireEvent.click(screen.getByRole('button', { name: '마지막' }));
-    await screen.findByText('3 / 3 페이지');
+    await screen.findByText('4 / 4 페이지');
     expect(screen.getByRole('button', { name: '다음' })).toHaveProperty('disabled', true);
-    const offsets = app.calls.filter(call => call.path.startsWith('/api/coverage?')).map(call => new URLSearchParams(call.path.split('?')[1]).get('offset'));
-    expect([...new Set(offsets)]).toEqual(['0', '15', '30']);
+    const queries = app.calls.filter(call => call.path.startsWith('/api/coverage?')).map(call => new URLSearchParams(call.path.split('?')[1]));
+    expect([...new Set(queries.map(q => q.get('offset')))]).toEqual(['0', '10', '30']);
+    expect(new Set(queries.map(q => q.get('limit')))).toEqual(new Set(['10']));
+  });
+
+  it('CVE 표의 페이지당 행 수를 10~40건 중에서 바꾸면 첫 페이지부터 다시 요청한다', async () => {
+    const app = mount({ route: call => {
+      if (!call.path.startsWith('/api/coverage?')) return;
+      const query = new URLSearchParams(call.path.split('?')[1]);
+      return response(coverageFixture({ total: 95, offset: Number(query.get('offset')) }));
+    } });
+    await ready(); await page('CVE 현황');
+    fireEvent.click(await screen.findByRole('button', { name: '다음' }));
+    await screen.findByText('2 / 10 페이지');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: '페이지당 행 수' }));
+    expect((await screen.findAllByRole('option')).map(option => option.textContent)).toEqual(['10건씩', '20건씩', '30건씩', '40건씩']);
+    await user.click(screen.getByRole('option', { name: '30건씩' }));
+    await screen.findByText('1 / 4 페이지');
+    const last = new URLSearchParams(app.calls.filter(call => call.path.startsWith('/api/coverage?')).at(-1).path.split('?')[1]);
+    expect([last.get('limit'), last.get('offset')]).toEqual(['30', '0']);
+  });
+
+  it('패치 목록은 최신순 10건씩 나눠 보여 주고 페이지당 행 수를 바꿀 수 있다', async () => {
+    const patches = Array.from({ length: 25 }, (_, i) => ({ id: `p${i + 1}`, state: 'active', source: 'ubuntu', title: `수정 ${i + 1}`, cves: [`CVE-2026-${1000 + i}`] }));
+    mount({ route: call => call.path.endsWith('/patches') ? response(patches) : undefined });
+    await ready(); await page('패치');
+    await screen.findByText('수정 25');
+    expect(screen.queryByText('수정 15')).toBeNull();
+    expect(screen.getByText('25건 중 1–10')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: '마지막' })[0]);
+    await screen.findByText('수정 1');
+    expect(screen.getByText('25건 중 21–25')).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole('combobox', { name: '페이지당 행 수' })[0]);
+    await user.click(await screen.findByRole('option', { name: '40건씩' }));
+    await screen.findByText('25건 중 1–25');
+    expect(screen.getByText('수정 25')).toBeTruthy();
+    expect(screen.getByText('수정 1')).toBeTruthy();
+  });
+
+  it('CVE 없이 등록된 Debian 파일 패치는 트래커 기준 릴리스 CVE를 참고로 보여 준다', async () => {
+    const release_cves = Array.from({ length: 7 }, (_, i) => `CVE-2026-${2000 + i}`);
+    mount({ route: call => call.path.endsWith('/patches') ? response([
+      { id: 'p1', state: 'active', source: 'debian', title: '6.1.200-1 (fs/x.c)', cves: [], release_cves, fixed_release: { version: '6.1.200-1' } },
+      { id: 'p2', state: 'active', source: 'manual', title: '수동 패치', cves: [] },
+    ]) : undefined });
+    await ready(); await page('패치');
+    await screen.findByText('릴리스 6.1.200-1 수정 CVE (참고)');
+    expect(screen.getByRole('link', { name: 'CVE-2026-2000' }).getAttribute('href')).toBe('https://security-tracker.debian.org/tracker/CVE-2026-2000');
+    expect(screen.getByText('외 2건')).toBeTruthy();
+    expect(screen.getByText('연결된 CVE 없음')).toBeTruthy();
   });
 
   it('모바일 카드 보기용으로 표의 각 칸에 열 이름을 붙인다', async () => {

@@ -131,8 +131,10 @@ export function coverageData(host, params) {
   const filter = params.get('state') || 'actionable', query = (params.get('q') || '').toLowerCase();
   const matching = all.filter(row => (filter === 'all' || filter === 'actionable' && !['base_fixed', 'outside_range', 'unknown'].includes(row.status) || row.status === filter) && row.cve.toLowerCase().includes(query));
   const offset = Math.max(0, Number(params.get('offset')) || 0);
+  const requested = Number(params.get('limit'));
+  const limit = [10, 20, 30, 40].includes(requested) ? requested : 10; // coverage.go 의 coveragePageLimit 과 같음
   return { kernel: host.status.kernel, base_version: host.status.kernel_signature.split(' ')[1].replace('-generic', ''),
     inventory_count: all.length, fetched_at: ago(), source_stale: false, license: '개발용 가상 목록 — Canonical 공식 자료가 아닙니다.',
     counts: Object.fromEntries(states.map(state => [state, all.filter(row => row.status === state).length])),
-    total: matching.length, offset, rows: matching.slice(offset, offset + 15) };
+    total: matching.length, offset, rows: matching.slice(offset, offset + limit) };
 }

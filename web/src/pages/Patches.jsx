@@ -55,11 +55,11 @@ export default function Patches() {
           </div>
         </div>
         <Resource resource={resource}>
-          {patches => <PatchTable patches={patches} jobs={status.jobs} />}
+          {patches => <PatchTable key={kernel} patches={patches} jobs={status.jobs} />}
         </Resource>
       </section>
       <Resource resource={trials}>
-        {list => <BuildHistory kernel={kernel} trials={list} jobs={status.jobs} now={status.now} />}
+        {list => <BuildHistory key={kernel} kernel={kernel} trials={list} jobs={status.jobs} now={status.now} />}
       </Resource>
       <ExcludedPatches kernel={kernel} patches={unpatchable} />
     </>

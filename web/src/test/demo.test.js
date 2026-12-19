@@ -72,8 +72,10 @@ describe('격리된 개발 데이터 API', () => {
   });
   it('CVE 검색·필터·페이지·오류 및 빈 환경을 재현한다', () => {
     const api = fixture(), path = '/api/coverage?host=demo-0-1';
-    expect(api('GET', path + '&state=all').body.rows).toHaveLength(15);
-    expect(api('GET', path + '&state=all&offset=135').body.rows).toHaveLength(10);
+    expect(api('GET', path + '&state=all').body.rows).toHaveLength(10);
+    expect(api('GET', path + '&state=all&limit=40').body.rows).toHaveLength(40);
+    expect(api('GET', path + '&state=all&limit=15').body.rows).toHaveLength(10);
+    expect(api('GET', path + '&state=all&offset=135&limit=20').body.rows).toHaveLength(10);
     expect(api('GET', path + '&state=all&q=CVE-2099-1000').body.rows).toHaveLength(1);
     expect(api('GET', path + '&state=unknown').body.rows.every(row => row.status === 'unknown')).toBe(true);
     expect(api('POST', '/api/dev/reset', { scenario: 'source-error' }).status).toBe(200);

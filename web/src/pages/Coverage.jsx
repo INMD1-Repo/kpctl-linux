@@ -19,7 +19,8 @@ export default function Coverage() {
       </p>
       <CoverageFilters filters={filters} />
       <Resource resource={filters.resource}>
-        {data => <CoverageResults data={data} onOffsetChange={filters.changeOffset} />}
+        {data => <CoverageResults data={data} pageSize={filters.limit}
+          onOffsetChange={filters.changeOffset} onPageSizeChange={filters.changeLimit} />}
       </Resource>
     </section>
   );

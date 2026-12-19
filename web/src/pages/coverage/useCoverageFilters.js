@@ -1,5 +1,6 @@
-// 선택한 호스트·상태·검색어와 페이지 위치로 CVE 조회 요청을 구성합니다.
+// 선택한 호스트·상태·검색어와 페이지 위치·크기로 CVE 조회 요청을 구성합니다.
 import { useMemo, useState } from "react";
+import { DEFAULT_PAGE_SIZE } from "@/components/data-table";
 import { useResource } from "../../store.jsx";
 import { COVERAGE_STATE, DEBIAN_COVERAGE_STATE } from "../../selectors.js";
 
@@ -11,6 +12,7 @@ export function useCoverageFilters(hosts, revision) {
     state: DEFAULT_COVERAGE_STATE,
     q: "",
     offset: 0,
+    limit: DEFAULT_PAGE_SIZE,
   });
   const [query, setQuery] = useState("");
   const selected = hosts.find((h) => h.id === selection.host) || hosts[0];
@@ -31,5 +33,6 @@ export function useCoverageFilters(hosts, revision) {
   const update = (values) =>
     setSelection((previous) => ({ ...previous, ...values, offset: 0 }));
   const changeOffset = offset => setSelection(previous => ({ ...previous, offset }));
-  return { host, isDebian, states, state, hostItems, query, setQuery, update, changeOffset, resource };
+  const changeLimit = limit => update({ limit });
+  return { host, isDebian, states, state, limit: selection.limit, hostItems, query, setQuery, update, changeOffset, changeLimit, resource };
 }

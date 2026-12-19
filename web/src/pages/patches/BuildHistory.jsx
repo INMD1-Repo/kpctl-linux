@@ -1,5 +1,6 @@
 // 커널의 시험 빌드(후보 하나씩)와 누적 빌드 작업을 시간순 한 표로 보여 줍니다.
 // 배포판(Debian) 트랙은 시험이 실패한 후보가 패치로 남지 않으므로, 무엇을 빌드했는지 여기서 확인합니다.
+import { TablePager, useClientPagination } from "@/components/data-table";
 import { ago, JOB_STATUS, shortCommit, ver } from "../../selectors.js";
 import { Badge, Button, Empty, Table, TextDialog, useDialog } from "../../ui.jsx";
 
@@ -81,17 +82,20 @@ function JobRow({ job, now }) {
 }
 
 export default function BuildHistory({ kernel, trials, jobs, now }) {
-  const rows = buildHistoryRows(kernel, trials, jobs);
+  const { rows, pagination } = useClientPagination(buildHistoryRows(kernel, trials, jobs));
   return (
     <section>
       <h2>빌드 기록</h2>
       <p className="hint">빌드 서버가 후보를 하나씩 시험 빌드한 결과와 누적 빌드 작업입니다. 시험에 실패한 후보는 패치 목록에 남지 않으므로 여기서 확인하세요. 최근 {BUILD_HISTORY_LIMIT}건까지 표시합니다.</p>
       {rows.length ? (
-        <Table headers={HEADERS}>
-          {rows.map((row) => row.trial
-            ? <TrialRow key={row.key} trial={row.trial} now={now} />
-            : <JobRow key={row.key} job={row.job} now={now} />)}
-        </Table>
+        <div className="grid gap-3">
+          <Table headers={HEADERS}>
+            {rows.map((row) => row.trial
+              ? <TrialRow key={row.key} trial={row.trial} now={now} />
+              : <JobRow key={row.key} job={row.job} now={now} />)}
+          </Table>
+          <TablePager {...pagination} shown={rows.length} />
+        </div>
       ) : <Empty>이 커널의 빌드 기록이 없습니다.</Empty>}
     </section>
   );
