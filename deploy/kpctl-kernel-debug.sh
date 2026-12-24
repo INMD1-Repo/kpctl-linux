@@ -66,9 +66,9 @@ fi
 
 VMLINUX="/usr/lib/debug/boot/vmlinux-$K"
 ready() {
-  [ -f "$VMLINUX" ] && installed "linux-headers-$K" && installed "linux-modules-$K" \
+  [ -f "$VMLINUX" ] && installed "linux-headers-$K" && installed "linux-headers-$ABI" && installed "linux-modules-$K" \
     && { installed "linux-image-$K" || installed "linux-image-unsigned-$K"; } || return 1
-  if [ "$INPUT_MODE" = --controller ]; then
+  if [ -n "$V" ]; then
     for package in "linux-headers-$K" "linux-headers-$ABI" "linux-modules-$K"; do
       at_version "$package" || return 1
     done
@@ -184,9 +184,12 @@ fi
 for f in \
   "linux-modules-${K}_${V}_${ARCH}.deb" \
   "linux-headers-${K}_${V}_${ARCH}.deb" \
-  "linux-headers-${ABI}_${V}_all.deb" \
-  "linux-image-unsigned-${K}-dbgsym_${V}_${ARCH}.ddeb"; do
+  "linux-headers-${ABI}_${V}_all.deb"; do
   download "$f" || { echo "Launchpad 필수 입력 패키지 다운로드 실패: $f" >&2; exit 3; }
 done
+if ! download "linux-image-unsigned-${K}-dbgsym_${V}_${ARCH}.ddeb"; then
+  download "linux-image-${K}-dbgsym_${V}_${ARCH}.ddeb" \
+    || { echo "Launchpad 필수 입력 패키지 다운로드 실패: $K dbgsym ($V)" >&2; exit 3; }
+fi
 # 의존성이 빠진 것은 apt 가 채움
 install_inputs

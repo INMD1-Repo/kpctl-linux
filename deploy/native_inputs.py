@@ -10,10 +10,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
+import urllib.parse
 import urllib.request
 
 SALSA = "https://salsa.debian.org/kernel-team/linux.git"
 DEBIAN = {"12": ("bookworm", "6.1"), "13": ("trixie", "6.12")}
+INDEX_PATHS = ("main/binary-amd64/Packages.xz", "main/source/Sources.xz")
+SNAPSHOT_HOST = "snapshot.debian.org"
+SNAPSHOT_BASE = f"https://{SNAPSHOT_HOST}"
 KEYS = {
     "bookworm": {"B8B80B5B623EAB6AD8775C45B7C5D7D6350947F8", "4D64FEC119C2029067D6E791F8D2585B8783D481"},
     "bookworm-security": {"05AB90340C0C5E797F44A8C8254CF3B5AEC0A8F0"},
@@ -44,10 +49,26 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("unexpected archive redirect")
 
 
+class SnapshotRedirect(urllib.request.HTTPRedirectHandler):
+    """Allow only same-origin HTTPS redirects used by snapshot.debian.org."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlsplit(newurl)
+        require(
+            parsed.scheme == "https"
+            and parsed.netloc == SNAPSHOT_HOST
+            and parsed.path.startswith(("/archive/", "/file/")),
+            "unexpected snapshot redirect",
+        )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Archive:
-    def __init__(self, cache, root, fetch, refresh=False):
+    def __init__(self, cache, root, fetch, refresh=False, fallback_root=None, redirect_handler=None):
         # refresh: 최신 릴리스 탐색용. 아직 유효한 캐시 서명 메타데이터도 다시 받아 새 릴리스를 놓치지 않습니다.
         self.cache, self.root, self.fetch, self.refresh = cache, root, fetch, refresh and fetch
+        self.fallback_root = fallback_root
+        self.redirect_handler = redirect_handler
 
     def entry(self, name):
         require(re.fullmatch(r"[\w+~./-]+", name) and not name.startswith("/") and ".." not in name, "invalid archive path")
@@ -66,7 +87,7 @@ class Archive:
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
             try:
-                fresh = Archive(Path(tmp), self.root, True).file(name)
+                fresh = Archive(Path(tmp), self.root, True, redirect_handler=self.redirect_handler).file(name)
                 result = verify(fresh)
             except (ValueError, OSError, subprocess.SubprocessError) as err:
                 raise ValueError(f"{name}: fresh archive input rejected: {err}; check the official archive and --cache generation") from err
@@ -84,17 +105,27 @@ class Archive:
             require(self.fetch, f"missing signed archive input: {path}")
 
         path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-            try:
-                with urllib.request.build_opener(NoRedirect).open(f"{self.root}/{name}", timeout=90) as stream:
-                    shutil.copyfileobj(stream, f)
-                f.close()
-                if checksum:
-                    require(digest(Path(f.name)) == checksum, mismatch)
-                os.replace(f.name, path)
-            finally:
-                Path(f.name).unlink(missing_ok=True)
-        return path
+        sources = [(self.root, self.redirect_handler or NoRedirect)]
+        if self.fallback_root and checksum:
+            sources.append((self.fallback_root, SnapshotRedirect))
+        last_err = None
+        for idx, (root, handler) in enumerate(sources):
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+                try:
+                    with urllib.request.build_opener(handler).open(f"{root}/{name}", timeout=90) as stream:
+                        shutil.copyfileobj(stream, f)
+                    f.close()
+                    if checksum:
+                        require(digest(Path(f.name)) == checksum, mismatch)
+                    os.replace(f.name, path)
+                    return path
+                except urllib.error.URLError as err:
+                    last_err = err
+                    if idx + 1 == len(sources):
+                        raise
+                finally:
+                    Path(f.name).unlink(missing_ok=True)
+        raise last_err
 
 
 def paragraphs(text):
@@ -131,7 +162,7 @@ def pin(plan, remote, branch, tag):
     git(plan, "merge-base", "--is-ancestor", rev, "refs/remotes/origin/" + branch)
 
 
-def signed_indices(plan, archive, suite, work):
+def signed_indices(plan, archive, suite, work, allow_expired=False):
     def metadata(release):
         verified = work / "Release"
         verified.unlink(missing_ok=True)
@@ -141,16 +172,173 @@ def signed_indices(plan, archive, suite, work):
         meta = next(paragraphs(verified.read_text()))
         require(meta["Codename"] == suite and meta["Origin"] == "Debian", "wrong signed release")
         require(not suite.endswith("-security") or "Valid-Until" in meta, "signed security Release lacks expiration")
-        if "Valid-Until" in meta:
+        if not allow_expired and "Valid-Until" in meta:
             require(email.utils.parsedate_to_datetime(meta["Valid-Until"]) >= datetime.datetime.now(datetime.timezone.utc), "signed Release expired")
         hashes = {p: h for h, _, p in (line.split() for line in meta["SHA256"].splitlines() if line)}
         return signer, hashes
     _, (signer, hashes) = archive.authenticated(f"dists/{suite}/InRelease", metadata)
     indices = []
-    for path in ("main/binary-amd64/Packages.xz", "main/source/Sources.xz"):
+    for path in INDEX_PATHS:
         data = archive.file(f"dists/{suite}/{path}", hashes[path])
         indices.append(lzma.open(data, "rt", encoding="utf8").read())
     return signer, indices
+
+
+def pin_path(cache, suite, version):
+    require(
+        re.fullmatch(r"[\w.+~-]+", version) and ".." not in version and "/" not in version and "\\" not in version,
+        "invalid archive version",
+    )
+    return cache / suite / "pinned" / version
+
+
+def _snapshot_url_re(archive_name):
+    return re.compile(rf"^{re.escape(SNAPSHOT_BASE)}/archive/{re.escape(archive_name)}/\d{{8}}T\d{{6}}Z$")
+
+
+def read_snapshot_url(pin_dir, suite):
+    archive_name = "debian-security" if suite.endswith("-security") else "debian"
+    marker = pin_dir / "snapshot.txt"
+    if not marker.is_file():
+        return None
+    url = marker.read_text().strip()
+    return url if _snapshot_url_re(archive_name).fullmatch(url) else None
+
+
+def save_pin(src_root, pin_dir, suite, snapshot_root=None):
+    """Atomically copy verified index files into a per-version immutable pin directory."""
+    pin_dir.parent.mkdir(parents=True, exist_ok=True)
+    tmp_dir = Path(tempfile.mkdtemp(dir=pin_dir.parent))
+    backup = None
+    try:
+        for rel in (f"dists/{suite}/InRelease", *(f"dists/{suite}/{p}" for p in INDEX_PATHS)):
+            dst = tmp_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_root / rel, dst)
+        if snapshot_root is not None:
+            archive_name = "debian-security" if suite.endswith("-security") else "debian"
+            require(_snapshot_url_re(archive_name).fullmatch(snapshot_root), "invalid snapshot URL")
+            (tmp_dir / "snapshot.txt").write_text(snapshot_root + "\n")
+        if pin_dir.exists():
+            backup = tmp_dir.parent / (tmp_dir.name + ".old")
+            os.replace(pin_dir, backup)
+        os.replace(tmp_dir, pin_dir)
+        tmp_dir = None
+    except Exception:
+        if backup is not None and backup.exists() and not pin_dir.exists():
+            os.replace(backup, pin_dir)
+        raise
+    finally:
+        if tmp_dir is not None and tmp_dir.exists():
+            shutil.rmtree(tmp_dir)
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup)
+
+
+def select_entries(packages, sources, version, abi, source_only=False):
+    source = one(
+        (p for p in paragraphs(sources) if p.get("Package") == "linux" and p["Version"] == version),
+        "signed linux source",
+    )
+    require(source["Format"] == "3.0 (quilt)", "unsupported source package format")
+    needed = tuple(sorted(("linux-image-" + abi, "linux-headers-" + abi, "linux-image-" + abi + "-dbg")))
+    entries = {name: [] for name in needed}
+    for p in paragraphs(packages):
+        if p.get("Package") in entries and p["Version"] == version and p["Architecture"] == "amd64":
+            entries[p["Package"]].append(p)
+    image = one(entries["linux-image-" + abi], "signed image index entry")
+    require(
+        image.get("Built-Using") == f"linux (= {version})" and image["Source"].split()[0] == "linux-signed-amd64",
+        "signed image does not refer to selected linux source",
+    )
+    complete = all(len(entries[name]) == 1 for name in needed) and all(
+        entries[name][0].get("Source", "").split()[0:1] == ["linux"]
+        for name in needed
+        if name != image["Package"]
+    )
+    selected = {}
+    if not source_only:
+        for name in needed:
+            p = one(entries[name], name)
+            if name != image["Package"]:
+                require(p["Source"].split()[0] == "linux", f"{name} source mismatch")
+            selected[name] = p
+    return source, image, selected, complete
+
+
+def snapshot_timestamps(version, archive_name):
+    """Collect candidate snapshot.debian.org timestamps for a Debian kernel release.
+
+    linux-signed-amd64 is published after linux and uses '+' before the Debian revision
+    (for example, linux 6.1.192-3 corresponds to linux-signed-amd64 6.1.192+3), so we
+    prefer timestamps from linux-signed-amd64 before falling back to linux.
+    """
+    pages = []
+    if "-" in version:
+        signed_version = "+".join(version.rsplit("-", 1))
+        pages.append(f"{SNAPSHOT_BASE}/package/linux-signed-amd64/{urllib.parse.quote(signed_version, safe='')}/")
+    pages.append(f"{SNAPSHOT_BASE}/package/linux/{urllib.parse.quote(version, safe='')}/")
+    pattern = re.compile(rf"/archive/{re.escape(archive_name)}/(\d{{8}}T\d{{6}}Z)/")
+    opener = urllib.request.build_opener(SnapshotRedirect)
+    candidates = []
+    seen = set()
+    for page in pages:
+        try:
+            with opener.open(page, timeout=90) as stream:
+                html = stream.read().decode("utf-8", errors="replace")
+        except urllib.error.URLError:
+            continue
+        for ts in sorted(set(pattern.findall(html)), reverse=True):
+            if ts not in seen:
+                seen.add(ts)
+                candidates.append(ts)
+    return candidates
+
+
+def recover_snapshot(plan, suite, pin_dir, work, version, abi, source_only):
+    archive_name = "debian-security" if suite.endswith("-security") else "debian"
+    pin_dir.parent.mkdir(parents=True, exist_ok=True)
+    for ts in snapshot_timestamps(version, archive_name)[:5]:
+        snapshot_root = f"{SNAPSHOT_BASE}/archive/{archive_name}/{ts}"
+        with tempfile.TemporaryDirectory(dir=pin_dir.parent) as tmp:
+            temp_archive = Archive(Path(tmp), snapshot_root, True, redirect_handler=SnapshotRedirect)
+            try:
+                signer, (packages, sources) = signed_indices(plan, temp_archive, suite, work, allow_expired=True)
+                source, image, selected, complete = select_entries(packages, sources, version, abi, source_only)
+            except (ValueError, urllib.error.URLError, OSError, subprocess.SubprocessError):
+                continue
+            if complete:
+                save_pin(Path(tmp), pin_dir, suite, snapshot_root=snapshot_root)
+            return signer, source, image, selected, snapshot_root
+    return None
+
+
+def resolve_indices(plan, archive, suite, cache, work, version, abi, fetch, source_only):
+    signer, (packages, sources) = signed_indices(plan, archive, suite, work)
+    try:
+        source, image, selected, complete = select_entries(packages, sources, version, abi, source_only)
+    except ValueError as live_err:
+        pin_dir = pin_path(cache, suite, version)
+        if pin_dir.is_dir():
+            try:
+                p_signer, (p_packages, p_sources) = signed_indices(
+                    plan, Archive(pin_dir, "", False), suite, work, allow_expired=True
+                )
+                p_source, p_image, p_selected, _ = select_entries(p_packages, p_sources, version, abi, source_only)
+            except (ValueError, OSError, subprocess.SubprocessError):
+                pass
+            else:
+                return p_signer, p_source, p_image, p_selected, read_snapshot_url(pin_dir, suite)
+        if fetch:
+            recovered = recover_snapshot(plan, suite, pin_dir, work, version, abi, source_only)
+            if recovered is not None:
+                return recovered
+        raise live_err
+    if complete:
+        pin_dir = pin_path(cache, suite, version)
+        if not pin_dir.exists():
+            save_pin(cache / suite, pin_dir, suite)
+    return signer, source, image, selected, None
 
 
 def git_blob(path):
@@ -164,15 +352,17 @@ def extract_deb(plan, work, cache, fetch, source_only):
     suite = plan["suite"]
     version, abi, rev = plan["version"], plan["abi"], plan["revision"]
     security = suite.endswith("-security")
-    archive = Archive(cache / suite, "https://security.debian.org/debian-security" if security else "https://deb.debian.org/debian", fetch)
+    live_root = "https://security.debian.org/debian-security" if security else "https://deb.debian.org/debian"
+    archive = Archive(cache / suite, live_root, fetch)
     pin(plan, SALSA, f"debian/{line}/{suite}", "debian/" + version.replace("~", "_"))
-    signer, (packages, sources) = signed_indices(plan, archive, suite, work)
-    source = one((p for p in paragraphs(sources) if p.get("Package") == "linux" and p["Version"] == version), "signed linux source")
-    require(source["Format"] == "3.0 (quilt)", "unsupported source package format")
+    signer, source, image, selected, snapshot_root = resolve_indices(
+        plan, archive, suite, cache, work, version, abi, fetch, source_only
+    )
+    pkg_archive = Archive(cache / suite, live_root, fetch, fallback_root=snapshot_root)
     files = []
     for row in source["Checksums-Sha256"].strip().splitlines():
         sha, size, name = row.split()
-        files.append(archive.file(source["Directory"] + "/" + name, sha))
+        files.append(pkg_archive.file(source["Directory"] + "/" + name, sha))
     dsc = one((p for p in files if p.suffix == ".dsc"), "DSC")
     tree = work / "source"
     subprocess.run(["dpkg-source", "-x", dsc, tree], check=True, stdout=subprocess.DEVNULL)
@@ -185,22 +375,13 @@ def extract_deb(plan, work, cache, fetch, source_only):
     shipped = {"debian/changelog"} | {str(p.relative_to(tree)) for p in (tree/"debian/patches").rglob("*") if p.is_file()}
     require(shipped == tracked, "DSC patch inventory differs from Git")
     require((tree / ".pc/applied-patches").is_file(), "quilt patches not applied")
-    needed = {"linux-image-" + abi, "linux-headers-" + abi, "linux-image-" + abi + "-dbg"}
-    entries = {name: [] for name in needed}
-    for p in paragraphs(packages):
-        if p.get("Package") in needed and p["Version"] == version and p["Architecture"] == "amd64":
-            entries[p["Package"]].append(p)
-    image = one(entries["linux-image-" + abi], "signed image index entry")
-    require(image.get("Built-Using") == f"linux (= {version})" and image["Source"].split()[0] == "linux-signed-amd64", "signed image does not refer to selected linux source")
     proof = {"source_sha256": digest(dsc), "package_sha256": image["SHA256"], "signer": signer}
     if source_only:
         return tree, proof
     root = work / "packages"
-    for name, rows in entries.items():
-        p = one(rows, name)
-        if name != image["Package"]:
-            require(p["Source"].split()[0] == "linux", f"{name} source mismatch")
-        pkg = archive.file(p["Filename"], p["SHA256"])
+    for name in sorted(selected):
+        p = selected[name]
+        pkg = pkg_archive.file(p["Filename"], p["SHA256"])
         subprocess.run(["dpkg-deb", "-x", pkg, root], check=True)
     debug = one(root.glob(f"usr/lib/debug/boot/vmlinux-{abi}"), "Debian vmlinux")
     headers = root / "usr/src" / ("linux-headers-" + abi)

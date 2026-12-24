@@ -198,9 +198,21 @@ func (b *Builder) autoKernel(hk model.HostKernel) (KernelConfig, error) {
 		return KernelConfig{}, fmt.Errorf("커널 git 이 없음 → git clone https://git.launchpad.net/~ubuntu-kernel/ubuntu/+source/linux/+git/%s %s",
 			s.Codename, k.GitDir)
 	}
-	if _, err := os.Stat(k.Vmlinux); err != nil || b.cfg.autoControllerInputs() {
-		// 호스트가 오래된 커널을 써도 사람 손 없이 빌드하도록 디버그 심볼을 직접 설치 (kpctl-kernel-debug)
+	headersRoot := b.headersRoot
+	if headersRoot == "" {
+		headersRoot = "/usr/src"
+	}
+	compileHeader := filepath.Join(headersRoot, "linux-headers-"+hk.Kernel, "include/generated/compile.h")
+	_, verr := os.Stat(k.Vmlinux)
+	_, herr := os.Stat(compileHeader)
+	autoDebug := b.cfg.AutoDebugSymbols != nil && *b.cfg.AutoDebugSymbols
+	if verr != nil || (herr != nil && autoDebug) || b.cfg.autoControllerInputs() {
+		// 호스트가 오래된 커널을 써도 사람 손 없이 빌드하도록 디버그 심볼·헤더를 직접 설치 (kpctl-kernel-debug)
 		if ierr := b.installDebug(hk.Kernel, model.SignatureVersion(hk.Signature)); ierr != nil {
+			if verr == nil && herr != nil {
+				return KernelConfig{}, fmt.Errorf("커널 헤더 없음 (%s), 자동 설치 실패: %w → 빌드 서버의 kpctl-kernel-debug 도우미·대상 입력 패키지를 확인하세요 (%s)",
+					compileHeader, ierr, hk.Kernel)
+			}
 			return KernelConfig{}, fmt.Errorf("디버그 심볼 없음 (%s), 자동 설치 실패: %w → 빌드 서버의 kpctl-kernel-debug 도우미·대상 입력 패키지를 확인하세요 (%s)",
 				k.Vmlinux, ierr, hk.Kernel)
 		}
