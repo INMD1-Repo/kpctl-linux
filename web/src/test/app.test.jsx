@@ -645,22 +645,30 @@ describe('React 관리자 화면', () => {
     expect([last.get('limit'), last.get('offset')]).toEqual(['30', '0']);
   });
 
-  it('패치 목록은 최신순 10건씩 나눠 보여 주고 페이지당 행 수를 바꿀 수 있다', async () => {
+  it('패치 목록은 Data Table에 최신순 최대 10건만 보여 주고 아래 다음·이전 버튼으로 넘긴다', async () => {
     const patches = Array.from({ length: 25 }, (_, i) => ({ id: `p${i + 1}`, state: 'active', source: 'ubuntu', title: `수정 ${i + 1}`, cves: [`CVE-2026-${1000 + i}`] }));
     mount({ route: call => call.path.endsWith('/patches') ? response(patches) : undefined });
     await ready(); await page('패치');
-    await screen.findByText('수정 25');
-    expect(screen.queryByText('수정 15')).toBeNull();
-    expect(screen.getByText('25건 중 1–10')).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: '마지막' })[0]);
-    await screen.findByText('수정 1');
-    expect(screen.getByText('25건 중 21–25')).toBeTruthy();
-    const user = userEvent.setup();
-    await user.click(screen.getAllByRole('combobox', { name: '페이지당 행 수' })[0]);
-    await user.click(await screen.findByRole('option', { name: '40건씩' }));
-    await screen.findByText('25건 중 1–25');
-    expect(screen.getByText('수정 25')).toBeTruthy();
-    expect(screen.getByText('수정 1')).toBeTruthy();
+    const table = (await screen.findByText('수정 25')).closest('[data-slot="table"]');
+    const section = table.closest('section');
+    const titles = () => [...table.querySelectorAll('tbody tr')].map(tr => tr.children[4].textContent);
+    expect(titles()).toEqual(Array.from({ length: 10 }, (_, i) => `수정 ${25 - i}`));
+    expect([...table.querySelector('tbody tr').children].map(td => td.dataset.label))
+      .toEqual(['ID', '상태', '출처', 'CVE', '제목', '비고', '최근 VM 시험', '패치 조작']);
+    expect(within(section).getByText('25건 중 1–10')).toBeTruthy();
+    expect(within(section).getByText('1 / 3 페이지')).toBeTruthy();
+    expect(within(section).queryByRole('combobox', { name: '페이지당 행 수' })).toBeNull();
+    expect(within(section).getByRole('button', { name: '이전' })).toHaveProperty('disabled', true);
+    fireEvent.click(within(section).getByRole('button', { name: '다음' }));
+    await within(section).findByText('25건 중 11–20');
+    expect(titles()).toEqual(Array.from({ length: 10 }, (_, i) => `수정 ${15 - i}`));
+    fireEvent.click(within(section).getByRole('button', { name: '다음' }));
+    await within(section).findByText('25건 중 21–25');
+    expect(titles()).toEqual(['수정 5', '수정 4', '수정 3', '수정 2', '수정 1']);
+    expect(within(section).getByRole('button', { name: '다음' })).toHaveProperty('disabled', true);
+    fireEvent.click(within(section).getByRole('button', { name: '이전' }));
+    await within(section).findByText('2 / 3 페이지');
+    expect(titles()[0]).toBe('수정 15');
   });
 
   it('CVE 없이 등록된 Debian 파일 패치는 트래커 기준 릴리스 CVE를 참고로 보여 준다', async () => {

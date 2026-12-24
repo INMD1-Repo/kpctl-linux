@@ -46,8 +46,12 @@ export type ServerPagination = {
 /**
  * 화면에서 받은 목록 전체를 페이지로 나눕니다.
  * 목록이 줄어 현재 페이지가 비면 마지막 페이지로 옮깁니다.
+ * resizable 이 false 이면 한 페이지를 기본 10건으로 고정하고 행 수 선택 상자를 숨깁니다.
  */
-export function useClientPagination<T>(rows: T[]) {
+export function useClientPagination<T>(
+  rows: T[],
+  { resizable = true }: { resizable?: boolean } = {}
+) {
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
   const [offset, setOffset] = useState(0)
   const total = rows.length
@@ -60,10 +64,12 @@ export function useClientPagination<T>(rows: T[]) {
       total,
       pageSize,
       onOffsetChange: setOffset,
-      onPageSizeChange: (size: number) => {
-        setPageSize(size)
-        setOffset(0)
-      },
+      onPageSizeChange: resizable
+        ? (size: number) => {
+            setPageSize(size)
+            setOffset(0)
+          }
+        : undefined,
     } satisfies ServerPagination,
   }
 }
