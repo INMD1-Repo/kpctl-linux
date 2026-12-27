@@ -12,8 +12,10 @@ import (
 // localState 는 에이전트가 기억하는 것입니다. state_dir/state.json (권한 0600) 에 저장됩니다.
 // 이 파일을 지우면 다음 실행 때 다시 등록합니다.
 type localState struct {
-	HostID    string `json:"host_id"`
-	HostToken string `json:"host_token"`
+	BootPatches  map[string]bootPatch   `json:"boot_patches,omitempty"`
+	LoadAttempts map[string]loadAttempt `json:"load_attempts,omitempty"`
+	HostID       string                 `json:"host_id"`
+	HostToken    string                 `json:"host_token"`
 
 	Version      int                    `json:"version"`                 // 적용한 패치 버전 (0 = 없음)
 	ModuleName   string                 `json:"module_name"`             // 적용한 모듈 이름
@@ -26,6 +28,7 @@ type localState struct {
 	BootConfirmedID int                        `json:"boot_confirmed_id,omitempty"` // GRUB 영구 기본값 확정과 준비 기록 정리 완료
 	RebootError     string                     `json:"reboot_error,omitempty"`
 	PendingReboot   *model.RebootApproval      `json:"pending_reboot,omitempty"`
+	BootFinalizing  bool                       `json:"boot_finalizing,omitempty"` // 승인 기록으로 GRUB 변경 중단을 복구
 	BootChoiceArmed bool                       `json:"boot_choice_armed,omitempty"`
 	KernelPrepare   *model.KernelPrepareStatus `json:"kernel_prepare,omitempty"`
 

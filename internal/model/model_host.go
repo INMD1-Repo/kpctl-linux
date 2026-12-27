@@ -19,6 +19,8 @@ type LoadedPatch struct {
 
 // HostStatus 는 에이전트가 주기적으로 보고하는 호스트 상태입니다.
 type HostStatus struct {
+	PCIScanOK         bool                `json:"pci_scan_ok"`
+	PCIDevices        []PCIDevice         `json:"pci_devices,omitempty"`
 	CanPrepareNative  bool                `json:"can_prepare_native,omitempty"`
 	IdentityError     string              `json:"identity_error,omitempty"`
 	Distribution      *DistributionKernel `json:"distribution,omitempty"`
@@ -62,6 +64,9 @@ type KernelPrepareStatus struct {
 
 // Host 는 컨트롤러에 등록된 물리 노드입니다.
 type Host struct {
+	DeviceRoles  map[string]string `json:"device_roles,omitempty"`  // PCI 주소별 host, passthrough, rdma
+	DrainProfile string            `json:"drain_profile,omitempty"` // 관리자 상태 응답에서 계산
+
 	Info                *AgentInfo      `json:"info,omitempty"`
 	Addr                string          `json:"addr,omitempty"`
 	RegisteredFrom      string          `json:"registered_from,omitempty"`

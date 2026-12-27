@@ -39,7 +39,7 @@ sequenceDiagram
 ```
 
 - `kpctl host cordon`, `kpctl host reboot`, `kpctl host uncordon`은 별개 조작이며 MOK 등록 예약은 이 경로를 호출하지 않습니다([Secure Boot 운영](../operations/secure-boot.md)).
-- 자동 점프는 `auto_prepare_kernel` + `auto_jump_kernel_hosts`(정확한 호스트 ID, 이미 cordon된 대상)로 제한되며 자체 cordon/uncordon을 실행하지 않습니다.
+- 자동 점프는 `auto_prepare_kernel`, `auto_jump_kernel_hosts`의 정확한 호스트 ID, 기존 cordon과 [장치별 이동 후보 판정](../operations/reboot-approval.md#device-roles)이 모두 필요합니다. 자동 배치 차단·해제와 VM 이동은 외부 스케줄러가 담당합니다.
 
 구현: [controller/reboot.go](../../internal/controller/reboot.go), [drain.go](../../internal/controller/drain.go), [kernel_jump.go](../../internal/controller/kernel_jump.go), [agent/reboot.go](../../internal/agent/reboot.go). 검증: [reboot_test.go](../../internal/controller/reboot_test.go), [kernel_jump_test.go](../../internal/controller/kernel_jump_test.go), [agent/reboot_test.go](../../internal/agent/reboot_test.go).
 
@@ -51,12 +51,13 @@ flowchart TD
     R["재부팅 후 에이전트 보고"] --> REC["컨트롤러 reconcileReboot"]
     REC --> CHK{"승인 실행 기록 + 새 boot_id + 대상 ABI·패키지 버전 일치?"}
     CHK -->|일치| B["booted 결과 기록 및 에이전트에 전달"]
-    B --> H["에이전트: 준비 파일 해시 재확인 → 새 GRUB 기본 항목 확정 · 확인 ID 보고"]
+    B --> H["에이전트: 목표 패치·건강 관찰 → 준비 파일 해시 재확인 → 새 GRUB 기본 항목 확정 · 확인 ID 보고"]
     H --> KEEP["cordon 유지 (운영자 확인 후 수동 kpctl host uncordon)"]
     CHK -->|"취소 · 만료 · 불일치"| CLR["에이전트: 자신이 설정한 일회성 GRUB 항목만 정리"]
 ```
 
 - 컨트롤러는 `boot_id` 변경뿐 아니라 승인 기록·대상 ABI·패키지 버전 일치까지 확인한 뒤 `booted`를 기록합니다.
+- [기본값 확정](../../internal/agent/boot_commit.go) 중 중단되면 기록과 실제 GRUB 값을 대조해 확정 전에는 이전 기본값을 복구하고 확정 후에는 준비 기록 정리를 마칩니다.
 - 부팅 후에도 자동 `uncordon`하지 않으며, 취소·만료 시 에이전트가 자신이 설정한 일회성 GRUB 항목만 정리합니다.
 
 구현: [controller/reboot.go](../../internal/controller/reboot.go), [agent/boot_target.go](../../internal/agent/boot_target.go). 검증: 로컬 `test/reboot_hook_test.py`, [agent/reboot_test.go](../../internal/agent/reboot_test.go).

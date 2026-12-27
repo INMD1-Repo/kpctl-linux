@@ -2,6 +2,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -25,6 +26,12 @@ func (a *Agent) apply(d model.DesiredPatch) bool {
 	}
 	action, loaded := a.planPatchAction(d)
 	if action == patchUpToDate {
+		if _, exists := a.st.BootPatches[a.st.Kernel]; d.Version != 0 && !exists {
+			// 구 에이전트에서 갱신한 호스트도 목표와 설치 해시가 같은 사본만 기록합니다.
+			a.rememberPatch(d)
+			a.recordApplyResult(d.Version, nil)
+			return true
+		}
 		if a.st.FailedAt.IsZero() {
 			return false
 		}
@@ -46,7 +53,7 @@ func (a *Agent) acceptsDesired(d model.DesiredPatch) bool {
 		return false
 	}
 	if a.distribution == nil {
-		return !model.IsNativeTrack(d.Track)
+		return d.Track == "" || d.Track == a.kernelRelease()
 	}
 	if d.Track != a.distribution.Track() {
 		return false
@@ -68,12 +75,17 @@ const (
 func (a *Agent) planPatchAction(d model.DesiredPatch) (patchAction, []string) {
 	if d.Version == 0 {
 		loaded := a.ourLoadedModules()
-		if a.st.Version == 0 && len(loaded) == 0 && len(a.st.Installed) == 0 {
+		if _, cached := a.st.BootPatches[a.st.Kernel]; !cached && a.st.Version == 0 && len(loaded) == 0 && len(a.st.Installed) == 0 {
 			return patchUpToDate, nil
 		}
 		return patchRemoveAll, loaded
 	}
-	if a.st.Version != d.Version || !a.waitTransition(d.ModuleName, 0) {
+	if !model.ValidModuleName(d.ModuleName) || !strings.HasPrefix(d.ModuleName, a.cfg.ModulePrefix) ||
+		a.st.Version != d.Version || a.st.ModuleName != d.ModuleName || !a.waitTransition(d.ModuleName, 0) {
+		return patchLoad, nil
+	}
+	// 설치 파일만 바뀐 동명 모듈을 새 서명 사본으로 인정하지 않습니다.
+	if _, exists := a.st.BootPatches[a.st.Kernel]; exists && !a.knownActive(d) {
 		return patchLoad, nil
 	}
 	sum, err := fsutil.SHA256File(a.installedModulePath(d.ModuleName))
@@ -103,10 +115,18 @@ func (a *Agent) performApply(action patchAction, d model.DesiredPatch, loaded []
 		return a.removeOurModules(d.ModuleName, loaded)
 	case patchRemoveAll:
 		log.Printf("컨트롤러 지시: 패치 모두 내림")
+		// 이전 ABI 복귀 후 캐시 적재를 건너뛴 경우에도 해당 설치본을 제거합니다.
+		if p, cached := a.st.BootPatches[a.st.Kernel]; cached {
+			if !model.ValidModuleName(p.Name) || !strings.HasPrefix(p.Name, a.cfg.ModulePrefix) {
+				return fmt.Errorf("부팅용 설치본 이름 오류: %q", p.Name)
+			}
+			a.st.Installed = appendUnique(a.st.Installed, p.Name)
+		}
 		if err := a.removeOurModules("", loaded); err != nil {
 			return err
 		}
 		a.st.Version, a.st.ModuleName = 0, ""
+		a.rememberPatch(d)
 		return nil
 	case patchLoad:
 		log.Printf("컨트롤러 지시: v%d (%s) 적용", d.Version, d.ModuleName)
@@ -126,7 +146,9 @@ func (a *Agent) recordApplyResult(version int, err error) {
 		a.st.FailedVersion, a.st.FailedAt = 0, time.Time{}
 	}
 	if serr := a.saveState(); serr != nil {
-		log.Printf("상태 저장 실패: %v", serr)
+		a.lastErr = fmt.Sprintf("패치 상태 저장 실패: %v", serr)
+		a.st.FailedVersion, a.st.FailedAt = version, time.Now()
+		log.Print(a.lastErr)
 	}
 }
 
@@ -142,6 +164,9 @@ func (a *Agent) loadVersion(d model.DesiredPatch) error {
 		return err
 	}
 
+	if err := a.checkLoadAttempt(d); err != nil {
+		return err
+	}
 	// 1) 다운로드 + 해시 검증
 	dir := filepath.Join(a.cfg.StateDir, "modules")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -161,13 +186,11 @@ func (a *Agent) loadVersion(d model.DesiredPatch) error {
 		os.Remove(part)
 		return fmt.Errorf("모듈 해시 불일치: 받은 %s, 기대 %s", sum[:12], shortHash(d.SHA256))
 	}
-	if a.distribution != nil {
-		err = klpcheck.CheckTarget(part, a.distribution.ABI, d.ModuleName)
-	} else {
-		err = klpcheck.CheckFile(part)
-	}
-	if err != nil {
+	if err := klpcheck.CheckTarget(part, a.kernelRelease(), d.ModuleName); err != nil {
 		return fmt.Errorf("라이브패치 모듈 ELF 검사 실패: %w", err)
+	}
+	if a.patchEnabled(d.ModuleName) && a.waitTransition(d.ModuleName, 0) && !a.knownActive(d) {
+		return fmt.Errorf("이미 활성인 %s의 적재 이력과 목표 해시가 다릅니다", d.ModuleName)
 	}
 	if err := os.Rename(part, path); err != nil {
 		return err
@@ -176,19 +199,47 @@ func (a *Agent) loadVersion(d model.DesiredPatch) error {
 	return a.activateVersion(d, path, 2*time.Minute)
 }
 
-// activateVersion 은 전환 완료를 확인한 모듈만 부팅용으로 설치하고 성공을 기록합니다.
-func (a *Agent) activateVersion(d model.DesiredPatch, path string, timeout time.Duration) error {
-	// 다운로드 중 다른 도구가 라이브패치를 올렸을 수 있어 load 직전에 다시 검사합니다.
+// knownActive는 동명 모듈이 이미 활성일 때 이번 부팅에 적재한 사본인지 확인합니다.
+func (a *Agent) knownActive(d model.DesiredPatch) bool {
+	prev, ok := a.st.LoadAttempts[d.SHA256]
+	if ok && prev.BootID == a.bootID() && prev.Name == d.ModuleName && prev.Kernel == a.st.Kernel {
+		return true
+	}
+	p := a.st.BootPatches[a.st.Kernel]
+	return p.Name == d.ModuleName && p.SHA256 == d.SHA256 && p.Version == d.Version && a.st.ModuleName == d.ModuleName && a.st.Version == d.Version
+}
+
+// loadAndWait는 명령 종료와 무관하게 우리 후보의 최종 커널 상태를 확인합니다.
+func (a *Agent) loadAndWait(d model.DesiredPatch, path string, timeout time.Duration) error {
+	if err := a.checkLoadAttempt(d); err != nil {
+		return err
+	}
 	if err := a.checkCanLoad(d.ModuleName); err != nil {
 		return err
 	}
-	if !a.patchEnabled(d.ModuleName) {
+	loadedHere := !a.patchEnabled(d.ModuleName)
+	if loadedHere {
+		if err := a.beginLoad(d); err != nil {
+			return fmt.Errorf("적재 시도 기록 실패: %w", err)
+		}
 		if err := a.kpatch("load", path); err != nil {
-			return err
+			return errors.Join(err, a.cancelStalled(d.ModuleName, timeout))
 		}
 	}
 	if !a.waitTransition(d.ModuleName, timeout) {
-		return fmt.Errorf("%s 라이브패치 전환 완료를 확인하지 못했습니다 (대기 %s)", d.ModuleName, timeout)
+		err := fmt.Errorf("%s 라이브패치 전환 완료를 확인하지 못했습니다 (대기 %s)", d.ModuleName, timeout)
+		return errors.Join(err, a.cancelStalled(d.ModuleName, timeout))
+	}
+	if !loadedHere && !a.knownActive(d) {
+		return fmt.Errorf("이미 활성인 %s의 적재 이력과 목표 해시가 다릅니다", d.ModuleName)
+	}
+	return nil
+}
+
+// activateVersion 은 전환 완료를 확인한 모듈만 부팅용으로 설치하고 성공을 기록합니다.
+func (a *Agent) activateVersion(d model.DesiredPatch, path string, timeout time.Duration) error {
+	if err := a.loadAndWait(d, path, timeout); err != nil {
+		return err
 	}
 
 	// 실패한 후보를 다음 부팅 때 자동으로 올리지 않도록, 검증이 끝난 뒤 설치합니다.
@@ -198,7 +249,22 @@ func (a *Agent) activateVersion(d model.DesiredPatch, path string, timeout time.
 		return err
 	}
 
+	// 파일·디렉터리가 디스크에 반영되기 전에는 이전 부팅용 사본을 버리지 않습니다.
+	installed := a.installedModulePath(d.ModuleName)
+	for _, name := range []string{installed, filepath.Dir(installed), filepath.Dir(filepath.Dir(installed))} {
+		f, err := os.Open(name)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(f.Sync(), f.Close()); err != nil {
+			return fmt.Errorf("설치본 동기화 실패: %w", err)
+		}
+	}
 	a.st.Version, a.st.ModuleName = d.Version, d.ModuleName
+	a.rememberPatch(d)
+	if err := a.saveState(); err != nil {
+		return fmt.Errorf("부팅용 모듈 기록 실패: %w", err)
+	}
 
 	// 이전 설치본이 남으면 부팅 시 예전 버전이 다시 올라갈 수 있으므로 정리 실패도 보고합니다.
 	if err := a.removeOurModules(d.ModuleName, a.ourLoadedModules()); err != nil {
@@ -216,13 +282,16 @@ func (a *Agent) installVersion(d model.DesiredPatch, path string) error {
 		if err := a.kpatch("install", path); err != nil {
 			return err
 		}
+		if installed, err := fsutil.SHA256File(a.installedModulePath(d.ModuleName)); err != nil || installed != d.SHA256 {
+			return fmt.Errorf("부팅용 설치본 해시 확인 실패: %s", d.ModuleName)
+		}
 	case err != nil:
 		return fmt.Errorf("설치된 모듈 확인 실패: %w", err)
 	case sum != d.SHA256:
 		return fmt.Errorf("설치된 모듈 %s 의 해시가 기대값과 다릅니다 (설치본 %s, 기대 %s). 컨트롤러 버전 기록과 설치본을 확인하세요", d.ModuleName, shortHash(sum), shortHash(d.SHA256))
 	}
 	a.st.Installed = appendUnique(a.st.Installed, d.ModuleName)
-	return a.saveState()
+	return nil
 }
 
 func (a *Agent) installedModulePath(name string) string {
@@ -242,12 +311,21 @@ func (a *Agent) removeOurModules(keep string, loaded []string) error {
 			continue
 		}
 		if err := a.kpatch("unload", name); err != nil {
+			if _, statErr := os.Stat(filepath.Join(a.cfg.LivepatchSysfs, name)); !os.IsNotExist(statErr) {
+				errs = append(errs, fmt.Sprintf("%s 활성·전환 상태를 배제할 수 없어 제거 중지: %v", name, err))
+				failedUnload[name] = true
+				continue
+			}
 			// 교체되어 livepatch 목록에서 빠진 모듈은 kpatch unload 가 실패할 수 있음 → rmmod 로 한 번 더
 			if out, rerr := exec.Command("rmmod", name).CombinedOutput(); rerr != nil && a.moduleLoaded(name) {
 				errs = append(errs, fmt.Sprintf("%s 내리기 실패: %v / rmmod: %s", name, err, strings.TrimSpace(string(out))))
 				failedUnload[name] = true
 				continue
 			}
+		}
+		if _, err := os.Stat(filepath.Join(a.cfg.LivepatchSysfs, name)); !os.IsNotExist(err) || a.moduleLoaded(name) {
+			errs = append(errs, fmt.Sprintf("%s 모듈 제거 미확인", name))
+			failedUnload[name] = true
 		}
 	}
 	var stillInstalled []string
@@ -263,6 +341,11 @@ func (a *Agent) removeOurModules(keep string, loaded []string) error {
 				err = os.Remove(a.installedModulePath(name))
 			} else {
 				err = a.kpatch("uninstall", name)
+				if err == nil {
+					if _, statErr := os.Lstat(a.installedModulePath(name)); !os.IsNotExist(statErr) {
+						err = fmt.Errorf("%s 설치본 제거 미확인", name)
+					}
+				}
 			}
 		}
 		if err != nil && !os.IsNotExist(err) {

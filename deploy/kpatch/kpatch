@@ -335,6 +335,9 @@ load_module () {
 	local moddir="$SYSFS/$modname"
 	if [[ -d "$moddir" ]] ; then
 		if [[ "$(cat "${moddir}/enabled")" -eq 0 ]]; then
+			if in_transition "$modname"; then
+				die "refusing to re-enable $modname during a reverse transition"
+			fi
 			if verify_module_checksum "$module"; then # same checksum
 				echo "module already loaded, re-enabling"
 				echo 1 > "${moddir}/enabled" || die "failed to re-enable module $modname"
@@ -565,6 +568,11 @@ case "$1" in
 	[[ "$#" -ne 2 ]] && usage
 	case "$2" in
 	"--all")
+		if [[ -f /etc/systemd/system/kpatch.service.d/90-kpctl.conf ]]; then
+			[[ ! -e /etc/systemd/system/kpatch.service.d/kpctl-disabled ]] || die "kpctl cached loading disabled"
+			exec /usr/local/bin/kpctl-agent -load-cached
+			die "kpctl cache verification unavailable"
+		fi
 		for i in "$INSTALLDIR/$(uname -r)"/*.ko; do
 			[[ -e "$i" ]] || continue
 			load_module "$i" || die "failed to load module $i"

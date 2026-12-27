@@ -5,7 +5,9 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -16,6 +18,12 @@ const (
 	elf64RelaBytes                    = 24
 	shfRelaLivepatch elf.SectionFlag  = 0x00100000
 	shnLivepatch     elf.SectionIndex = 0xff20
+
+	// 지원하는 비무작위화 x86-64 struct module의 앞부분 (include/linux/module.h).
+	// state와 정렬 여백, list_head의 포인터 두 개, name[MODULE_NAME_LEN] 순서입니다.
+	thisModuleSection = ".gnu.linkonce.this_module"
+	moduleNameOffset  = 8 + 2*8
+	modulePrefixSize  = moduleNameOffset + (64 - 8)
 )
 
 var moduleNameRE = regexp.MustCompile(`^[A-Za-z0-9_]{1,55}$`)
@@ -32,6 +40,9 @@ func CheckFile(path string) error {
 
 // CheckTarget는 ELF 검사에 더해 모듈 이름과 vermagic이 요청한 대상 커널과 일치하는지 확인합니다.
 func CheckTarget(path, kernel, name string) error {
+	if kernel == "" || name == "" {
+		return fmt.Errorf("missing target kernel or module name")
+	}
 	f, err := elf.Open(path)
 	if err != nil {
 		return err
@@ -67,6 +78,24 @@ func CheckTarget(path, kernel, name string) error {
 	if len(seen) != len(want) {
 		return fmt.Errorf("incomplete module identity")
 	}
+	return checkLoaderName(f, name)
+}
+
+// 실제 로더는 .modinfo가 아니라 struct module의 이름을 사용합니다. 상태·목록은
+// 0이어야 하며 이름 앞뒤에 다른 문자열이 있거나 배치가 다르면 추측하지 않고 거부합니다.
+func checkLoaderName(f *elf.File, name string) error {
+	s := f.Section(thisModuleSection)
+	if s == nil || s.Type != elf.SHT_PROGBITS || s.Flags&(elf.SHF_ALLOC|elf.SHF_WRITE) != elf.SHF_ALLOC|elf.SHF_WRITE {
+		return fmt.Errorf("missing or invalid %s", thisModuleSection)
+	}
+	var got, want [modulePrefixSize]byte
+	if _, err := io.ReadFull(s.Open(), got[:]); err != nil {
+		return fmt.Errorf("%s: %w", thisModuleSection, err)
+	}
+	copy(want[moduleNameOffset:], name)
+	if !moduleNameRE.MatchString(name) || got != want {
+		return fmt.Errorf("%s module name or layout mismatch: expected %q", thisModuleSection, name)
+	}
 	return nil
 }
 
@@ -85,16 +114,41 @@ func Verify(f *elf.File) error {
 		return fmt.Errorf("ELF 심볼 해석 실패: %w", err)
 	}
 	for _, sym := range syms {
+		if sym.Section != shnLivepatch {
+			continue
+		}
 		// The kernel documentation describes external symbols, with zero-size
 		// examples, but does NOT explicitly require st_size == 0. Keep this
 		// conservative guard: 7.0.0-28 v7-v9 converted defined functions into
 		// SHN_LIVEPATCH symbols while retaining their size, corrupting ftrace.
 		// Nonzero size alone is not proof of a function body or a universal ABI rule.
-		if sym.Section == shnLivepatch && sym.Size != 0 {
+		if sym.Size != 0 {
 			return fmt.Errorf("Size≠0 livepatch 심볼 (klp-build 도구 결함 의심): %s", sym.Name)
+		}
+		if !validLivepatchSymbol(sym.Name) {
+			return fmt.Errorf("잘못된 livepatch 심볼 이름 또는 sympos: %q", sym.Name)
 		}
 	}
 	return verifyRelocations(f, symtab, syms)
+}
+
+// kernel/livepatch/core.c의 klp_resolve_symbols가 읽는 객체명·심볼명·순번 형식입니다.
+// 심볼명에는 .isra.0 같은 접미사가 올 수 있습니다. 원본 kallsyms의 실제 순서는 검사하지 않습니다.
+func validLivepatchSymbol(name string) bool {
+	rest, ok := strings.CutPrefix(name, ".klp.sym.")
+	if !ok {
+		return false
+	}
+	object, rest, ok := strings.Cut(rest, ".")
+	if !ok || !moduleNameRE.MatchString(object) {
+		return false
+	}
+	symbol, pos, ok := strings.Cut(rest, ",")
+	if !ok || symbol == "" || len(symbol) > 511 || strings.ContainsAny(symbol, " \t\r\n") {
+		return false
+	}
+	_, err := strconv.ParseUint(pos, 10, 64)
+	return err == nil
 }
 
 // symbolTable은 중복된 섹션 이름을 거부하고 심볼 테이블과 연결된 문자열 테이블을 확인합니다.
@@ -192,6 +246,9 @@ func relocationEntries(section, target *elf.Section, data []byte, syms []elf.Sym
 		index := e.Info >> 32
 		if index > uint64(len(syms)) || e.Off >= target.Size {
 			return nil, fmt.Errorf("ELF 재배치의 심볼 인덱스 또는 위치가 범위 밖입니다: %s", section.Name)
+		}
+		if target.Name == thisModuleSection && e.Off < modulePrefixSize {
+			return nil, fmt.Errorf("%s 모듈 이름 영역의 재배치는 허용하지 않습니다", thisModuleSection)
 		}
 		live := index != 0 && syms[index-1].Section == shnLivepatch
 		if ftrace && live {

@@ -166,6 +166,7 @@ func (s *Server) nativeFreshness() map[nativeVersionKey]nativeHostFreshness {
 func (s *Server) hostSummary(st *State, host *model.Host, prepared []model.DistributionKernel, freshness map[nativeVersionKey]nativeHostFreshness) *model.Host {
 	summary := *host
 	summary.TrackKey = host.Status.TrackKey()
+	summary.DrainProfile = host.DeviceProfile()
 	summary.NativeJumpTrack = nativeJumpTrack(host.Status, prepared)
 	summary.TokenHash = "" // 토큰 해시는 내보내지 않음
 	if enrollment := st.MOKRequests[host.ID]; enrollment != nil {

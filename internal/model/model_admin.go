@@ -50,9 +50,10 @@ type PatchStateRequest struct {
 
 // HostUpdateRequest는 관리자가 선택한 호스트 설정만 갱신합니다.
 type HostUpdateRequest struct {
-	Ring         *int    `json:"ring,omitempty"`
-	RebootPolicy *string `json:"reboot_policy,omitempty"`
-	ConsoleURL   *string `json:"console_url,omitempty"`
+	DeviceRoles  map[string]string `json:"device_roles,omitempty"` // 생략하면 유지하고 빈 객체면 모두 지움
+	Ring         *int              `json:"ring,omitempty"`
+	RebootPolicy *string           `json:"reboot_policy,omitempty"`
+	ConsoleURL   *string           `json:"console_url,omitempty"`
 }
 
 // CordonRequest는 호스트의 배포 차단 여부를 지정합니다.

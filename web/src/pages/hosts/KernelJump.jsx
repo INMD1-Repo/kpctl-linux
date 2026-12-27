@@ -61,6 +61,9 @@ export default function KernelJump({ host }) {
         중단됩니다. 실행 직전에 VM·현재 부팅·파일·승인 유효성을 다시
         검사합니다.
       </p>
+      {host.drain_profile === "drain-only" && (
+        <p>수동 드레인 대상입니다. GPU·IB 작업 종료 또는 서비스 인계를 별도로 확인하세요.</p>
+      )}
     </ConfirmButton>
   );
 }

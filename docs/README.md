@@ -4,6 +4,7 @@
 
 | 읽을 내용 | 문서 |
 |---|---|
+| 라이브패치·점프 감사와 카나리 시험 | [교차 검토 ADR](review/claude-codex-architecture-review.md) |
 | 프로그램 역할과 통신 | [구조](overview/architecture.md) |
 | 누적 패치·링·재부팅 안전 조건 | [운영 규칙](overview/rules.md) |
 | 기능과 입력·실패 처리 | [기능 명세](features/README.md) |

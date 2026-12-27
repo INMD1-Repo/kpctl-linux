@@ -135,6 +135,10 @@ func (s *Server) promoteProblems(st *State, kernel string, prevRing, version int
 			problems = append(problems, fmt.Sprintf("%s: v%d 모듈의 실제 활성 상태를 확인할 수 없습니다", h.Hostname, version))
 		}
 	}
+	// 같은 링의 신규 승인(예: 서명 사본 복구)은 유지하고, 검증 0대로 다음 링에 넘기지 않습니다.
+	if count == 0 && excluded > 0 && prevRing != ring {
+		problems = append(problems, fmt.Sprintf("링 %d의 %s 호스트 %d대가 모두 제외되어 적용을 검증하지 못했습니다", prevRing, kernel, excluded))
+	}
 	if count == 0 && excluded == 0 {
 		problems = append(problems, fmt.Sprintf("링 %d 에 %s 커널 호스트가 없어 검증할 수 없습니다", prevRing, kernel))
 	}

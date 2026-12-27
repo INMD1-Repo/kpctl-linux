@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"debug/elf"
 	"encoding/binary"
+	"strings"
 )
 
 // Options는 시험 모듈에 넣을 메타데이터, 패치 객체 목록과 재배치 구성을 지정합니다.
@@ -16,7 +17,13 @@ type Options struct {
 	ListedObject  string // declared patch object; default rxrpc
 	Kpatch        bool
 	Ftrace        string // __mcount_loc or __patchable_function_entries
+	LivepatchName string // .klp.sym.<object>.<name>,<sympos>
 	LivepatchSize uint64
+}
+
+// Modinfo는 시험 모듈에 대상 커널과 모듈명을 기록합니다.
+func Modinfo(name, kernel string) string {
+	return "name=" + name + "\x00livepatch=Y\x00vermagic=" + kernel + " SMP modversions\x00"
 }
 
 type section struct {
@@ -48,8 +55,19 @@ func Module(opts Options) []byte {
 	}
 	if opts.Modinfo != "" {
 		add(".modinfo", elf.SHT_PROGBITS, elf.SHF_ALLOC, []byte(opts.Modinfo))
+		module := make([]byte, 80)
+		for _, entry := range strings.Split(opts.Modinfo, "\x00") {
+			if name, ok := strings.CutPrefix(entry, "name="); ok {
+				copy(module[24:], name)
+				break
+			}
+		}
+		add(".gnu.linkonce.this_module", elf.SHT_PROGBITS, elf.SHF_ALLOC|elf.SHF_WRITE, module)
 	}
-	strtab := add(".strtab", elf.SHT_STRTAB, 0, []byte("\x00.klp.sym.rxrpc.original,0\x00"))
+	if opts.LivepatchName == "" {
+		opts.LivepatchName = ".klp.sym.rxrpc.original,0"
+	}
+	strtab := add(".strtab", elf.SHT_STRTAB, 0, []byte("\x00"+opts.LivepatchName+"\x00"))
 	symtab := add(".symtab", elf.SHT_SYMTAB, 0, nil)
 	text := add(".text", elf.SHT_PROGBITS, elf.SHF_ALLOC|elf.SHF_EXECINSTR, make([]byte, 16))
 	stringsName, objectsName := ".rodata", ".init.klp_objects"

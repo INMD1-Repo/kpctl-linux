@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -116,11 +117,17 @@ func (a *Agent) clearBootChoice() error {
 // expireBootChoice는 통신 장애가 있어도 만료된 GRUB 선택이 남지 않도록 네트워크 요청 전에 정리합니다.
 func (a *Agent) expireBootChoice() error {
 	p := a.st.PendingReboot
-	if p != nil && !time.Now().Before(p.ExpiresAt) {
+	if p == nil {
+		return nil
+	}
+	boot := a.bootID()
+	// 부팅이 바뀌었으면 컨트롤러 연결·건강 확인 전에도 잔여 next_entry를 지웁니다.
+	changed := boot != "" && boot != p.FromBootID
+	if (changed && a.st.BootChoiceArmed) || (!changed && !time.Now().Before(p.ExpiresAt)) {
 		if err := a.clearBootChoice(); err != nil {
 			return err
 		}
-		if a.bootID() == p.FromBootID || a.bootID() == "" {
+		if boot != "" && boot == p.FromBootID {
 			a.st.PendingReboot = nil
 		}
 		return a.saveState()
@@ -135,42 +142,56 @@ func (a *Agent) reconcileBootChoice(resp model.ReportResponse) error {
 		return nil
 	}
 	result := resp.RebootResult
-	if a.bootID() != p.FromBootID {
+	boot := a.bootID()
+	if boot == "" {
+		return fmt.Errorf("부팅 ID 미확인으로 기본값 변경을 보류합니다")
+	}
+	if boot != p.FromBootID {
 		if result == nil || result.ID != p.ID {
+			a.bootHealthKey = ""
 			return nil
 		}
 		if result.Status == "booted" && p.Target.MatchesBoot(model.HostStatus{Kernel: a.kernelRelease(), KernelSignature: a.kernelSignature(), Distribution: a.distribution, IdentityError: a.identityError}) {
-			stage, err := os.OpenFile(a.cfg.KernelPrepareLock, os.O_CREATE|os.O_RDWR, 0600)
+			if result.BootID != boot || result.FromBootID != p.FromBootID || result.TargetID != p.Target.ID {
+				return fmt.Errorf("컨트롤러가 확인한 부팅 ID 또는 승인 대상이 다릅니다")
+			}
+			if err := a.checkBootHealth(resp.Desired); err != nil {
+				a.bootHealthKey = ""
+				return err
+			}
+			key := fmt.Sprintf("%d/%s/%s", p.ID, boot, resp.Desired.SHA256)
+			if a.bootHealthKey != key {
+				a.bootHealthKey, a.bootHealthySince = key, time.Now()
+				return nil
+			}
+			if time.Since(a.bootHealthySince) < time.Minute {
+				return nil
+			}
+			stage, err := a.lockBootTarget()
 			if err != nil {
 				return err
 			}
 			defer stage.Close()
-			if err := syscall.Flock(int(stage.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-				return fmt.Errorf("디스크 커널 준비 중에는 기본 부팅 확정을 보류합니다: %w", err)
-			}
 			if err := a.verifyBootFiles(p.Target); err != nil {
 				return err
 			}
 			if err := a.clearBootChoice(); err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			if err := exec.CommandContext(ctx, a.cfg.GrubSetDefaultBin, "--boot-directory="+a.cfg.BootDir, p.Target.Entry).Run(); err != nil {
-				return err
+			if saved, err := a.grubField("saved_entry"); err != nil || (saved != p.Target.FallbackEntry && saved != p.Target.Entry) {
+				return fmt.Errorf("GRUB 기본 항목이 승인 후 바뀌었습니다")
 			}
-			if saved, err := a.grubField("saved_entry"); err != nil || saved != p.Target.Entry {
-				return fmt.Errorf("새 커널 기본 부팅 확정 실패")
-			}
-			if err := a.retireBootTarget(p.Target); err != nil {
-				return err
-			}
-			a.st.BootConfirmedID = p.ID
+			return a.commitBootDefault(p)
 		} else if err := a.clearBootChoice(); err != nil {
 			return err
 		}
 		a.st.PendingReboot = nil
-		return a.saveState()
+		if err := a.saveState(); err != nil {
+			a.st.PendingReboot = p
+			a.st.BootConfirmedID = 0
+			return err
+		}
+		return nil
 	}
 	active := resp.Reboot != nil && resp.Reboot.ID == p.ID && time.Now().Before(resp.Reboot.ExpiresAt)
 	if !active {
@@ -213,7 +234,12 @@ func (a *Agent) retireBootTarget(confirmed model.BootTarget) error {
 	if err := os.Remove(a.cfg.BootTargetPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return nil
+	dir, err := os.Open(filepath.Dir(a.cfg.BootTargetPath))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func (a *Agent) grubEnv() (string, error) { return a.grubField("next_entry") }
@@ -230,4 +256,37 @@ func (a *Agent) grubField(field string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+// checkBootHealth는 첫 보고만으로 새 커널을 고정하지 않도록 로컬 상태와 목표를 대조합니다.
+func (a *Agent) checkBootHealth(d model.DesiredPatch) error {
+	if a.lastErr != "" || a.st.RebootError != "" || a.identityError != "" || !a.st.FailedAt.IsZero() {
+		return fmt.Errorf("새 부팅에서 에이전트 오류가 남아 있습니다")
+	}
+	// 커널의 MCE, bad page, Oops/BUG, soft lockup. 라이브패치 자체의 taint는 허용합니다.
+	taint, err := strconv.ParseUint(readTrim(a.cfg.TaintedPath), 10, 64)
+	if err != nil || taint&(1<<4|1<<5|1<<7|1<<14) != 0 {
+		return fmt.Errorf("새 커널 taint 상태가 위험하거나 읽을 수 없습니다")
+	}
+	if _, err := os.Stat(a.cfg.LivepatchSysfs); err != nil {
+		return fmt.Errorf("새 커널의 라이브패치 상태 확인 실패: %w", err)
+	}
+	if err := a.checkCanLoad(""); err != nil {
+		return err
+	}
+	if d.Blocked && (a.distribution == nil || d.Version != 0 || d.Track != a.distribution.Track()) {
+		return fmt.Errorf("새 커널의 목표 패치가 배포 제외 상태입니다")
+	}
+	if d.Version != 0 {
+		if !a.acceptsDesired(d) || !model.ValidModuleName(d.ModuleName) || d.SHA256 == "" {
+			return fmt.Errorf("새 커널의 목표 모듈 식별 실패")
+		}
+		if action, _ := a.planPatchAction(d); action != patchUpToDate {
+			return fmt.Errorf("새 커널의 목표 라이브패치 적용이 끝나지 않았습니다")
+		}
+		if _, pending := a.st.LoadAttempts[d.SHA256]; pending {
+			return fmt.Errorf("새 커널의 목표 라이브패치 안정성 확인 중")
+		}
+	}
+	return nil
 }

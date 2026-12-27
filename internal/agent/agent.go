@@ -17,6 +17,11 @@ import (
 
 // Agent는 호스트의 등록 정보와 로컬 패치 상태를 관리하고 컨트롤러의 요청을 조정합니다.
 type Agent struct {
+	bootHealthySince time.Time
+	bootHealthKey    string
+	bootWarning      string
+	observingSHA     string
+	observingSince   time.Time
 	virtOnce         sync.Once
 	virt             string
 	imageCheck       KernelImageCheck
@@ -43,6 +48,9 @@ func New(cfg *Config) (*Agent, error) {
 	a := &Agent{cfg: cfg, c: c}
 	if err := a.loadState(); err != nil {
 		return nil, fmt.Errorf("상태 파일 읽기 실패: %w", err)
+	}
+	if err := a.recoverBootCommit(); err != nil {
+		return nil, err
 	}
 	c.SetToken(a.st.HostToken)
 	if err := a.refreshIdentity(true); err != nil {
@@ -130,19 +138,30 @@ func (a *Agent) RunOnce() error {
 }
 
 // cycle는 호스트 상태를 보고한 뒤 응답에 따라 서명·패치·부팅 상태를 조정합니다.
-func (a *Agent) cycle(allowPrepare bool) error {
+func (a *Agent) cycle(allowPrepare bool) (cycleErr error) {
+	defer func() {
+		if cycleErr != nil {
+			a.bootHealthKey = ""
+		}
+	}()
+	if err := a.recoverBootCommit(); err != nil {
+		return err
+	}
 	if err := a.refreshIdentity(false); err != nil {
 		return err
 	}
 	blocked := a.identityError != "" || a.distribution.BuildBlock() != ""
 	if !blocked {
+		if err := a.observePatch(time.Now()); err != nil {
+			return fmt.Errorf("적재 확인 기록 저장 실패: %w", err)
+		}
 		a.pollKernelPrepare()
 	} else if a.prepareCancel != nil {
 		a.prepareCancel()
 	}
 	if !blocked || a.st.PendingReboot != nil {
 		if err := a.expireBootChoice(); err != nil {
-			a.lastErr = err.Error()
+			a.bootWarning = err.Error()
 			return err
 		}
 	}
@@ -185,14 +204,17 @@ func (a *Agent) cycle(allowPrepare bool) error {
 		}
 	}
 	if importRequested {
+		a.bootHealthKey = ""
 		return nil
 	}
 
+	// 새 커널의 목표를 먼저 적용합니다. 기본 부팅 확정 전에 실패·정체를 확인해야 합니다.
+	changed := a.apply(resp.Desired)
+	a.bootWarning = ""
 	if err := a.reconcileBootChoice(resp); err != nil {
-		a.lastErr = err.Error()
+		a.bootWarning = err.Error()
 		return err
 	}
-	changed := a.apply(resp.Desired)
 	if allowPrepare && a.maybePrepareKernel(resp) {
 		changed = true
 	}

@@ -157,3 +157,30 @@ func TestWrongKernelBootIsNeverSuccess(t *testing.T) {
 		}
 	})
 }
+
+func TestBootResultRejectsUnhealthyNewBoot(t *testing.T) {
+	for _, kind := range []string{"error", "hook", "transition", "healthy"} {
+		t.Run(kind, func(t *testing.T) {
+			s, target := rebootFixture(t)
+			approveReboot(t, s, target)
+			agentRebootAPI(t, s, "/api/agent/reboot/claim", model.RebootClaim{ID: 1, BootID: "boot-before", TargetID: target.ID}, http.StatusOK)
+			report := model.ReportRequest{LastRebootID: 1, Status: model.HostStatus{BootID: "boot-after", Kernel: target.Kernel, KernelSignature: "Ubuntu 6.8.0-86.86-generic 6.8.12"}}
+			switch kind {
+			case "error":
+				report.Status.Error = "unhealthy"
+			case "hook":
+				report.RebootError = "failed"
+			case "transition":
+				report.Status.Loaded = []model.LoadedPatch{{Name: "kpctl_test_v1", Enabled: true, Transition: true}}
+			}
+			agentRebootAPI(t, s, "/api/agent/report", report, http.StatusOK)
+			s.store.View(func(st *State) {
+				h := st.Hosts["node"]
+				r := h.RebootResult
+				if !h.Cordoned || r == nil || (kind == "healthy" && (r.Status != "booted" || r.BootID != "boot-after" || r.TargetID != target.ID)) || (kind != "healthy" && r.Status != "failed") {
+					t.Fatalf("invalid outcome: %+v", r)
+				}
+			})
+		})
+	}
+}

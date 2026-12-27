@@ -138,7 +138,7 @@ func TestRunOnceRequiresRegistrationAndFirstReport(t *testing.T) {
 func TestApplyLatestCumulativeWithoutIntermediateDownloads(t *testing.T) {
 	a, _ := newTestAgent(t)
 	old := previousVersion(t, a)
-	content := klptest.Module(klptest.Options{})
+	content := klptest.Module(klptest.Options{Modinfo: klptest.Modinfo("kpctl_test_v7", testKernel)})
 	var mu sync.Mutex
 	var paths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -172,14 +172,19 @@ func TestApplyLatestCumulativeWithoutIntermediateDownloads(t *testing.T) {
 }
 
 func TestCycleChecksModuleBeforeLoadAndReportsFailure(t *testing.T) {
+	info := klptest.Modinfo("kpctl_test_v2", testKernel)
 	for _, tc := range []struct {
 		name string
 		opts klptest.Options
 		bad  bool
 	}{
-		{"valid", klptest.Options{}, false},
-		{"mcount livepatch reference", klptest.Options{Ftrace: "__mcount_loc"}, true},
-		{"path object", klptest.Options{Object: "net/rxrpc/rxrpc"}, true},
+		{"valid", klptest.Options{Modinfo: info}, false},
+		{"missing identity", klptest.Options{}, true},
+		{"wrong module", klptest.Options{Modinfo: klptest.Modinfo("kpctl_wrong", testKernel)}, true},
+		{"wrong ABI", klptest.Options{Modinfo: klptest.Modinfo("kpctl_test_v2", "7.0.0-48-generic")}, true},
+		{"not a livepatch", klptest.Options{Modinfo: strings.Replace(info, "livepatch=Y", "livepatch=N", 1)}, true},
+		{"mcount livepatch reference", klptest.Options{Modinfo: info, Ftrace: "__mcount_loc"}, true},
+		{"path object", klptest.Options{Modinfo: info, Object: "net/rxrpc/rxrpc"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, root := newTestAgent(t)
@@ -286,6 +291,8 @@ func newTestAgent(t *testing.T) (*Agent, string) {
 		}
 	}
 	writeTestFile(t, cfg.DistroReleasePath, "ID=ubuntu\n")
+	cfg.BootIDPath = filepath.Join(root, "proc/boot-id")
+	writeTestFile(t, cfg.BootIDPath, "test-boot")
 	writeTestFile(t, cfg.OSReleasePath, testKernel)
 	a, err := New(cfg)
 	if err != nil {

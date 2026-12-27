@@ -190,6 +190,14 @@ func TestSigningBlockedHostDoesNotPreventHealthyHostPromotion(t *testing.T) {
 	if problems := s.promoteProblems(st, testKernel, 1, j.Version, time.Now().Add(-48*time.Hour), 2); len(problems) != 0 {
 		t.Fatalf("서명 자격으로 제외된 호스트가 건강한 호스트의 승급을 막음: %v", problems)
 	}
+	delete(st.Hosts, "healthy")
+	since := time.Now().Add(-48 * time.Hour)
+	if len(s.promoteProblems(st, testKernel, 1, j.Version, since, 2)) == 0 {
+		t.Fatal("전원 제외 상태로 다음 링 승급 허용")
+	}
+	if problems := s.promoteProblems(st, testKernel, 1, j.Version, since, 1); len(problems) != 0 {
+		t.Fatalf("서명 사본 복구를 위한 같은 링의 승인 차단: %v", problems)
+	}
 }
 
 func TestSigningEnrollmentRecoveryImmediatelyReceivesCurrentTarget(t *testing.T) {

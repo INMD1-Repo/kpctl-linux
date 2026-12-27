@@ -56,6 +56,12 @@ func (a *Agent) maybeReboot(approval *model.RebootApproval) {
 	if approval == nil || approval.ID <= a.st.LastRebootID {
 		return
 	}
+	if p, ok := a.st.BootPatches[a.st.Kernel]; ok {
+		if attempt, pending := a.st.LoadAttempts[p.SHA256]; pending && attempt.BootID == a.bootID() {
+			log.Print("이전 커널의 복구용 라이브패치 관찰이 끝날 때까지 재부팅 승인을 보류합니다")
+			return
+		}
+	}
 	if a.prepareDone != nil {
 		log.Print("커널 준비 작업이 끝난 뒤 재부팅 승인을 확인합니다")
 		return
@@ -115,7 +121,9 @@ func (a *Agent) maybeReboot(approval *model.RebootApproval) {
 // recordRebootError는 재부팅을 중단한 이유를 다음 호스트 보고까지 보관합니다.
 func (a *Agent) recordRebootError(err error) {
 	a.st.RebootError = err.Error()
-	_ = a.saveState()
+	if saveErr := a.saveState(); saveErr != nil {
+		log.Printf("재부팅 오류 저장 실패: %v", saveErr)
+	}
 	log.Printf("재부팅 실행 거부: %v", err)
 }
 
@@ -136,7 +144,12 @@ func (a *Agent) rebootApprovedTarget(approval *model.RebootApproval) {
 	}
 	// No legacy ID-only requests are executed. Claim again immediately before
 	// changing GRUB, so cancellation, expiry and drain changes are authoritative.
-	if err := a.c.Do("POST", "/api/agent/reboot/claim", model.RebootClaim{ID: approval.ID, BootID: a.bootID(), TargetID: target.ID}, nil); err != nil {
+	if !a.matchesJumpDevices(approval) {
+		a.recordRebootError(fmt.Errorf("자동 점프 승인 당시 PCI 장치 구성을 확인하지 못했습니다"))
+		return
+	}
+	claim := model.RebootClaim{ID: approval.ID, BootID: a.bootID(), TargetID: target.ID, PCIDigest: approval.PCIDigest}
+	if err := a.c.Do("POST", "/api/agent/reboot/claim", claim, nil); err != nil {
 		a.recordRebootError(fmt.Errorf("관리자 재부팅 승인 재확인 실패: %w", err))
 		return
 	}
@@ -148,25 +161,28 @@ func (a *Agent) rebootApprovedTarget(approval *model.RebootApproval) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	out, err := exec.CommandContext(ctx, a.cfg.GrubRebootBin, "--boot-directory="+a.cfg.BootDir, target.Entry).CombinedOutput()
 	cancel()
-	cleanup := func() {
-		if next, e := a.grubEnv(); e == nil && next == target.Entry {
-			_ = exec.Command(a.cfg.GrubEditenvBin, a.cfg.GrubEnv, "unset", "next_entry").Run()
+	abort := func(cause error) {
+		if err := a.clearBootChoice(); err != nil {
+			cause = fmt.Errorf("%w (GRUB 다음 부팅 정리 실패: %w)", cause, err)
 		}
+		a.recordRebootError(cause)
 	}
 	if err != nil {
-		cleanup()
-		a.recordRebootError(fmt.Errorf("승인 커널 부팅 선택 실패: %w: %s", err, strings.TrimSpace(string(out))))
+		abort(fmt.Errorf("승인 커널 부팅 선택 실패: %w: %s", err, strings.TrimSpace(string(out))))
 		return
 	}
 	if next, e := a.grubEnv(); e != nil || next != target.Entry {
-		cleanup()
-		a.recordRebootError(fmt.Errorf("승인 커널의 GRUB 다음 부팅 선택을 확인하지 못했습니다"))
+		abort(fmt.Errorf("승인 커널의 GRUB 다음 부팅 선택을 확인하지 못했습니다"))
 		return
 	}
 	// Check again after the controller round trip. A changed target never boots.
 	if latest, _ := a.bootTarget(); latest == nil || *latest != *target || !time.Now().Before(approval.ExpiresAt) {
-		cleanup()
-		a.recordRebootError(fmt.Errorf("승인 이후 디스크 커널이 바뀌었거나 승인이 만료됐습니다"))
+		abort(fmt.Errorf("승인 이후 디스크 커널이 바뀌었거나 승인이 만료됐습니다"))
+		return
+	}
+	// claim과 GRUB 작업 사이에 새 VM이나 VFIO 바인딩이 생길 수 있습니다.
+	if count := a.localVMCount(); count == nil || *count != 0 || !a.matchesJumpDevices(approval) || !time.Now().Before(approval.ExpiresAt) {
+		abort(fmt.Errorf("재부팅 직전 VM·PCI 장치 또는 승인 유효성을 확인하지 못했습니다"))
 		return
 	}
 	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
@@ -174,7 +190,6 @@ func (a *Agent) rebootApprovedTarget(approval *model.RebootApproval) {
 	cmd := exec.CommandContext(ctx, "/bin/sh", a.cfg.RebootHook)
 	cmd.Env = append(os.Environ(), "KPCTL_REBOOT_ID="+strconv.Itoa(approval.ID), "KPCTL_REBOOT_APPROVED=1", "KPCTL_TARGET_KERNEL="+target.Kernel, "KPCTL_TARGET_ID="+target.ID)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		cleanup()
-		a.recordRebootError(fmt.Errorf("재부팅 훅 실패: %w: %s", err, strings.TrimSpace(string(out))))
+		abort(fmt.Errorf("재부팅 훅 실패: %w: %s", err, strings.TrimSpace(string(out))))
 	}
 }

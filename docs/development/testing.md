@@ -20,7 +20,8 @@ make test-web
 | 문서 | [docscheck](../../internal/docscheck/) | `ParseConfig` 예제, CLI AST, 상대 링크·앵커, 코드 지도 |
 
 - 위 자동 시험은 실제 커널·펌웨어 실행을 대체하지 않습니다.
-- `test/`는 Git에서 제외된 로컬 시험 자료입니다. 전체 `make test`에는 이 디렉터리의 가짜 도구와 E2E 스크립트가 필요합니다.
+- Go 시험과 `make test`에 필요한 [가짜 도구](../../test/fake/)와 [E2E 스크립트](../../test/e2e.sh)는 저장소에 포함합니다. `test/`의 추가 Python 시험은 각 작업 환경에 따라 존재 여부가 다릅니다.
+- [실물 카나리 절차](../review/claude-codex-architecture-review.md#canary)는 모듈·장치·업무 검증을 분리합니다. [관찰 스크립트](../../deploy/kpctl-cve-check.py)는 모듈을 적재하거나 호스트를 재부팅하지 않습니다.
 
 ## Debian 커밋 수집 회귀 시험
 

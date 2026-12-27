@@ -23,7 +23,7 @@ func (st *State) findHost(id string) (*model.Host, error) {
 	return h, nil
 }
 
-// POST /api/hosts/{id} — 링, 재부팅 정책, 웹 콘솔 주소 변경
+// POST /api/hosts/{id} — 링, 재부팅 정책, PCI 장치 용도, 웹 콘솔 주소 변경
 func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who string) {
 	s.rebootMu.Lock()
 	defer s.rebootMu.Unlock()
@@ -45,12 +45,27 @@ func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who st
 		return
 	}
 	var name string
-	err := s.store.Update(func(st *State) error {
+	err := s.store.UpdateAtomic(func(st *State) error {
 		h, err := st.findHost(id)
 		if err != nil {
 			return err
 		}
 		name = h.Hostname
+		if req.DeviceRoles != nil {
+			if !h.Status.PCIScanOK || h.RebootApproval != nil || h.RebootRequestID != 0 {
+				return fail(http.StatusConflict, "PCI 장치 확인과 진행 중인 재부팅 승인이 끝난 뒤 변경하세요")
+			}
+			known := make(map[string]bool, len(h.Status.PCIDevices))
+			for _, d := range h.Status.PCIDevices {
+				known[d.Address] = true
+			}
+			for address, role := range req.DeviceRoles {
+				if !known[address] || (role != "host" && role != "passthrough" && role != "rdma") {
+					return fail(http.StatusBadRequest, "현재 PCI 주소와 host, passthrough, rdma 중 하나를 지정하세요")
+				}
+			}
+			h.DeviceRoles = req.DeviceRoles
+		}
 		if req.ConsoleURL != nil {
 			h.ConsoleURL = *req.ConsoleURL
 		}
@@ -70,6 +85,9 @@ func (s *Server) handleHostUpdate(w http.ResponseWriter, r *http.Request, who st
 		return
 	}
 	s.audit(who, "호스트 %s(%s) 설정 변경 ring=%v policy=%v console_url_changed=%t", name, id, deref(req.Ring), derefS(req.RebootPolicy), req.ConsoleURL != nil)
+	if req.DeviceRoles != nil {
+		s.audit(who, "호스트 %s(%s) PCI 장치 용도 변경 %v", name, id, req.DeviceRoles)
+	}
 	writeOK(w)
 }
 

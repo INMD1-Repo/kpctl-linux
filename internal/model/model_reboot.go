@@ -21,6 +21,7 @@ type BootTarget struct {
 
 // RebootApproval은 출발 부팅과 승인된 목표를 만료 시각에 연결합니다.
 type RebootApproval struct {
+	PCIDigest    string     `json:"pci_digest,omitempty"` // 자동 승인 당시 장치 목록·바인딩
 	ID           int        `json:"id"`
 	Target       BootTarget `json:"target"`
 	FromBootID   string     `json:"from_boot_id"`
@@ -33,6 +34,7 @@ type RebootApproval struct {
 
 // RebootResult는 승인된 재부팅의 최종 상태와 실제 대상 정보를 기록합니다.
 type RebootResult struct {
+	BootID               string    `json:"boot_id,omitempty"` // 실제로 확인한 새 부팅. 같은 ABI로 다시 부팅한 경우와 구별합니다.
 	ID                   int       `json:"id"`
 	TargetKernel         string    `json:"target_kernel"`
 	TargetPackageVersion string    `json:"target_package_version,omitempty"`
@@ -51,7 +53,8 @@ type RebootRequest struct {
 
 // RebootClaim은 에이전트가 실행할 재부팅 승인을 현재 부팅 ID 및 대상과 연결합니다.
 type RebootClaim struct {
-	ID       int    `json:"id"`
-	BootID   string `json:"boot_id"`
-	TargetID string `json:"target_id"`
+	PCIDigest string `json:"pci_digest,omitempty"`
+	ID        int    `json:"id"`
+	BootID    string `json:"boot_id"`
+	TargetID  string `json:"target_id"`
 }

@@ -139,6 +139,9 @@ export function createDemoStore({ testVMEnabled = true, signingMode = 'always' }
       else if (s.jobs.some(job => job.kernel === track.kernel && job.prerelease && job.status === 'built')) s.auto.notes[track.kernel] = ['출시 전 작업은 관리자의 명시적 승인과 VM 시험 필요'];
     }
     for (const host of s.hosts) {
+      host.drain_profile = host.status.pci_scan_ok && host.status.pci_devices?.length &&
+        host.status.pci_devices.every(d => host.device_roles[d.address] === 'host' && !d.vfio && !d.rdma &&
+          d.class.startsWith('0x0200') && d.driver && d.interfaces.length) ? 'migratable' : 'drain-only';
       if (host.id !== 'demo-offline') reportMOK(host);
       const track = s.tracks.find(item => item.kernel === host.status.kernel);
       let version = target(track, host.ring);
@@ -249,10 +252,17 @@ export function createDemoStore({ testVMEnabled = true, signingMode = 'always' }
       if (method === 'DELETE' && !parts[3]) { s.hosts = s.hosts.filter(h => h !== host); record(`${host.hostname} 가상 등록 삭제`); return ok({ message: '가상 등록 삭제 완료' }); }
       if (method === 'POST') {
         if (!parts[3]) {
-          if (body.ring === undefined && body.console_url === undefined) return fail(400, '변경할 가상 호스트 설정이 없습니다.');
+          if (body.ring === undefined && body.console_url === undefined && body.device_roles === undefined) return fail(400, '변경할 가상 호스트 설정이 없습니다.');
           if (body.ring !== undefined && !s.rings.includes(body.ring)) return fail(400, '지원하지 않는 가상 링입니다.');
           if (body.console_url !== undefined && body.console_url !== '' && !validConsoleURL(body.console_url))
             return fail(400, '인증 정보가 없는 HTTPS 웹 콘솔 주소를 입력하세요.');
+          if (body.device_roles !== undefined) {
+            if (host.reboot_approval || !host.status.pci_scan_ok) return fail(409, '장치 보고와 재부팅 승인을 확인하세요.');
+            if (!body.device_roles || typeof body.device_roles !== 'object' || Array.isArray(body.device_roles) ||
+              Object.entries(body.device_roles).some(([address, role]) => !host.status.pci_devices.some(d => d.address === address) ||
+                !['host', 'passthrough', 'rdma'].includes(role))) return fail(400, 'PCI 주소와 장치 용도를 확인하세요.');
+            host.device_roles = structuredClone(body.device_roles);
+          }
           if (body.ring !== undefined) host.ring = body.ring;
           if (body.console_url !== undefined) host.console_url = body.console_url;
         }

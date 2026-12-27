@@ -79,6 +79,9 @@ func validateAgentInfo(i *model.AgentInfo, kernel string) error {
 // either section, and reject conflicting copies before using status for rollout.
 func validateReportInfo(req *model.ReportRequest) error {
 	i, st := req.Info, &req.Status
+	if !model.ValidPCIDevices(st.PCIDevices) {
+		return fail(http.StatusBadRequest, "PCI 장치 식별자·드라이버·인터페이스를 확인하세요")
+	}
 	if i == nil {
 		return nil
 	}

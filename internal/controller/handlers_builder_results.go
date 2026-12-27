@@ -99,6 +99,16 @@ func (s *Server) applyBuildResult(st *State, job *model.Job, res *model.BuildRes
 		res.Success = false
 		res.Error = "공식 배포판 서명 패키지·Git revision·대상 모듈 일치 증거 필요"
 	}
+	// 원본과 서명 사본 경로가 커널·모듈명으로 결정되므로 다른 작업의 이름은 재사용할 수 없습니다.
+	if res.Success && res.ModuleName != "" {
+		for _, other := range st.Jobs {
+			if other.ID != job.ID && other.Kernel == job.Kernel && other.ModuleName == res.ModuleName {
+				res.Success = false
+				res.Error = fmt.Sprintf("모듈 이름 %q은 작업 %d에서 이미 사용했습니다", res.ModuleName, other.ID)
+				break
+			}
+		}
+	}
 	if res.Success {
 		checksum, moduleErr := s.saveArtifact(job.Kernel, res.ModuleName, res.ModuleBase64)
 		if moduleErr == nil {
@@ -145,10 +155,12 @@ func (s *Server) saveArtifact(kernel, module, b64 string) (string, error) {
 	// 방금 쓴 바이트가 이미 메모리에 있으므로 디스크에서 다시 읽지 않고 해시합니다.
 	sum := sha256.Sum256(data)
 	checksum := hex.EncodeToString(sum[:])
+	abi := kernel
 	if k, ok := model.DistributionTrack(kernel); ok {
-		if err := klpcheck.CheckTarget(tmp, k.ABI, module); err != nil {
-			return "", err
-		}
+		abi = k.ABI
+	}
+	if err := klpcheck.CheckTarget(tmp, abi, module); err != nil {
+		return "", err
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return "", fmt.Errorf("모듈 저장 실패: %w", err)

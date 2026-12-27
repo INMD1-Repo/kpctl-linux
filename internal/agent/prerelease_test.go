@@ -17,7 +17,7 @@ import (
 func TestPrereleaseVersionAppliesAndSurvivesRestartWithoutRollback(t *testing.T) {
 	a, _ := newTestAgent(t)
 	old := previousVersion(t, a)
-	content := klptest.Module(klptest.Options{})
+	content := klptest.Module(klptest.Options{Modinfo: klptest.Modinfo("kpctl_test_pre1", testKernel)})
 	reports := make(chan model.ReportRequest, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/agent/report" {

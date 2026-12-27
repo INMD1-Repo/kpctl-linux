@@ -171,6 +171,10 @@ func (s *Server) handleRebootClaim(w http.ResponseWriter, r *http.Request, id st
 		if err := rebootProblem(h, time.Now()); err != nil {
 			return fail(http.StatusConflict, "%v", err)
 		}
+		if a.ApprovedBy == model.AutoJumpApprover && (!s.cfg.AutoPrepareKernel || !s.autoJumpKernelHost(id) ||
+			st.AutoPaused || h.DeviceProfile() != model.Migratable || a.PCIDigest != model.PCIDigest(h.Status.PCIDevices) || req.PCIDigest != a.PCIDigest) {
+			return fail(http.StatusConflict, "자동 점프 조건 또는 PCI 장치 구성이 변경됐습니다")
+		}
 		if !s.validRebootTarget(h) || req.BootID != a.FromBootID || h.Status.BootID != a.FromBootID || h.Status.Kernel != a.FromKernel || req.TargetID != a.Target.ID || h.Status.BootTarget == nil || *h.Status.BootTarget != a.Target {
 			return fail(http.StatusConflict, "승인한 부팅·커널 정보와 다릅니다")
 		}
@@ -196,10 +200,14 @@ func reconcileReboot(h *model.Host, req model.ReportRequest) {
 		return
 	}
 	if req.Status.BootID != "" && req.Status.BootID != a.FromBootID {
-		if a.DispatchedAt != nil && req.LastRebootID == a.ID && a.Target.MatchesBoot(req.Status) {
-			finishReboot(h, "booted", "관리자 승인 대상 커널로 실제 부팅 확인")
-		} else {
+		switch {
+		case a.DispatchedAt == nil || req.LastRebootID != a.ID || !a.Target.MatchesBoot(req.Status):
 			finishReboot(h, "failed", "부팅은 바뀌었으나 승인 대상 커널·실행 기록이 일치하지 않습니다")
+		case req.RebootError != "" || req.Status.Error != "" || hostTransitioning(h):
+			finishReboot(h, "failed", "새 부팅에서 오류 또는 미완료 전환이 보고되어 기본값 승격을 거부했습니다")
+		default:
+			finishReboot(h, "booted", "승인한 커널 부팅 확인 · 기본값 확정은 에이전트에서 별도 확인")
+			h.RebootResult.BootID = req.Status.BootID
 		}
 		return
 	}

@@ -20,6 +20,9 @@ func kernelJumpFixture(t *testing.T) (*Server, model.BootTarget) {
 	s.cfg.AutoPrepareKernel = true
 	s.cfg.AutoJumpKernelHosts = []string{"node"}
 	if err := s.store.Update(func(st *State) error {
+		st.Hosts["node"].Status.PCIScanOK = true
+		st.Hosts["node"].Status.PCIDevices = []model.PCIDevice{{Address: "0000:01:00.0", Class: "0x020000", Driver: "ixgbe", Interfaces: []string{"eno1"}}}
+		st.Hosts["node"].DeviceRoles = map[string]string{"0000:01:00.0": "host"}
 		st.Hosts["node"].Status.KernelPrepare = &model.KernelPrepareStatus{Kernel: testKernel, State: "prepared", AttemptedAt: time.Now()}
 		st.upstream(testKernel).Outside = "최근 3개 ABI 밖"
 		st.upstream(testKernel).LatestTag = "Ubuntu-" + target.PackageVersion
@@ -116,7 +119,7 @@ func TestAutoKernelJumpCreatesExistingScopedApprovalAndClaimsOnce(t *testing.T) 
 			t.Fatalf("repeated report replaced pending approval: %+v", got)
 		}
 	}
-	claim := model.RebootClaim{ID: a.ID, BootID: a.FromBootID, TargetID: a.Target.ID}
+	claim := model.RebootClaim{ID: a.ID, BootID: a.FromBootID, TargetID: a.Target.ID, PCIDigest: a.PCIDigest}
 	agentRebootAPI(t, s, "/api/agent/reboot/claim", claim, http.StatusOK)
 	agentRebootAPI(t, s, "/api/agent/reboot/claim", claim, http.StatusConflict)
 	s.store.View(func(st *State) {
@@ -242,12 +245,12 @@ func TestAutoKernelJumpRefreshesOnlyExactPreparedTargetForNewerOfficialPackage(t
 }
 
 func TestAutoKernelJumpWaitsForOtherHostBootConfirmation(t *testing.T) {
-	for _, state := range []string{"unknown", "failed", "expired", "cancelled", "unconfirmed", "next target prepared", "stale", "error", "same boot", "wrong kernel", "wrong package", "ready", "manual recovery"} {
+	for _, state := range []string{"unknown", "failed", "expired", "cancelled", "unconfirmed", "next target prepared", "stale", "error", "same boot", "later boot", "wrong kernel", "wrong package", "ready", "manual recovery"} {
 		t.Run(state, func(t *testing.T) {
 			s, target := kernelJumpFixture(t)
 			if err := s.store.Update(func(st *State) error {
 				last := &model.RebootApproval{ID: 2, FromBootID: "other-before", Target: target}
-				other := &model.Host{ID: "other", AutoKernelJump: last, LastSeen: time.Now(), RebootResult: &model.RebootResult{ID: 2, Status: "booted", FromBootID: "other-before", TargetKernel: target.Kernel, TargetPackageVersion: target.PackageVersion}, Status: model.HostStatus{Kernel: target.Kernel, KernelSignature: "Ubuntu " + target.PackageVersion + "-generic 6.8.12", BootID: "other-after", BootConfirmedID: 2}}
+				other := &model.Host{ID: "other", AutoKernelJump: last, LastSeen: time.Now(), RebootResult: &model.RebootResult{ID: 2, Status: "booted", BootID: "other-after", FromBootID: "other-before", TargetKernel: target.Kernel, TargetPackageVersion: target.PackageVersion}, Status: model.HostStatus{Kernel: target.Kernel, KernelSignature: "Ubuntu " + target.PackageVersion + "-generic 6.8.12", BootID: "other-after", BootConfirmedID: 2}}
 				switch state {
 				case "unknown":
 					other.RebootResult = nil
@@ -268,6 +271,8 @@ func TestAutoKernelJumpWaitsForOtherHostBootConfirmation(t *testing.T) {
 					other.LastSeen = time.Now().Add(-3 * time.Minute)
 				case "error":
 					other.Status.Error = "default boot confirmation failed"
+				case "later boot":
+					other.Status.BootID = "other-later"
 				case "same boot":
 					other.Status.BootID = "other-before"
 				case "wrong kernel":
@@ -308,7 +313,7 @@ func TestConfirmedHostsWithNextTargetsJumpOneAtATime(t *testing.T) {
 			copy.Status.KernelPrepare = &model.KernelPrepareStatus{Kernel: previousTarget.Kernel, State: "prepared"}
 			copy.Status.BootTarget = &nextTarget
 			copy.AutoKernelJump = &model.RebootApproval{ID: i + 1, FromBootID: id + "-before", Target: previousTarget}
-			copy.RebootResult = &model.RebootResult{ID: i + 1, Status: "booted", FromBootID: id + "-before", TargetKernel: previousTarget.Kernel, TargetPackageVersion: previousTarget.PackageVersion}
+			copy.RebootResult = &model.RebootResult{ID: i + 1, Status: "booted", BootID: copy.Status.BootID, FromBootID: id + "-before", TargetKernel: previousTarget.Kernel, TargetPackageVersion: previousTarget.PackageVersion}
 			st.Hosts[id] = &copy
 		}
 		st.NextRebootID = 2
@@ -504,5 +509,24 @@ func TestNativeJumpFromMissingBaseToVerifiedRelease(t *testing.T) {
 				t.Fatal(resp)
 			}
 		})
+	}
+}
+
+func TestAutoJumpStorageFailureDoesNotGrantApproval(t *testing.T) {
+	s, _ := kernelJumpFixture(t)
+	var status model.HostStatus
+	s.store.View(func(st *State) { status = st.Hosts["node"].Status })
+	path := s.store.path
+	s.store.path = filepath.Join(path, "state.json")
+	agentRebootAPI(t, s, "/api/agent/report", model.ReportRequest{Status: status}, http.StatusInternalServerError)
+	s.store.path = path
+	s.store.View(func(st *State) {
+		h := st.Hosts["node"]
+		if h.AutoKernelJump != nil || h.RebootApproval != nil || st.NextRebootID != 0 {
+			t.Fatal("저장 실패한 자동 승인이 메모리에 남았음")
+		}
+	})
+	if resp := kernelJumpReport(t, s, 0, ""); resp.Reboot == nil || resp.Reboot.ID != 1 {
+		t.Fatal("저장 복구 후 첫 승인 실패")
 	}
 }

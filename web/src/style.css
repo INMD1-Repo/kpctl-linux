@@ -1054,6 +1054,15 @@ pre.log {
   font-size: 12.5px;
   white-space: nowrap;
 }
+.device-policy {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  margin-top: 5px;
+}
+.device-roles .set-label {
+  overflow-wrap: anywhere;
+}
 .hosts-table td:last-child .actions {
   flex-direction: column;
   align-items: stretch;
@@ -1064,6 +1073,14 @@ pre.log {
    레이어 밖에 두어 shadcn(Tailwind 유틸리티)과 기존 클래스 스타일보다 우선합니다.
    768px 미만에서는 표(.rtable)를 행마다 카드로 보여 주고, 각 칸 위에 열 이름(data-label)을 붙입니다. */
 @media (max-width: 767px) {
+  .device-roles .set-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .device-roles .set-control,
+  .device-roles select {
+    width: 100%;
+  }
   .rtable {
     border: 0 !important;
     background: transparent !important;

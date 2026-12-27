@@ -35,7 +35,13 @@ export function initialData(scenario = 'mixed') {
     const id = `demo-${i}-${ring}`;
     const host = { id, hostname: `demo-ubuntu${i ? 26 : 24}-${ring}`, ring, last_seen: ago(), cordoned: ring === 2,
       vm_count: ring === 2 ? 0 : 4, reboot_policy: 'drain',
+      device_roles: { '0000:03:00.0': 'host', '0000:04:00.0': i ? 'passthrough' : 'host' },
       status: { kernel, kernel_signature: `Ubuntu ${i ? '7.0.0-28.28' : '6.8.0-136.136'}-generic ${i ? '7.0.0' : '6.8.12'}`, boot_id: `demo-boot-${id}`,
+        pci_scan_ok: true, pci_devices: [
+          { address: '0000:03:00.0', interfaces: ['enp3s0'], driver: 'ixgbe', class: '0x020000' },
+          i ? { address: '0000:04:00.0', interfaces: [], driver: 'vfio-pci', class: '0x020700', vfio: true }
+            : { address: '0000:04:00.0', interfaces: ['enp4s0'], driver: 'ixgbe', class: '0x020000' },
+        ],
         firmware: i === 0 && ring === 2 ? 'bios' : 'uefi', secure_boot: i === 0 && ring === 2 ? 'off' : 'on',
         lockdown: i === 0 && ring === 2 ? 'none' : 'integrity', sig_enforce: 'off',
         signature_required: !(i === 0 && ring === 2), security_warning: '', mok_pending: false, mok_list_empty: !(i === 0 && ring === 2),

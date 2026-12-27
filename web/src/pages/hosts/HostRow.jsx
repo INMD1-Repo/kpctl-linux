@@ -7,6 +7,7 @@ import HostSecurity from "./HostSecurity.jsx";
 import KernelUpdate from "./KernelUpdate.jsx";
 import KernelJump from "./KernelJump.jsx";
 import HostActions from "./HostActions.jsx";
+import DeviceRoles from "./DeviceRoles.jsx";
 
 function HostIdentity({ host, status }) {
   const info = host.info;
@@ -114,6 +115,7 @@ export default function HostRow({ host }) {
               : "드레인 안 함"}
           </span>
           <span className="muted">{ago(host.last_seen, status.now)} 보고</span>
+          <DeviceRoles host={host} />
         </div>
       </td>
       <td>

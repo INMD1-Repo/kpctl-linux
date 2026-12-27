@@ -70,6 +70,73 @@ describe('React 관리자 화면', () => {
     }
   });
 
+  it('여러 NIC의 용도를 따로 편집하고 VFIO 충돌을 표시하며 갱신 주기가 지나도 선택을 유지한다', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const status = statusFixture();
+    const host = status.hosts[0];
+    const first = '0000:01:00.0', second = '0000:02:00.0', third = '0000:03:00.0';
+    host.device_roles = { [first]: 'host', [third]: 'host' };
+    host.drain_profile = 'drain-only';
+    Object.assign(host.status, { pci_scan_ok: true, pci_devices: [
+      { address: first, interfaces: ['eth0'], class: '0x020000', driver: 'ixgbe' },
+      { address: second, interfaces: ['ib0'], class: '0x020700', driver: 'mlx5_core', rdma: true },
+      { address: third, interfaces: [], class: '0x030000', driver: 'vfio-pci', vfio: true },
+    ] });
+    const app = mount({ status });
+    await ready(); await page('호스트');
+    expect(screen.getByText('수동 드레인')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'canary NIC·PCI 설정' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const save = dialog.getByRole('button', { name: '용도 저장' });
+    expect(save.disabled).toBe(true);
+    expect(dialog.getByText('VFIO')).toBeTruthy();
+    expect(dialog.getByText('RDMA')).toBeTruthy();
+    expect(dialog.getByText(/자동 점프가 차단됩니다/)).toBeTruthy();
+    const ib = dialog.getByRole('combobox', { name: 'ib0 ' + second + ' 용도' });
+    expect(ib.value).toBe('');
+    fireEvent.change(ib, { target: { value: 'rdma' } });
+    await act(async () => vi.advanceTimersByTime(20000));
+    expect(ib.value).toBe('rdma');
+    expect(app.calls.filter(c => c.path === '/api/status')).toHaveLength(1);
+    fireEvent.change(dialog.getByRole('combobox', { name: 'PCI 장치 ' + third + ' 용도' }), { target: { value: 'passthrough' } });
+    expect(dialog.queryByText(/자동 점프가 차단됩니다/)).toBeNull();
+    expect(app.mutations()).toHaveLength(0);
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(app.mutations()).toHaveLength(1);
+    expect(app.mutations()[0]).toMatchObject({ path: '/api/hosts/host-1', method: 'POST',
+      body: { device_roles: { [first]: 'host', [second]: 'rdma', [third]: 'passthrough' } } });
+  });
+
+  it('장치 보고가 없는 구형 에이전트는 용도를 수정할 수 없다', async () => {
+    const app = mount(); await ready(); await page('호스트');
+    fireEvent.click(screen.getByRole('button', { name: 'canary NIC·PCI 설정' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText(/PCI 장치 정보를 확인할 수 없습니다/)).toBeTruthy();
+    expect(dialog.queryByRole('button', { name: '용도 저장' })).toBeNull();
+    expect(app.mutations()).toHaveLength(0);
+  });
+
+  it('사라진 PCI 주소는 명시적으로 지우고 저장 거부 시 선택을 보존한다', async () => {
+    const status = statusFixture(), host = status.hosts[0];
+    host.device_roles = { '0000:02:00.0': 'passthrough' };
+    Object.assign(host.status, { pci_scan_ok: true, pci_devices: [
+      { address: '0000:01:00.0', interfaces: ['eth0'], class: '0x020000', driver: 'ixgbe' },
+    ] });
+    const app = mount({ status, route: c => c.method === 'POST' ? response({ error: '승인 진행 중' }, 409) : undefined });
+    await ready(); await page('호스트');
+    fireEvent.click(screen.getByRole('button', { name: 'canary NIC·PCI 설정' }));
+    const dialog = within(screen.getByRole('dialog')), save = dialog.getByRole('button', { name: '용도 저장' });
+    const nic = dialog.getByRole('combobox');
+    fireEvent.change(nic, { target: { value: 'host' } });
+    expect(save.disabled).toBe(true);
+    fireEvent.click(dialog.getByRole('checkbox', { name: /0000:02:00.0/ }));
+    fireEvent.click(save);
+    expect(await dialog.findByRole('alert')).toHaveProperty('textContent', '승인 진행 중');
+    expect(nic.value).toBe('host');
+    expect(app.mutations()[0].body).toEqual({ device_roles: { '0000:01:00.0': 'host' } });
+  });
+
   it('수집 실패 유형을 표시하고 사유가 있어야 커밋별 관리자 제외를 전송한다', async () => {
     const kernel = '6.8.0-136-generic', commit = 'a'.repeat(40);
     const problem = { problem: 'objtool: unexpected klp reloc for new symbol', problem_kind: 'unsupported',

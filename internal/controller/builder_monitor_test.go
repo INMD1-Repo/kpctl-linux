@@ -2,6 +2,7 @@
 package controller
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"kpctl/internal/klpcheck/klptest"
 	"kpctl/internal/model"
 )
 
@@ -142,14 +144,71 @@ func TestOnlyCurrentBuilderAttemptCanFinishJob(t *testing.T) {
 	current := staleSuccess
 	current.JobStartedAt = &replacement.Job.StartedAt
 	current.Log = "completed by replacement"
-	current.ModuleBase64 = base64.StdEncoding.EncodeToString([]byte("replacement module"))
+	raw := klptest.Module(klptest.Options{Modinfo: klptest.Modinfo(module, testKernel)})
+	current.ModuleBase64 = base64.StdEncoding.EncodeToString(raw)
 	postBuildResult(t, s, id, current, http.StatusOK)
 	postBuildResult(t, s, id, staleSuccess, http.StatusOK)
-	if data, err := os.ReadFile(path); err != nil || string(data) != "replacement module" {
+	if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, raw) {
 		t.Fatalf("replacement artifact was lost: %q, %v", data, err)
 	}
 	if log := callAPI(t, s, "GET", fmt.Sprintf("/api/jobs/%d/log", id), "", http.StatusOK); log != current.Log {
 		t.Fatalf("replacement log was lost: %q", log)
+	}
+}
+
+func TestUbuntuUploadRejectsWrongTargetAndReusedName(t *testing.T) {
+	const module = "kpctl_test_v2"
+	info := klptest.Modinfo(module, testKernel)
+	for _, tc := range []struct {
+		name, modinfo, want string
+		reuse               bool
+	}{
+		{"wrong name", klptest.Modinfo("kpctl_other", testKernel), "name mismatch", false},
+		{"wrong ABI", klptest.Modinfo(module, "7.0.0-48-generic"), "vermagic mismatch", false},
+		{"not a livepatch", strings.Replace(info, "livepatch=Y", "livepatch=N", 1), "livepatch mismatch", false},
+		{"duplicate identity", info + "name=" + module + "\x00", "name mismatch", false},
+		{"released name", info, "이미 사용", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newAutoServer(t, AutoRollout{})
+			previous := addBuilt(t, s, "ubuntu")
+			started := time.Now()
+			var id int
+			if err := s.store.Update(func(st *State) error {
+				old := st.job(previous)
+				old.Status = model.JobReleased
+				if tc.reuse {
+					old.ModuleName = module
+					if err := os.WriteFile(s.artifactFile(testKernel, module), []byte("released"), 0o640); err != nil {
+						return err
+					}
+				}
+				j, err := s.createJob(st, testKernel, "builder", false)
+				if err != nil {
+					return err
+				}
+				j.Status, j.Builder, j.StartedAt = model.JobRunning, "builder", started
+				id = j.ID
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			raw := klptest.Module(klptest.Options{Modinfo: tc.modinfo})
+			postBuildResult(t, s, id, model.BuildResult{
+				Success: true, Builder: "builder", JobStartedAt: &started,
+				ModuleName: module, ModuleBase64: base64.StdEncoding.EncodeToString(raw),
+			}, http.StatusOK)
+			s.store.View(func(st *State) {
+				j := st.job(id)
+				if j.Status != model.JobFailed || !strings.Contains(j.Error, tc.want) || j.UnsignedSHA256 != "" || st.Tracks[testKernel].AutoHold == "" {
+					t.Fatalf("unsafe upload did not stop rollout: %+v", j)
+				}
+			})
+			data, err := os.ReadFile(s.artifactFile(testKernel, module))
+			if tc.reuse && (err != nil || string(data) != "released") || !tc.reuse && !os.IsNotExist(err) {
+				t.Fatalf("rejected upload changed artifacts: %q, %v", data, err)
+			}
+		})
 	}
 }
 

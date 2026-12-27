@@ -60,13 +60,22 @@ func (a *Agent) report() (model.ReportResponse, error) {
 			securityWarnings = append(securityWarnings, warning)
 		}
 	}
+	confirmedID := a.st.BootConfirmedID
+	if a.st.BootFinalizing {
+		confirmedID = 0
+	}
+	pci, scanOK := a.scanPCI()
 	reportError := a.lastErr
+	if reportError == "" {
+		reportError = a.bootWarning
+	}
 	if a.identityError != "" {
 		reportError = info.IdentityError
 	}
 	err := a.c.Do("POST", "/api/agent/report", model.ReportRequest{
 		Info: info,
 		Status: model.HostStatus{
+			PCIDevices: pci, PCIScanOK: scanOK,
 			Distribution:      a.distribution,
 			CanPrepareNative:  a.distribution != nil && a.distribution.BuildBlock() == "" && a.identityError == "",
 			IdentityError:     info.IdentityError,
@@ -89,7 +98,7 @@ func (a *Agent) report() (model.ReportResponse, error) {
 			Error:             reportError,
 			BootID:            a.bootID(), BootTarget: target, BootProblem: problem, LocalVMCount: a.localVMCount(),
 			KernelPrepare:   a.st.KernelPrepare,
-			BootConfirmedID: a.st.BootConfirmedID,
+			BootConfirmedID: confirmedID,
 		},
 		LastRebootID:   a.st.LastRebootID,
 		RebootError:    a.st.RebootError,

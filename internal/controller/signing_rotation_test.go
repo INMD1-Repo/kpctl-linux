@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"kpctl/internal/klpcheck/klptest"
 	"kpctl/internal/model"
 	"kpctl/internal/testvm"
 )
@@ -343,7 +344,7 @@ func TestSigningBuilderResultPinsUploadedBytesBeforeFirstApproval(t *testing.T) 
 	}); err != nil {
 		t.Fatal(err)
 	}
-	raw := []byte("uploaded unsigned module")
+	raw := klptest.Module(klptest.Options{Modinfo: klptest.Modinfo(module, testKernel)})
 	postBuildResult(t, s, id, model.BuildResult{Success: true, Builder: "builder", JobStartedAt: &started, ModuleName: module, ModuleBase64: base64.StdEncoding.EncodeToString(raw)}, http.StatusOK)
 	s.store.View(func(st *State) {
 		if st.job(id).UnsignedSHA256 != signingBytesSHA256(raw) || st.job(id).Status != model.JobBuilt {

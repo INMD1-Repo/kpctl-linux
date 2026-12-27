@@ -52,7 +52,10 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request, hostID str
 	certs, certErr := s.signingCerts()
 	resp.SigningCerts = certs
 	update := s.store.Update
-	if incomingID != "" {
+	if s.autoJumpKernelHost(hostID) {
+		// 자동 승인과 결과는 디스크 반영 후에만 다른 호스트의 승인 판단에 사용합니다.
+		update = s.store.UpdateAtomic
+	} else if incomingID != "" {
 		// 식별자를 처음 연결할 때는 저장에 성공해야 이후 보고에서 그 연결을 사용합니다.
 		s.store.View(func(st *State) {
 			if h := st.Hosts[hostID]; h != nil && machineID(h.Info) == "" {

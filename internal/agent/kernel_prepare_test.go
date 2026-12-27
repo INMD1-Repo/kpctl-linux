@@ -135,7 +135,7 @@ func TestConfirmedJumpAllowsNextAutomaticPreparation(t *testing.T) {
 	writeTestFile(t, a.cfg.OSReleasePath, approval.Target.Kernel)
 	writeTestFile(t, a.cfg.BootIDPath, "boot-after")
 	writeTestFile(t, a.cfg.SignaturePath, "Ubuntu 6.8.0-86.86-generic 6.8.12")
-	if err := a.reconcileBootChoice(model.ReportResponse{RebootResult: &model.RebootResult{ID: approval.ID, Status: "booted"}}); err != nil {
+	if err := a.reconcileBootChoice(observedBoot(a, approval)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(a.cfg.BootTargetPath); !os.IsNotExist(err) {
@@ -333,7 +333,7 @@ func TestConfirmedJumpWaitsForManualPreparationLock(t *testing.T) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		t.Fatal(err)
 	}
-	response := model.ReportResponse{RebootResult: &model.RebootResult{ID: approval.ID, Status: "booted"}}
+	response := observedBoot(a, approval)
 	if err := a.reconcileBootChoice(response); err == nil || !strings.Contains(err.Error(), "커널 준비 중") {
 		t.Fatalf("confirmation bypassed preparation lock: %v", err)
 	}

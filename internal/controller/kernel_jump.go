@@ -60,7 +60,7 @@ func (s *Server) autoJumpKernelHost(id string) bool {
 // explicitly designated, already cordoned hosts. It never drains or uncordons a
 // host. The caller holds rebootMu and the state lock through the persisted grant.
 func (s *Server) maybeApproveKernelJump(st *State, h *model.Host, now time.Time) *model.RebootApproval {
-	if !s.cfg.AutoPrepareKernel || !s.autoJumpKernelHost(h.ID) || st.AutoPaused ||
+	if !s.cfg.AutoPrepareKernel || !s.autoJumpKernelHost(h.ID) || st.AutoPaused || h.DeviceProfile() != model.Migratable ||
 		h.RebootApproval != nil || h.RebootRequestID != 0 || rebootProblem(h, now) != nil ||
 		model.LTSForKernel(h.Status.Kernel) == nil || model.IsHWESignature(h.Status.KernelSignature) ||
 		!model.ValidBootTarget(h.Status.Kernel, h.Status.BootTarget) {
@@ -96,7 +96,7 @@ func (s *Server) maybeApproveKernelJump(st *State, h *model.Host, now time.Time)
 			// A later explicit manual retry can recover a stopped rollout, but it
 			// must also finish GRUB confirmation before automatic work resumes.
 			if result == nil || result.ID < last.ID || result.Status != "booted" ||
-				other.Status.BootConfirmedID != result.ID ||
+				other.Status.BootConfirmedID != result.ID || result.BootID != other.Status.BootID ||
 				other.Status.BootID == "" || result.FromBootID == "" || other.Status.BootID == result.FromBootID ||
 				other.Status.Kernel != result.TargetKernel || model.SignatureVersion(other.Status.KernelSignature) != result.TargetPackageVersion ||
 				now.Sub(other.LastSeen) > 120*time.Second || other.LastSeen.After(now.Add(30*time.Second)) ||
@@ -107,7 +107,8 @@ func (s *Server) maybeApproveKernelJump(st *State, h *model.Host, now time.Time)
 	}
 	st.NextRebootID++
 	a := &model.RebootApproval{ID: st.NextRebootID, Target: *target, FromBootID: h.Status.BootID,
-		FromKernel: h.Status.Kernel, ApprovedBy: "auto-kernel-jump", ApprovedAt: now, ExpiresAt: now.Add(rebootApprovalTTL)}
+		PCIDigest:  model.PCIDigest(h.Status.PCIDevices),
+		FromKernel: h.Status.Kernel, ApprovedBy: model.AutoJumpApprover, ApprovedAt: now, ExpiresAt: now.Add(rebootApprovalTTL)}
 	h.RebootRequestID, h.RebootApproval = a.ID, a
 	last := *a
 	h.AutoKernelJump = &last

@@ -57,6 +57,17 @@ describe('격리된 개발 데이터 API', () => {
     expect(api('GET', '/api/status').body.hosts.find(h => h.id === 'demo-0-2').status.version).toBe(3);
     expect(api('GET', '/api/audit').body).toContain('가상 승인');
   });
+  it('장치 용도를 호스트별로 저장하고 VFIO를 호스트용으로 지정해도 자동 점프를 열지 않는다', () => {
+    const api = fixture();
+    const host = id => api('GET', '/api/status').body.hosts.find(h => h.id === id);
+    const roles = { '0000:03:00.0': 'host', '0000:04:00.0': 'host' };
+    expect(host('demo-0-1').drain_profile).toBe('migratable');
+    expect(api('POST', '/api/hosts/demo-0-1', { device_roles: { ...roles, '0000:04:00.0': 'rdma' } }).status).toBe(200);
+    expect(host('demo-0-1').drain_profile).toBe('drain-only');
+    expect(api('POST', '/api/hosts/demo-1-1', { device_roles: roles }).status).toBe(200);
+    expect(host('demo-1-1').drain_profile).toBe('drain-only');
+    expect(host('demo-0-2').drain_profile).toBe('migratable');
+  });
   it('재부팅 대상·VM·중복 승인을 검사하며 실제 부팅은 하지 않는다', () => {
     const api = fixture(), path = '/api/hosts/demo-0-2/reboot';
     const before = api('GET', '/api/status').body.hosts.find(h => h.id === 'demo-0-2');

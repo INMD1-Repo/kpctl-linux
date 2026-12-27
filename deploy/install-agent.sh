@@ -61,6 +61,45 @@ echo "  Secure Boot: $(mokutil --sb-state 2>/dev/null || echo '확인 불가')"
 
 echo "■ 1. kpatch 런타임"
 if [ "$ID" = ubuntu ]; then
+# 패키지 복구·설치 스크립트도 서비스를 시작할 수 있습니다. 중단되면 다음 설치 성공까지
+# 차단 표식을 유지하고 다음 부팅에도 원래의 load --all이 실행되지 않게 합니다.
+dropin=/etc/systemd/system/kpatch.service.d
+install -d -m 0755 "$dropin"
+exec 9<"$dropin"
+flock -n 9 || { echo "!! 다른 kpctl 에이전트 설치·제거가 진행 중입니다." >&2; exit 1; }
+touch "$dropin/kpctl-disabled"
+tmp=$(mktemp "$dropin/.90-kpctl.XXXXXX")
+cat > "$tmp" <<'EOF'
+[Unit]
+ConditionPathExists=!/etc/systemd/system/kpatch.service.d/kpctl-disabled
+ConditionKernelCommandLine=!kpatch.enable=0
+Before=libvirtd.service virtqemud.service libvirt-guests.service
+[Service]
+ExecStart=
+ExecStart=/usr/local/bin/kpctl-agent -load-cached
+TimeoutStartSec=10min
+EOF
+chmod 0644 "$tmp"
+mv -fT "$tmp" "$dropin/90-kpctl.conf"
+sync -f "$dropin"
+systemctl daemon-reload
+
+verify_kpatch_start() {
+  local commands expected
+  # systemctl show의 명령 하나는 { ... }입니다. 뒤에 붙은 명령·다른 시작 훅도 거부합니다.
+  commands=$(systemctl show kpatch.service -p ExecStart -p ExecStartPre -p ExecStartPost -p ExecCondition)
+  expected='ExecStart={ path=/usr/local/bin/kpctl-agent ; argv[]=/usr/local/bin/kpctl-agent -load-cached ; ignore_errors=no ; '
+  if [[ "$commands" != "$expected"* || ! ${commands#"$expected"} =~ ^[^{}]*\}$ ]]; then
+    echo "!! kpatch.service 시작 명령 충돌로 부팅 적재를 차단했습니다. systemctl cat kpatch.service 를 확인하세요." >&2
+    exit 1
+  fi
+}
+case "$(systemctl show kpatch.service -p LoadState --value)" in
+  not-found) ;;  # 최초 설치
+  loaded) verify_kpatch_start ;;
+  *) echo "!! kpatch.service 상태 확인 실패" >&2; exit 1 ;;
+esac
+
 APT=(-y -q -o DPkg::Lock::Timeout=300)
 # 이전 apt 가 도중에 끊겨 dpkg 가 멈춰 있으면 어떤 설치도 실패하므로 먼저 복구
 if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
@@ -118,14 +157,31 @@ if ! command -v kpatch >/dev/null; then
     # 24.04 처럼 저장소에 패키지가 없는 시리즈: 묶음에 든 kpatch 사용 (readelf 가 필요해서 binutils 도 설치)
     echo "  저장소에 kpatch 패키지가 없어 설치 묶음의 kpatch 를 씁니다"
     command -v readelf >/dev/null || apt-get install "${APT[@]}" binutils
+    if [[ -e /usr/local/sbin/kpatch || -L /usr/local/sbin/kpatch || -e /etc/systemd/system/kpatch.service || -L /etc/systemd/system/kpatch.service ]]; then
+      echo "!! 기존 kpatch 파일의 소유자를 확인하세요. 덮어쓰지 않습니다." >&2
+      exit 1
+    fi
     install -m 0755 "$HERE/kpatch" /usr/local/sbin/kpatch
     install -m 0644 "$HERE/kpatch.service" /etc/systemd/system/kpatch.service
     systemctl daemon-reload
   else
     echo "!! 저장소에 kpatch 패키지가 없고 설치 묶음에도 kpatch 가 없습니다"; exit 1
   fi
+elif [[ "$(command -v kpatch)" = /usr/local/sbin/kpatch && ! -L /usr/local/sbin/kpatch && -f "$HERE/kpatch" ]] &&
+     cmp -s "$HERE/kpatch.service" /etc/systemd/system/kpatch.service; then
+  # 이 프로젝트가 배포한 두 이전 버전만 갱신합니다. 패키지판·사용자 수정본은 보존합니다.
+  digest=$(sha256sum /usr/local/sbin/kpatch)
+  case "${digest%% *}" in
+    508811be063004bcb9f6c02172bdeba332e69ecaaa15cf42509d016520278a1b|a3be449796adac7e9fd998cd92fcbf6ece6b290d0ae42df4cb38021b85e2593a)
+      owner_rc=0
+      dpkg-query -S /usr/local/sbin/kpatch >/dev/null 2>&1 || owner_rc=$?
+      if [ "$owner_rc" = 1 ]; then
+        install -m 0755 "$HERE/kpatch" "/usr/local/sbin/kpatch.new.$$"
+        mv -fT "/usr/local/sbin/kpatch.new.$$" /usr/local/sbin/kpatch
+      fi
+      ;;
+  esac
 fi
-systemctl enable kpatch.service
 
 echo "■ 2. Canonical Livepatch 끄기"
 if command -v canonical-livepatch >/dev/null; then canonical-livepatch disable || true; fi
@@ -189,12 +245,21 @@ if [[ "$ID" != debian || "$VERSION_ID" != 13 ]]; then
 fi
 install -m 0644 "$HERE/kpctl-agent.service" /etc/systemd/system/kpctl-agent.service
 systemctl daemon-reload
+if [ "$ID" = ubuntu ]; then
+  systemctl enable kpatch.service
+  verify_kpatch_start
+fi
 if ! /usr/local/bin/kpctl-agent -config /etc/kpctl/agent.json -once; then
   echo "에이전트 등록 또는 첫 보고 실패로 설치를 중단합니다. 위 오류에서 컨트롤러 거부 사유 또는 연결 상태를 확인하세요." >&2
   exit 1
 fi
 systemctl enable kpctl-agent
 systemctl restart kpctl-agent
+if [ "$ID" = ubuntu ]; then
+  verify_kpatch_start
+  rm -f "$dropin/kpctl-disabled"
+  sync -f "$dropin"
+fi
 
 echo "완료. 컨트롤러에서 kpctl hosts 로 확인하세요."
 echo "서명이 필요한 UEFI 호스트는 활성 공개 인증서를 받아 MOK 등록을 예약합니다. 다음 계획된 부팅의 콘솔 비밀번호는 kpctl hosts mok-password <호스트>로 확인하세요."

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"kpctl/internal/model"
@@ -24,7 +25,11 @@ import (
 func (a *Agent) kpatch(args ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, a.cfg.KpatchBin, args...).CombinedOutput()
+	cmd := exec.CommandContext(ctx, a.cfg.KpatchBin, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("kpatch %s 실패: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
@@ -96,11 +101,52 @@ func (a *Agent) checkCanLoad(name string) error {
 		if !strings.HasPrefix(e.Name(), a.cfg.ModulePrefix) && (values["enabled"] == "1" || values["transition"] == "1") {
 			return fmt.Errorf("외부 라이브패치 %s 가 활성 또는 전환 중이므로 atomic replace 를 실행하지 않습니다", e.Name())
 		}
-		if e.Name() != name && values["transition"] == "1" {
+		if values["transition"] == "1" && (e.Name() != name || values["enabled"] == "0") {
 			return fmt.Errorf("%s 의 라이브패치 전환이 끝나지 않아 새 패치를 적용하지 않습니다", e.Name())
 		}
 	}
 	return nil
+}
+
+// cancelStalled는 현재 적용하던 후보의 정방향 전환만 되돌립니다.
+// sysfs에 원자적 조건부 쓰기가 없어 쓰기 직전과 취소 뒤 모두 확인합니다.
+func (a *Agent) cancelStalled(name string, timeout time.Duration) error {
+	if !model.ValidModuleName(name) || a.cfg.ModulePrefix == "" || !strings.HasPrefix(name, a.cfg.ModulePrefix) {
+		return fmt.Errorf("취소 대상 모듈 이름 오류: %q", name)
+	}
+	dir := filepath.Join(a.cfg.LivepatchSysfs, name)
+	stalled := func() bool {
+		return a.patchEnabled(name) && readTrim(filepath.Join(dir, "transition")) == "1"
+	}
+	if !stalled() {
+		return nil
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "enabled"), os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("%s 전환 취소 준비 실패: %w", name, err)
+	}
+	if !stalled() {
+		return f.Close()
+	}
+	_, err = f.WriteString("0\n")
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("%s 전환 취소 실패: %w", name, err)
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Stat(dir); os.IsNotExist(err) ||
+			readTrim(filepath.Join(dir, "enabled")) == "0" && readTrim(filepath.Join(dir, "transition")) == "0" {
+			return nil
+		}
+		if remaining := time.Until(deadline); remaining > 0 {
+			time.Sleep(min(time.Second, remaining))
+		} else {
+			return fmt.Errorf("%s 역전 완료 미확인, 모듈을 제거하지 않습니다", name)
+		}
+	}
 }
 
 // moduleLoaded 는 커널 모듈이 메모리에 올라가 있는지 확인합니다.

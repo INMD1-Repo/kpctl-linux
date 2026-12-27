@@ -46,7 +46,7 @@
 | 필요한 서명본 없음 | `blocked_artifact` (재승인 또는 새 누적본 필요) |
 
 - `mokutil --test-key <DER> --ignore-keyring`으로 `MokListRT` 등록을 확인한 경우만 `enrolled`입니다(`in_db`는 미확인 경고).
-- 제외(`blocked`)는 v0 롤백이 아니며 기존 보호를 유지하고 링 승급을 막지 않습니다.
+- 제외(`blocked`)된 호스트는 기존 보호를 유지하고 링 건강 검사에서 빠집니다. 이전 링에 적격 호스트가 한 대도 없으면 다음 링으로의 기본 승급을 막습니다. 관리자 강제 승급은 이 검사를 우회합니다.
 
 <a id="mok-enrollment"></a>
 
